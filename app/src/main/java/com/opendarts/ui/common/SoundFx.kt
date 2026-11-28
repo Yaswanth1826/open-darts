@@ -21,11 +21,20 @@ object SoundFx {
         SoundEffect.GAME_SHOT -> gameShot
     }
 
-    /** A low two-note "wah wah" that falls away. */
+    /** A soft, rounded "boom": a low thump that drops in pitch, wrapped in a muffled burst that dulls as it dies away. */
     private fun buzzer(): ShortArray {
-        val out = FloatArray((0.85 * RATE).toInt())
-        note(out, 0.0, 233.0, 0.38, 1.0, square = true)
-        note(out, 0.34, 165.0, 0.5, 1.0, square = true)
+        val out = FloatArray((0.9 * RATE).toInt())
+        val random = Random(11)
+        var phase = 0.0
+        var smooth = 0f
+        for (i in out.indices) {
+            val t = i.toDouble() / RATE
+            val attack = min(1.0, t / 0.004)
+            phase += 2 * PI * (52.0 + 150.0 * exp(-t / 0.05)) / RATE
+            val thump = (sin(phase) + 0.35 * sin(2 * phase)) * exp(-t / 0.22)
+            smooth += (0.03f + 0.45f * exp(-t / 0.07).toFloat()) * ((random.nextFloat() * 2 - 1) - smooth)
+            out[i] = (attack * (1.0 * thump + 2.6 * smooth * exp(-t / 0.14))).toFloat()
+        }
         return finish(out)
     }
 

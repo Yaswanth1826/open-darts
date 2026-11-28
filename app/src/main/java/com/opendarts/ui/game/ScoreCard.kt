@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -142,16 +141,23 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
     ObserveGame()
     val i = game.currentPlayerIndex
     val s = standing(game, i)
+    val aim = aimHint(game)
+    val finish = checkoutHint(game)
+    val extraLines = (if (s.struck != null) 1 else 0) + (if (aim != null) 1 else 0) + (if (finish != null) 1 else 0)
     BoxWithConstraints(modifier.fillMaxWidth().panel(26.dp, Pal.Raised)) {
-        val byWidth = maxWidth.value * 0.27f
-        val byHeight = if (fill && maxHeight != Dp.Infinity) (maxHeight.value - 150f) * 0.6f else Float.MAX_VALUE
-        val bigSize = minOf(byWidth, byHeight, 84f).coerceAtLeast(36f)
+        // Big enough to read from the oche: the number takes the width and the height that the other lines leave.
+        val byWidth = maxWidth.value * if (fill) 0.36f else 0.3f
+        val byHeight = if (fill && maxHeight != Dp.Infinity) (maxHeight.value - 132f - 32f * extraLines) / 1.05f else Float.MAX_VALUE
+        val bigSize = minOf(byWidth, byHeight, if (fill) 150f else 96f).coerceAtLeast(36f)
+        val nameSize = if (fill) 28.sp else 20.sp
+        val sideSize = if (fill) 20.sp else 14.sp
+        val lineSize = if (fill) 18.sp else 14.sp
         Column(Modifier.fillMaxWidth().then(if (fill) Modifier.fillMaxHeight() else Modifier).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(avatarColour(i)))
-                Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Box(Modifier.size(if (fill) 14.dp else 10.dp).clip(CircleShape).background(avatarColour(i)))
+                Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = nameSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val side = if (s.ppr != null) "AVG ${s.ppr}" else s.caption
-                if (side.isNotEmpty()) Text(side, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, maxLines = 1)
+                if (side.isNotEmpty()) Text(side, color = Pal.Muted, fontFamily = Body, fontSize = sideSize, maxLines = 1)
                 if (onMenu != null) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Pal.Surface).clickable(onClick = onMenu), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.MoreVert, "Menu", tint = Pal.Text)
@@ -161,9 +167,9 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
             Box(Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(s.big, color = Pal.Lime, fontFamily = Display, fontSize = bigSize.sp, lineHeight = (bigSize * 1.05f).sp, maxLines = 1)
-                    if (s.struck != null) Text("from ${s.struck}  \u00B7  visit ${s.turn}", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, maxLines = 1)
-                    aimHint(game)?.let { Text(it, color = Pal.Sky, fontFamily = Display, fontSize = 16.sp, maxLines = 1) }
-                    checkoutHint(game)?.let { Text("FINISH  $it", color = Pal.Amber, fontFamily = Display, fontSize = 16.sp, maxLines = 1) }
+                    if (s.struck != null) Text("from ${s.struck}  \u00B7  visit ${s.turn}", color = Pal.Muted, fontFamily = Body, fontSize = lineSize, maxLines = 1)
+                    aim?.let { Text(it, color = Pal.Sky, fontFamily = Display, fontSize = if (fill) 20.sp else 16.sp, maxLines = 1) }
+                    finish?.let { Text("FINISH  $it", color = Pal.Amber, fontFamily = Display, fontSize = if (fill) 20.sp else 16.sp, maxLines = 1) }
                 }
             }
             DartSlots(game, onSlot = onSlot, onDelete = onDelete)
@@ -171,48 +177,54 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
     }
 }
 
-/** One chip per player, every player visible: up to four share a row, more wrap onto further rows. The player on the throw is outlined. */
+/**
+ * A short bar under the current player's card: the players who throw next, in order, so the board can be read from the oche
+ * without repeating the current player. Up to four players show everyone else; more show only the previous and the next.
+ * Tapping the next player hands the throw over; at the start of a turn the previous player is the way back.
+ */
 @Composable
-fun PlayerTabs(game: DartGame<*>, modifier: Modifier = Modifier, onTap: ((Int) -> Unit)? = null) {
+fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onTap: ((Int) -> Unit)? = null) {
     ObserveGame()
     val count = game.players.size
-    val next = (game.currentPlayerIndex + 1) % count
-    val previous = (game.currentPlayerIndex + count - 1) % count
+    if (count < 2) return
+    val current = game.currentPlayerIndex
+    val next = (current + 1) % count
+    val previous = (current + count - 1) % count
     val back = game.turnHits.isEmpty() && game.canGoBack()
-    val perRow = minOf(4, game.players.size)
-    val crowded = perRow >= 3
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        game.players.indices.chunked(perRow).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { i ->
-                    val active = i == game.currentPlayerIndex && !game.isFinished
-                    val s = standing(game, i)
-                    val shape = RoundedCornerShape(16.dp)
-                    // Tapping the next player hands the throw over; at the start of a turn the previous player is the way back.
-                    val hint = when {
-                        onTap == null || game.isFinished || i == game.currentPlayerIndex -> null
-                        i == previous && back -> "\u2039 BACK"
-                        i == next && game.turnHits.isNotEmpty() -> "NEXT \u203A"
-                        else -> null
+    val others = if (count <= 4) (1 until count).map { (current + it) % count } else listOf(previous, next).distinct()
+    val compact = others.size > 2
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        others.forEach { i ->
+            val s = standing(game, i)
+            val shape = RoundedCornerShape(16.dp)
+            val label = when {
+                i == previous && (back || i != next) -> if (compact) "\u2039 PREV" else "\u2039 PREVIOUS"
+                i == next -> "NEXT \u203A"
+                else -> "THEN"
+            }
+            val handOver = i == next && game.turnHits.isNotEmpty()
+            val tappable = onTap != null && !game.isFinished
+            val chip = Modifier.weight(1f).clip(shape).background(Pal.Surface)
+                .border(BorderStroke(1.dp, if (handOver) Pal.Lime else Pal.Line), shape)
+                .then(if (tappable) Modifier.clickable { onTap?.invoke(i) } else Modifier)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+            val labelColour = if (handOver) Pal.Lime else Pal.Muted
+            if (compact) {
+                Column(chip, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, color = labelColour, fontFamily = Display, fontSize = 10.sp, maxLines = 1)
+                    Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.big, color = Pal.Text, fontFamily = Display, fontSize = 22.sp, maxLines = 1)
+                }
+            } else {
+                Row(chip, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, color = labelColour, fontFamily = Display, fontSize = 11.sp, maxLines = 1)
+                        Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Column(
-                        Modifier.weight(1f).clip(shape).background(if (active) Pal.Raised else Pal.Surface)
-                            .border(BorderStroke(if (active) 1.5.dp else 1.dp, if (active) Pal.Lime else if (hint == "NEXT \u203A") Pal.Lime.copy(alpha = 0.5f) else Pal.Line), shape)
-                            .then(if (onTap != null && !active && !game.isFinished) Modifier.clickable { onTap(i) } else Modifier)
-                            .padding(vertical = 7.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            game.players[i].name.uppercase(), color = if (active) Pal.Text else Pal.Muted, fontFamily = Display,
-                            fontSize = if (crowded) 11.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        )
-                        Text(s.big, color = if (active) Pal.Lime else Pal.Text, fontFamily = Display, fontSize = if (crowded) 22.sp else 28.sp, maxLines = 1)
-                        val detail = if (s.ppr != null) "AVG ${s.ppr}" else s.caption
-                        if (hint != null) Text(hint, color = if (hint.startsWith("NEXT")) Pal.Lime else Pal.Muted, fontFamily = Display, fontSize = 12.sp, maxLines = 1)
-                        else if (!crowded && detail.isNotEmpty()) Text(detail, color = Pal.Muted, fontFamily = Body, fontSize = 12.sp, maxLines = 1)
-                    }
+                    Text(s.big, color = Pal.Text, fontFamily = Display, fontSize = 26.sp, maxLines = 1)
                 }
             }
         }
     }
 }
+

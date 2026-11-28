@@ -173,7 +173,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         else Column(if (fill) Modifier.fillMaxHeight() else Modifier) {
             CurrentCard(game, if (fill) Modifier.weight(1f) else Modifier, fill = fill, onSlot = { editing = it }, onDelete = deleteDart)
             Spacer(Modifier.height(6.dp))
-            PlayerTabs(game, onTap = session::selectPlayer)
+            NeighbourBar(game, onTap = session::selectPlayer)
         }
     }
 
