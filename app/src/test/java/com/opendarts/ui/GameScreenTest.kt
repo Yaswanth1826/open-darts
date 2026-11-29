@@ -143,7 +143,7 @@ class GameScreenTest {
         rule.runOnIdle { session.throwDart(com.opendarts.game.model.DartHit.single(20)) }
         rule.waitForIdle()
         shot("hand-over-hint")
-        rule.onNodeWithText("BO").performClick()
+        rule.onNodeWithText("NEXT \u203A").performClick()
         rule.waitForIdle()
         check(session.game!!.currentPlayer.name == "Bo") { "the throw was not handed over" }
         rule.onNodeWithContentDescription("Menu").performClick()
@@ -152,26 +152,67 @@ class GameScreenTest {
         for (label in listOf("Scoreboard", "Undo dart", "Camera", "Quit game")) check(rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()) { "$label missing in the menu" }
     }
 
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun previousGoesBackAtTheStartOfATurnAndNextHandsOver() {
+        val session = GameSession().also { it.start(GameSetup(playerNames = listOf("Ann", "Bo", "Cy"), input = InputMode.MANUAL)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.waitForIdle()
+        for (label in listOf("\u2039 PREVIOUS", "NEXT \u203A")) check(rule.onAllNodesWithText(label).fetchSemanticsNodes().size == 1) { "$label is not shown once" }
+        check(rule.onAllNodesWithText("CY").fetchSemanticsNodes().size == 1 && rule.onAllNodesWithText("BO").fetchSemanticsNodes().size == 1) { "previous and next names" }
+        rule.onNodeWithText("\u2039 PREVIOUS").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Ann") { "went back before anyone had thrown" }
+        rule.runOnIdle { session.throwDart(com.opendarts.game.model.DartHit.single(20)) }
+        rule.onNodeWithText("NEXT \u203A").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Bo") { "next did not hand over" }
+        rule.onNodeWithText("\u2039 PREVIOUS").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Ann") { "previous did not go back" }
+        check(session.game!!.turnHits.firstOrNull() == com.opendarts.game.model.DartHit.single(20)) { "Ann lost her dart: ${session.game!!.turnHits}" }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun aSinglePlayerHasNoNeighbourBar() {
+        val session = GameSession().also { it.start(GameSetup(playerNames = listOf("Ann"), input = InputMode.MANUAL)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.waitForIdle()
+        check(rule.onAllNodesWithText("NEXT \u203A").fetchSemanticsNodes().isEmpty()) { "NEXT shown for one player" }
+        check(rule.onAllNodesWithText("\u2039 PREVIOUS").fetchSemanticsNodes().isEmpty()) { "PREVIOUS shown for one player" }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun longNamesDoNotBreakTheBar() {
+        val names = listOf("Bartholomew Montgomery-Smythe", "Maximilian Featherstonehaugh")
+        val session = GameSession().also { it.start(GameSetup(playerNames = names, input = InputMode.MANUAL)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.waitForIdle()
+        shot("long-names")
+        check(rule.onAllNodesWithText("NEXT \u203A").fetchSemanticsNodes().size == 1) { "NEXT missing" }
+        check(rule.onAllNodesWithText("\u2039 PREVIOUS").fetchSemanticsNodes().size == 1) { "PREVIOUS missing" }
+    }
+
     private fun fourPlayers(input: InputMode, shotName: String) {
         val names = listOf("Player 1", "Player 2", "Player 3", "Player 4")
         val session = GameSession().also { it.start(GameSetup(playerNames = names, input = input)) }
         rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
         rule.waitForIdle()
         shot(shotName)
-        for (name in names) check(rule.onAllNodesWithText(name.uppercase()).fetchSemanticsNodes().isNotEmpty()) { "$name is not shown" }
+        for (name in listOf("Player 1", "Player 2", "Player 4")) check(rule.onAllNodesWithText(name.uppercase()).fetchSemanticsNodes().isNotEmpty()) { "$name is not shown" }
+        for (label in listOf("\u2039 PREVIOUS", "NEXT \u203A")) check(rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()) { "$label is not shown" }
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
-    fun showsEveryPlayerInPortraitKeypadMode() = fourPlayers(InputMode.MANUAL, "four-manual-portrait")
+    fun showsCurrentPreviousAndNextInPortraitKeypadMode() = fourPlayers(InputMode.MANUAL, "four-manual-portrait")
 
     @Test @Config(qualifiers = "w700dp-h360dp-land-xxhdpi")
-    fun showsEveryPlayerInLandscapeKeypadMode() = fourPlayers(InputMode.MANUAL, "four-manual-landscape")
+    fun showsCurrentPreviousAndNextInLandscapeKeypadMode() = fourPlayers(InputMode.MANUAL, "four-manual-landscape")
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
-    fun showsEveryPlayerInPortraitCameraMode() = fourPlayers(InputMode.CAMERA, "four-camera-portrait")
+    fun showsCurrentPreviousAndNextInPortraitCameraMode() = fourPlayers(InputMode.CAMERA, "four-camera-portrait")
 
     @Test @Config(qualifiers = "w700dp-h360dp-land-xxhdpi")
-    fun showsEveryPlayerInLandscapeCameraMode() = fourPlayers(InputMode.CAMERA, "four-camera-landscape")
+    fun showsCurrentPreviousAndNextInLandscapeCameraMode() = fourPlayers(InputMode.CAMERA, "four-camera-landscape")
 
     @Test @Config(qualifiers = "w700dp-h360dp-land-xxhdpi")
     fun scorePadFitsInLandscapeWithoutScrolling() {

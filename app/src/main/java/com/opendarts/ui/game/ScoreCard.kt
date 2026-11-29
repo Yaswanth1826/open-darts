@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -178,9 +180,9 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
 }
 
 /**
- * A short bar under the current player's card: the players who throw next, in order, so the board can be read from the oche
- * without repeating the current player. Up to four players show everyone else; more show only the previous and the next.
- * Tapping the next player hands the throw over; at the start of a turn the previous player is the way back.
+ * A short bar under the current player's card: the previous player on the left and the next one on the right, always both,
+ * so the board can be read from the oche without repeating the current player. Tapping NEXT hands the throw over; tapping
+ * PREVIOUS goes back at the start of a turn (it is dimmed when that is not possible and then only shows a hint).
  */
 @Composable
 fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onTap: ((Int) -> Unit)? = null) {
@@ -190,41 +192,32 @@ fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onTap: ((Int)
     val current = game.currentPlayerIndex
     val next = (current + 1) % count
     val previous = (current + count - 1) % count
-    val back = game.turnHits.isEmpty() && game.canGoBack()
-    val others = if (count <= 4) (1 until count).map { (current + it) % count } else listOf(previous, next).distinct()
-    val compact = others.size > 2
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        others.forEach { i ->
-            val s = standing(game, i)
-            val shape = RoundedCornerShape(16.dp)
-            val label = when {
-                i == previous && (back || i != next) -> if (compact) "\u2039 PREV" else "\u2039 PREVIOUS"
-                i == next -> "NEXT \u203A"
-                else -> "THEN"
-            }
-            val handOver = i == next && game.turnHits.isNotEmpty()
-            val tappable = onTap != null && !game.isFinished
-            val chip = Modifier.weight(1f).clip(shape).background(Pal.Surface)
-                .border(BorderStroke(1.dp, if (handOver) Pal.Lime else Pal.Line), shape)
-                .then(if (tappable) Modifier.clickable { onTap?.invoke(i) } else Modifier)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-            val labelColour = if (handOver) Pal.Lime else Pal.Muted
-            if (compact) {
-                Column(chip, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, color = labelColour, fontFamily = Display, fontSize = 10.sp, maxLines = 1)
-                    Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(s.big, color = Pal.Text, fontFamily = Display, fontSize = 22.sp, maxLines = 1)
-                }
-            } else {
-                Row(chip, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(label, color = labelColour, fontFamily = Display, fontSize = 11.sp, maxLines = 1)
-                        Text(game.players[i].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(s.big, color = Pal.Text, fontFamily = Display, fontSize = 26.sp, maxLines = 1)
-                }
-            }
+    val canBack = game.turnHits.isEmpty() && game.canGoBack()
+    val tappable = onTap != null && !game.isFinished
+    // Previous on the left, next on the right; with two players both are the same opponent.
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NeighbourChip(game, previous, "\u2039 PREVIOUS", Modifier.weight(1f).fillMaxHeight(), highlight = false, dim = !canBack, tappable, onTap)
+        NeighbourChip(game, next, "NEXT \u203A", Modifier.weight(1f).fillMaxHeight(), highlight = game.turnHits.isNotEmpty(), dim = false, tappable, onTap)
+    }
+}
+
+@Composable
+private fun NeighbourChip(game: DartGame<*>, index: Int, label: String, modifier: Modifier, highlight: Boolean, dim: Boolean, tappable: Boolean, onTap: ((Int) -> Unit)?) {
+    val shape = RoundedCornerShape(16.dp)
+    val s = standing(game, index)
+    Row(
+        modifier.alpha(if (dim) 0.6f else 1f).clip(shape).background(Pal.Surface)
+            .border(BorderStroke(1.dp, if (highlight) Pal.Lime else Pal.Line), shape)
+            .then(if (tappable) Modifier.clickable { onTap?.invoke(index) } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (highlight) Pal.Lime else Pal.Muted, fontFamily = Display, fontSize = 11.sp, maxLines = 1)
+            Text(game.players[index].name.uppercase(), color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Text(s.big, color = Pal.Text, fontFamily = Display, fontSize = 26.sp, maxLines = 1)
     }
 }
 
