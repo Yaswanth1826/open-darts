@@ -56,7 +56,7 @@ class CallerTest {
         val effects = ArrayList<SoundEffect>()
         s.onEffect = { effects += it }
         s.throwDart(DartHit.single(20)); s.throwDart(DartHit.single(20))
-        assertEquals("BUST", s.callout!!.text)
+        assertEquals("NO SCORE", s.callout!!.text)
         assertEquals(listOf(SoundEffect.BUST), effects)
         assertEquals(emptyList<String>(), said)
     }

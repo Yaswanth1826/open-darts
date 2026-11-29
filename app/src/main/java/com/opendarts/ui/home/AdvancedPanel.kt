@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.opendarts.ui.home
 
 import android.content.Intent
@@ -5,11 +7,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,8 +74,8 @@ fun AdvancedPanel(records: List<MatchRecord>, players: List<String>, premium: Bo
     }
     var picked by remember { mutableStateOf(withDarts.first().name) }
     val stats = withDarts.firstOrNull { it.name == picked } ?: withDarts.first()
-    if (withDarts.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        withDarts.take(4).forEach { OptionChip(it.name, it.name == stats.name, { picked = it.name }) }
+    if (withDarts.size > 1) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        withDarts.forEach { OptionChip(it.name, it.name == stats.name, { picked = it.name }, Modifier.widthIn(max = 180.dp)) }
     }
     AdvancedCard(stats)
     val context = LocalContext.current

@@ -107,7 +107,7 @@ class GameSessionTest {
     fun aBustFlashesBustAndAClearedCalloutIsGone() {
         val s = bustedPlayerAtTwoDarts()
         val c = s.callout!!
-        assertEquals("BUST", c.text)
+        assertEquals("NO SCORE", c.text)
         assertEquals(CalloutKind.BUST, c.kind)
         assertEquals(s.game!!.currentPlayer.name, c.player)
         s.clearCallout(c.id + 1)

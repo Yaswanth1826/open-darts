@@ -64,7 +64,7 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
             } else {
                 SectionLabel("Players")
                 stats.forEach { PlayerCard(it, roster.indexOf(it.name).coerceAtLeast(0)) }
-                AdvancedPanel(records, stats.map { it.name }.take(4), premium, onUpgrade)
+                AdvancedPanel(records, stats.map { it.name }, premium, onUpgrade)
                 SectionLabel("Recent games", Modifier.padding(top = 6.dp))
                 records.take(50).forEach { MatchRow(it) { open = it } }
                 OutlineButton("Clear history", { confirmClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), height = 48.dp)
@@ -130,7 +130,7 @@ private fun MatchRow(record: MatchRecord, onClick: () -> Unit) {
     val result = if (record.winners.isEmpty()) "No winner" else record.winners.joinToString(" & ") { it.name } + " won"
     Row(Modifier.fillMaxWidth().panel(16.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(record.players.joinToString(" vs ") { it.name }, color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(record.players.joinToString(" vs ") { it.name }, color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(result, color = Pal.Lime, fontFamily = Body, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End) {

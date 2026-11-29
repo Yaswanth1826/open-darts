@@ -101,7 +101,7 @@ fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: 
     ) {
         Text(
             label, color = if (selected) Pal.OnLime else Pal.Text.copy(alpha = if (enabled) 1f else 0.4f), fontFamily = Display, fontSize = 16.sp,
-            maxLines = 1, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
     }
 }

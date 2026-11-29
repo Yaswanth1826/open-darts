@@ -28,11 +28,15 @@ enum class CalloutKind { PLAIN, GOOD, BUST }
 /** A short sound played with the flash for the moments that are shown rather than spoken. */
 enum class SoundEffect { BUST, GAME_SHOT }
 
-/** The big word flashed over the board when a visit ends, e.g. BUST, NO SCORE, 60, 180 or GAME SHOT. */
+/** The big word flashed over the board when a visit ends, e.g. NO SCORE, 60, 180 or GAME SHOT. A bust is shown as NO SCORE, as a referee calls it. */
 data class Callout(val player: String, val text: String, val kind: CalloutKind, val id: Int) {
-    /** Bust and game shot are only shown (with a sound effect), never read out; scores and the 180 are spoken. */
+    /** A bust and the game shot are only shown (with a sound effect), never read out; scores and the 180 are spoken. */
     val spoken: Boolean get() = kind == CalloutKind.PLAIN || text == "180"
-    val effect: SoundEffect? get() = when (text) { "BUST" -> SoundEffect.BUST; "GAME SHOT" -> SoundEffect.GAME_SHOT; else -> null }
+    val effect: SoundEffect? get() = when {
+        kind == CalloutKind.BUST -> SoundEffect.BUST
+        text == "GAME SHOT" -> SoundEffect.GAME_SHOT
+        else -> null
+    }
 
     companion object {
         fun of(player: String, call: String, id: Int): Callout {
@@ -41,7 +45,11 @@ data class Callout(val player: String, val text: String, val kind: CalloutKind, 
                 "Game shot", "One hundred and eighty" -> CalloutKind.GOOD
                 else -> CalloutKind.PLAIN
             }
-            val text = if (call == "One hundred and eighty") "180" else call.uppercase()
+            val text = when (call) {
+                "One hundred and eighty" -> "180"
+                "Bust" -> "NO SCORE"
+                else -> call.uppercase()
+            }
             return Callout(player, text, kind, id)
         }
     }
@@ -339,7 +347,7 @@ class GameSession : ViewModel() {
         trace.landed(g.turnHits.size, DartTrace(spot, behind))
         val source = if (fromCamera) "Camera: " else ""
         message = source + when (outcome) {
-            Outcome.BUST -> "$thrower: ${hit.label} - BUST"
+            Outcome.BUST -> "$thrower: ${hit.label} - NO SCORE"
             Outcome.NOT_IN -> "$thrower: ${hit.label} - not in yet"
             Outcome.LEG_WON -> if (setup.kind == GameKind.CHECKOUT_PRACTICE || setup.kind == GameKind.ONE_TWENTY_ONE) "$thrower checked out!" else "$thrower wins the leg!"
             Outcome.SET_WON -> "$thrower wins the set!"
