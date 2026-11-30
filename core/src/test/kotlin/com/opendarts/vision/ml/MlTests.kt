@@ -182,8 +182,10 @@ class TwoPassDetectorTest {
     fun aWeakMarkNextToASureDartIsTheSecondDartOfAClosePairAndIsPulledOntoIt() {
         val sure = Detection(DartClass.DART, 0.9f, 0.7, 0.7)
         val weak = Detection(DartClass.DART, 0.12f, 0.7 - mmShare(10.0), 0.7)
-        val darts = TwoPassDetector(Scripted(640, flatCorners + sure + weak)).detect(flatFrame, flatHint).darts
+        val found = TwoPassDetector(Scripted(640, flatCorners + sure + weak)).detect(flatFrame, flatHint)
+        val darts = found.darts
         assertEquals(2, darts.size)
+        assertEquals(listOf(0.9f, 0.12f), found.strengths)
         assertTrue(near(darts[0], Point(0.7 * 640, 0.7 * 640), 0.5))
         val gapMm = Math.hypot(darts[1].x - darts[0].x, darts[1].y - darts[0].y) / (640 * TwoPassDetector.FLAT_SCALE)
         assertEquals(TwoPassDetector.CLOSE_PAIR_MM, gapMm, 0.1)
@@ -333,6 +335,7 @@ class MlDartTrackerTest {
     private fun pixelOf(hit: DartHit) = boardToPixel.apply(BoardGeometry.centreOf(hit))
 
     private var visible: List<Point> = emptyList()
+    private var strengths: List<Float> = emptyList()
     private var withBoard = true
     private var hidden: Set<Int> = emptySet()
     private var hints = ArrayList<List<Point>?>()
@@ -341,6 +344,7 @@ class MlDartTrackerTest {
         FrameDetections(
             BoardGeometry.MODEL_CALIBRATION_POINTS.mapIndexed { i, p -> if (withBoard && i !in hidden) boardToPixel.apply(p) else null },
             visible,
+            strengths,
         )
     }
     private val tracker = MlDartTracker(detect)
@@ -536,7 +540,7 @@ class MlDartTrackerTest {
         visible = listOf(aPixel)
         repeat(3) { look() }
         visible = listOf(aPixel, bPixel)
-        val events = (0 until 3).flatMap { look() }
+        val events = tracker.process(sceneWithDartsAt(aPixel, bPixel)) + (0 until 2).flatMap { look() }
         assertEquals(1, landed(events).size)
         assertEquals(2, tracker.darts)
         visible = listOf(bPixel)
@@ -570,7 +574,8 @@ class MlDartTrackerTest {
         val landed = ArrayList<TrackerEvent>()
         for (n in 1..3) {
             visible = spots.take(n)
-            repeat(3) { landed += look() }
+            landed += tracker.process(sceneWithDartsAt(*spots.take(n).toTypedArray()))
+            repeat(2) { landed += look() }
         }
         assertEquals(3, landed.filterIsInstance<TrackerEvent.DartLanded>().size)
         assertEquals(3, tracker.darts)
@@ -656,6 +661,106 @@ class MlDartTrackerTest {
     }
 
     @Test
+    fun aWeakMarkWithNoPictureToCompareWithNeedsFourLooks() {
+        val hit = DartHit(20, Multiplier.TRIPLE)
+        visible = listOf(pixelOf(hit))
+        strengths = listOf(0.4f)
+        repeat(3) { assertTrue(landed(look()).isEmpty()) }
+        assertEquals(hit, landed(look()).single().hit)
+    }
+
+    @Test
+    fun aWeakMarkOnAPictureThatShowsNothingNewNeedsTenLooks() {
+        val hit = DartHit(20, Multiplier.TRIPLE)
+        repeat(3) { look() }
+        visible = listOf(pixelOf(hit))
+        strengths = listOf(0.4f)
+        repeat(9) { assertTrue(landed(look()).isEmpty()) }
+        assertEquals(hit, landed(look()).single().hit)
+    }
+
+    @Test
+    fun aStrongMarkAwayFromEveryDartStillCountsAfterTwoLooksOnAStillPicture() {
+        val hit = DartHit(20, Multiplier.TRIPLE)
+        repeat(3) { look() }
+        visible = listOf(pixelOf(hit))
+        strengths = listOf(0.9f)
+        assertTrue(landed(look()).isEmpty())
+        assertEquals(hit, landed(look()).single().hit)
+    }
+
+    @Test
+    fun aStrongMarkBesideADartWhereNothingChangedNeedsTenLooks() {
+        val a = DartHit(20, Multiplier.TRIPLE)
+        visible = listOf(pixelOf(a))
+        strengths = listOf(0.9f)
+        repeat(8) { look() }
+        val ghost = boardToPixel.apply(besideInMm(a, 10.0))
+        visible = listOf(pixelOf(a), ghost)
+        strengths = listOf(0.9f, 0.8f)
+        repeat(9) { assertTrue(landed(look()).isEmpty()) }
+        assertEquals(1, landed(look()).size)
+        assertEquals(2, tracker.darts)
+    }
+
+    @Test
+    fun aWeakMarkBesideADartWhereNothingChangedIsNeverScored() {
+        val a = DartHit(20, Multiplier.TRIPLE)
+        visible = listOf(pixelOf(a))
+        strengths = listOf(0.9f)
+        repeat(3) { look() }
+        assertEquals(1, tracker.darts)
+        visible = listOf(pixelOf(a), boardToPixel.apply(besideInMm(a, 9.0)))
+        strengths = listOf(0.9f, 0.3f)
+        repeat(60) { assertTrue(landed(look()).isEmpty()) }
+        assertEquals(1, tracker.darts)
+    }
+
+    @Test
+    fun aWeakCopyOfADartReadInTheSameLookIsNotAnotherDart() {
+        val a = DartHit(15, Multiplier.DOUBLE)
+        val aPixel = pixelOf(a)
+        val copy = boardToPixel.apply(besideInMm(a, 3.3))
+        repeat(3) { tracker.process(handAt(null)) }
+        visible = listOf(aPixel, copy)
+        strengths = listOf(0.89f, 0.46f)
+        val events = (0 until 20).flatMap { tracker.process(sceneWithDartsAt(aPixel, copy)) }
+        assertEquals(1, landed(events).size)
+        assertEquals(1, tracker.darts)
+    }
+
+    @Test
+    fun aWeakCopyThatShowsUpJustAfterADartLandedIsNotAnotherDartEvenWhilePictureStillDiffers() {
+        val a = DartHit(15, Multiplier.DOUBLE)
+        val aPixel = pixelOf(a)
+        val copy = boardToPixel.apply(besideInMm(a, 3.3))
+        repeat(3) { tracker.process(handAt(null)) }
+        visible = listOf(aPixel)
+        strengths = listOf(0.9f)
+        assertEquals(1, landed(tracker.process(sceneWithDartAt(aPixel))).size)
+        visible = listOf(aPixel, copy)
+        strengths = listOf(0.9f, 0.4f)
+        val events = (0 until 30).flatMap { tracker.process(sceneWithDartsAt(aPixel, copy)) }
+        assertTrue("scored $events", landed(events).isEmpty())
+        assertEquals(1, tracker.darts)
+    }
+
+    @Test
+    fun aWeakSecondDartThatVisiblyLandedBesideAnotherIsScoredAtOnce() {
+        val a = DartHit(15, Multiplier.DOUBLE)
+        val aPixel = pixelOf(a)
+        val bPixel = boardToPixel.apply(besideInMm(a, 3.6))
+        visible = listOf(aPixel)
+        strengths = listOf(0.9f)
+        repeat(8) { look() }
+        assertEquals(1, tracker.darts)
+        visible = listOf(aPixel, bPixel)
+        strengths = listOf(0.9f, 0.14f)
+        assertEquals(1, landed(tracker.process(sceneWithDartsAt(aPixel, bPixel))).size)
+        assertEquals(2, tracker.darts)
+    }
+
+    @Test
     fun aChangeOnlyCountsWhenTheCameraIsSteady() {
         val hit = DartHit(20, Multiplier.TRIPLE)
         repeat(3) { tracker.process(handAt(null)) }
@@ -706,10 +811,9 @@ class MlDartTrackerTest {
         visible = listOf(pixelOf(front))
         repeat(2) { look() }
         assertEquals(1, tracker.darts)
-        // The flights are moved aside: the front dart stays put and the dart behind it comes into view.
+        // The flights are moved aside: the front dart stays put, the picture changes there and the dart behind it comes into view.
         visible = listOf(pixelOf(front), boardToPixel.apply(hidden))
-        assertTrue(landed(look()).isEmpty())
-        val scored = landed(look()).single()
+        val scored = landed(tracker.process(sceneWithDartsAt(boardToPixel.apply(hidden)))).single()
         assertEquals(BoardGeometry.hitAt(hidden), scored.hit)
         assertEquals(2, tracker.darts)
         repeat(5) { assertTrue(landed(look()).isEmpty()) }

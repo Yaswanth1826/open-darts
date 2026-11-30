@@ -33,6 +33,10 @@ DART_SCORE = 0.35
 CAL_SCORE = 0.3
 MM_TO_FLAT = FLAT_SCALE * SIZE / 170.0
 SECTORS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5]
+WEAK = False  # --weak: also use the weak dart marks next to a sure dart, as TwoPassDetector does
+WEAK_MIN = 0.08
+WEAK_REACH_MM = 16.0
+WEAK_PULL_MM = 6.0
 MATCH_MM = 25.0
 IGNORE_BEYOND_MM = 205.0  # the app ignores marks this far from the bull
 
@@ -48,7 +52,9 @@ class Net:
         self.inp = self.it.get_input_details()[0]
         self.out = self.it.get_output_details()[0]
 
-    def run(self, rgb640, min_score=0.25):
+    def run(self, rgb640, min_score=None):
+        min_score = min_score if min_score is not None else (WEAK_MIN if WEAK else 0.25)
+        separation = (0.007 if WEAK else 0.02) * SIZE
         x = rgb640.astype(np.float32)[None] / 255.0
         if self.inp["shape"][-1] != 3:  # channels-first model
             x = np.transpose(x, (0, 3, 1, 2))
@@ -65,7 +71,7 @@ class Net:
         found = sorted(zip(cls[keep], conf[keep], boxes[keep, 0] * SIZE, boxes[keep, 1] * SIZE), key=lambda d: -d[1])
         picked = []
         for c, s, x, y in found:
-            if all(c != c2 or math.hypot(x - x2, y - y2) > 0.02 * SIZE for c2, _, x2, y2 in picked):
+            if all(c != c2 or math.hypot(x - x2, y - y2) > separation for c2, _, x2, y2 in picked):
                 picked.append((int(c), float(s), float(x), float(y)))
         return picked
 
@@ -123,12 +129,30 @@ def letterbox(rgb):
     return canvas, lambda x, y: ((x - ox) / scale, (y - oy) / scale)
 
 
-def read(found, to_frame, refine=None):
+def weak_marks(found, sure):
+    """TwoPassDetector.closeToSure: weak dart marks next to a sure dart, pulled to at most WEAK_PULL_MM from it."""
+    reach, pull = WEAK_REACH_MM * MM_TO_FLAT, WEAK_PULL_MM * MM_TO_FLAT
+    out = []
+    for d in found:
+        if d[0] != 0 or not (WEAK_MIN <= d[1] < DART_SCORE):
+            continue
+        near = min(sure, key=lambda s: math.hypot(s[0] - d[2], s[1] - d[3]))
+        gap = math.hypot(near[0] - d[2], near[1] - d[3])
+        if gap > reach:
+            continue
+        k = pull / gap if gap > pull else 1.0
+        out.append((near[0] + (d[2] - near[0]) * k, near[1] + (d[3] - near[1]) * k))
+    return out
+
+
+def read(found, to_frame, refine=None, weak=False):
     corners = []
     for cls in range(1, 5):
         best = max((d for d in found if d[0] == cls and d[1] >= CAL_SCORE), key=lambda d: d[1], default=None)
         corners.append(to_frame(best[2], best[3]) if best else None)
     marks = [(d[2], d[3]) for d in sorted(found, key=lambda d: -d[1]) if d[0] == 0 and d[1] >= DART_SCORE]
+    if weak and marks:
+        marks += weak_marks(found, marks)
     if refine:
         marks = refine(marks)
     return corners, [to_frame(x, y) for x, y in marks]
@@ -157,7 +181,7 @@ def flattened(net, rgb, corners, tips=None):
     def to_frame(x, y):
         v = flat_to_frame @ np.array([x, y, 1.0])
         return (v[0] / v[2], v[1] / v[2])
-    return read(net.run(flat), to_frame, (lambda marks: tips.refine(flat, marks)) if tips else None)
+    return read(net.run(flat), to_frame, (lambda marks: tips.refine(flat, marks)) if tips else None, weak=WEAK)
 
 
 def detect(net, rgb, hint, tips=None):
@@ -290,8 +314,8 @@ class Tally:
     def report(self, name):
         pct = lambda a, b: "%5.1f%%" % (100.0 * a / b) if b else "   n/a"
         errors = np.array(self.errors) if self.errors else np.array([0.0])
-        print("%-26s score accuracy %s   recall %s   precision %s   tip error median %.1f mm, 90%% under %.1f mm   perfect photos %d/%d" % (
-            name, pct(self.right, self.truth), pct(self.matched, self.truth), pct(self.matched, self.found),
+        print("%-26s score accuracy %s   recall %s   precision %s   extra darts %d   missed %d   tip error median %.1f mm, 90%% under %.1f mm   perfect photos %d/%d" % (
+            name, pct(self.right, self.truth), pct(self.matched, self.truth), pct(self.matched, self.found), self.found - self.matched, self.truth - self.matched,
             np.median(errors), np.percentile(errors, 90), self.perfect, self.photos))
 
 
@@ -301,8 +325,11 @@ def main():
     parser.add_argument("--model", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "src", "main", "assets", "dartnet.tflite"))
     parser.add_argument("--tips", default=None, help="also use the second-stage tip refiner (tiprefine.tflite), as the app does when the file is in its assets")
     parser.add_argument("--cold", action="store_true", help="read the board from scratch in every photo instead of starting from your labelled corners")
+    parser.add_argument("--weak", action="store_true", help="also use weak dart marks next to a sure dart (TwoPassDetector's close-pair rule)")
     parser.add_argument("--out", default=None, help="folder for pictures of the photos that went wrong")
     args = parser.parse_args()
+    global WEAK
+    WEAK = args.weak
     net = Net(args.model)
     tips = TipNet(args.tips) if args.tips else None
     plain, filtered = Tally(), Tally()

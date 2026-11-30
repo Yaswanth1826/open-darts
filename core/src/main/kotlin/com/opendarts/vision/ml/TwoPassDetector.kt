@@ -7,10 +7,14 @@ import kotlin.math.hypot
 
 /**
  * Where the network found the four calibration points (in frame pixels; null where one is missing) and the darts.
- * The corners are in the order of [BoardGeometry.MODEL_CALIBRATION_POINTS].
+ * The corners are in the order of [BoardGeometry.MODEL_CALIBRATION_POINTS]. [strengths] are the network's scores of the darts, in the same order
+ * (empty when they are not known: every dart then counts as sure).
  */
-class FrameDetections(val corners: List<Point?>, val darts: List<Point>) {
+class FrameDetections(val corners: List<Point?>, val darts: List<Point>, val strengths: List<Float> = emptyList()) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
+
+    /** How sure the network was of dart [index] (0..1). */
+    fun strengthOf(index: Int): Float = strengths.getOrNull(index) ?: 1f
 
     val found: Int get() = corners.count { it != null }
 
@@ -85,8 +89,10 @@ class TwoPassDetector(
             found.filter { it.cls == cls && it.score >= calibrationScore }.maxByOrNull { it.score }?.let(toFrame)
         }
         val sure = found.filter { it.cls == DartClass.DART && it.score >= dartScore }
-        val darts = dartMarks(if (withWeak) sure + closeToSure(found, sure) else sure)
-        return FrameDetections(corners, darts)
+        val picked = (if (withWeak) sure + closeToSure(found, sure) else sure).sortedByDescending { it.score }
+        val darts = dartMarks(picked)
+        // The scores only line up with the marks when none was dropped or moved by the tip refiner.
+        return FrameDetections(corners, darts, if (darts.size == picked.size) picked.map { it.score } else emptyList())
     }
 
     /**

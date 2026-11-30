@@ -53,6 +53,16 @@ data class MlTrackerConfig(
     val reanchorMm: Double = 60.0,
     /** A dart that is not seen while another is seen this close to it (mm) may be hidden behind it, so its missing tip is no sign that it was pulled. */
     val hiddenByMm: Double = 40.0,
+    /** The network is less sure of a doubtful dart than this (0..1). Real darts score well above it (nearly all above 0.75); dust, a barrel and a second copy of a dart score lower. */
+    val doubtfulScore: Float = 0.6f,
+    /** A new mark this close (mm) to a dart that is already known, or to a stronger mark arriving with it, may be that dart's barrel, a copy of it or dust beside it: it is doubtful too. */
+    val nearDartMm: Double = 12.0,
+    /** A doubtful mark counts at once when the picture visibly changed at its tip (a dart really landed there). Otherwise it needs this many looks in a row when the calm picture shows no change there... */
+    val confirmLooksStatic: Int = 10,
+    /** ...and this many when there is no calm picture to compare with. A weak mark beside a known dart never counts when the calm picture shows nothing new there. */
+    val confirmLooksDoubtful: Int = 4,
+    /** A weak mark beside a dart that was confirmed only this many looks ago is that dart seen twice, not a second dart: the next one cannot land that fast. */
+    val copyLooks: Int = 4,
 )
 
 /** A dart the tracker knew about, kept so a new tracker (the screen was rebuilt, the phone turned) carries on where the old one stopped. */
@@ -68,9 +78,14 @@ class MlDartTracker(
     private val config: MlTrackerConfig = MlTrackerConfig(),
 ) {
     /** An [ignored] mark is still matched, so it is not scored again, but it is not a dart: it takes no place of the three and is never reported. */
-    private class Known(var board: Point, var pixel: Point, var seenAt: Long, var misses: Int = 0, var ignored: Boolean = false, var rematched: Boolean = true, var vanished: Boolean = false)
-    /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. */
-    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1)
+    private class Known(var board: Point, var pixel: Point, var seenAt: Long, var misses: Int = 0, var ignored: Boolean = false, var rematched: Boolean = true, var vanished: Boolean = false) {
+        /** The look where the dart became known. */
+        val since: Long = seenAt
+    }
+    /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. [best] is the highest score the network gave it. */
+    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f)
+    /** A dart as read in one look: its place on the board and in the picture, and how sure the network was. */
+    private data class Reading(val first: Point, val second: Point, val score: Float)
 
     private val known = ArrayList<Known>()
     private var candidates = ArrayList<Candidate>()
@@ -172,9 +187,9 @@ class MlDartTracker(
         boardToPixel = fit
         view = PlacementAdvisor.assess(fit, frame.width, frame.height)
 
-        val seenNow = found.darts.mapNotNull { pixel ->
+        val seenNow = found.darts.mapIndexedNotNull { i, pixel ->
             val board = toBoard.apply(pixel)
-            if (hypot(board.x, board.y) <= config.ignoreBeyondMm) board to pixel else null
+            if (hypot(board.x, board.y) <= config.ignoreBeyondMm) Reading(board, pixel, found.strengthOf(i)) else null
         }.toMutableList()
 
         val events = ArrayList<TrackerEvent>()
@@ -226,18 +241,35 @@ class MlDartTracker(
             else if (change != null && change.around(fit.apply(dart.board))) dart.vanished = true
         }
         fun fresh(pixel: Point) = change != null && change.around(pixel)
+        // A doubtful mark (the network is unsure of it, or it sits right beside a dart that is already known) is dust, a barrel or a copy of that dart
+        // unless the picture changed at its tip. Without that proof it has to be seen for many looks in a row, and a weak mark beside a dart never
+        // counts while the calm picture shows nothing new there: a dart that really lands changes the picture.
+        fun looksNeeded(board: Point, best: Float): Int {
+            val weak = best < config.doubtfulScore
+            val beside = known.any { dist(it.board, board) <= config.nearDartMm }
+            return when {
+                !weak && !beside -> needed
+                change == null -> maxOf(needed, config.confirmLooksDoubtful)
+                weak && beside -> Int.MAX_VALUE
+                else -> maxOf(needed, config.confirmLooksStatic)
+            }
+        }
+        fun copyOfNewDart(board: Point, best: Float) = best < config.doubtfulScore && known.any { looks - it.since <= config.copyLooks && dist(it.board, board) <= config.nearDartMm }
         val next = ArrayList<Candidate>()
         val confirmed = ArrayList<Candidate>()
-        for ((board, pixel) in unmatched) {
+        for ((board, pixel, score) in unmatched) {
             val candidate = candidates.firstOrNull { dist(it.board, board) <= config.sameDartMm }
+            if (candidate != null) candidates.remove(candidate)
+            val best = maxOf(score, candidate?.best ?: 0f)
+            if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
-                candidates.remove(candidate)
                 candidate.board = board
                 candidate.pixel = pixel
                 candidate.seen++
-                if (!holding && (candidate.seen >= needed || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel)))) confirmed += candidate else next += candidate
+                candidate.best = best
+                if (!holding && (candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel)))) confirmed += candidate else next += candidate
             } else {
-                val dart = Candidate(board, pixel, looks)
+                val dart = Candidate(board, pixel, looks, best = score)
                 if (config.confirmLooksWithChange <= 1 && fresh(pixel)) confirmed += dart else next += dart
             }
         }
@@ -246,6 +278,9 @@ class MlDartTracker(
         candidates = next
         val arrived = confirmed.sortedBy { it.born }.toMutableList()
         if (closing) reanchor(arrived)
+        // A weak mark arriving together with a stronger one right beside it is the same dart seen twice (its barrel, its flights).
+        val copies = arrived.filter { c -> c.best < config.doubtfulScore && arrived.any { it !== c && it.best > c.best && dist(it.board, c.board) <= config.nearDartMm } }
+        arrived.removeAll(copies)
         if (calmLooks >= config.calmLooksToRemove && graceLooks == 0) {
             val boardEmptied = known.isNotEmpty() && known.all { it.misses > 0 }
             val afterHand = if (boardEmptied) config.removeAllAfterMisses else config.removeAfterMisses
