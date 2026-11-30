@@ -3,14 +3,16 @@
 Read this first in a new session. It replaces the long chat history.
 
 ## Project
-Free Android darts app (Kotlin, Jetpack Compose, CameraX, TFLite), repo `D:\Projects\open-darts`.
-Modules: `core` (pure Kotlin: engine, games, vision/tracker), `app` (UI, session, camera), `backend` (Firebase functions, project `open-darts-y1814`), `training` (Python, model training and labelling).
+Free Android darts app (Kotlin, Jetpack Compose, CameraX, TFLite), repo `D:\Projects\open-darts`. An iOS version is being prepared (see "iOS / Kotlin Multiplatform").
+Modules: `core` (Kotlin Multiplatform since 2026-11-30: engine, games, vision/tracker; targets jvm, iosArm64, iosSimulatorArm64; only `commonMain` code), `app` (UI, session, camera, Android only for now), `backend` (Firebase functions, project `open-darts-y1814`), `training` (Python, model training and labelling).
 Camera scoring is the paid feature (Google sign-in, plan checked on the server, `entitlements?.access()?.premium != false`).
 Goal: a premium, stable, fast app ready for Google Play.
 
 ## Owner preferences (important)
 - Short, precise, verified answers. No vague or unchecked claims. Focus on solving problems.
-- Commit locally with **no Co-authored-by trailer**. The owner pushes.
+- Commit locally with **no Co-authored-by trailer**. The owner pushes; ask before pushing anything.
+- All website access is allowed: no need to ask before fetching pages or searching the web.
+- The owner has often asked "are you stuck?": post short progress updates, avoid long silent waits, and prefer token-heavy work (design, code, research) first and slow local runs later.
 - Don't commit Kaggle notebook-only edits.
 - Phone: Realme Narzo 30 Pro 5G (RMX2117, Android 12, Dimensity 800U, 8 GB).
 - Google identity verification for the Play developer account was still pending.
@@ -19,9 +21,11 @@ Goal: a premium, stable, fast app ready for Google Play.
 ```
 $env:JAVA_HOME='C:\temp\jdk17\extract\jdk-17.0.14+7'; $env:Path="$env:JAVA_HOME\bin;$env:Path"
 ```
-- Full check: `.\gradlew.bat :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain -q`. It can take 10+ minutes; run it via `Start-Process cmd ... > t.log` hidden, wait, exit 0 with an empty log means success. Delete `t.log` afterwards.
+- Full check: `.\gradlew.bat :core:jvmTest :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain -q`. It can take 10+ minutes; run it via `Start-Process cmd ... > t.log` hidden, wait, exit 0 with an empty log means success. Delete `t.log` afterwards. (`:core:test` no longer exists: core is multiplatform, so the JVM task is `:core:jvmTest`.)
 - One class: `--tests "*Name*"`.
-- Failures: `app\build\test-results\testDebugUnitTest\*.xml`, `core\build\test-results\test\*.xml`. Robolectric screenshots: `app\build\shots\*.png`.
+- Failures: `app\build\test-results\testDebugUnitTest\*.xml`, `core\build\test-results\jvmTest\*.xml`. Robolectric screenshots: `app\build\shots\*.png`.
+- Toolchain: Gradle 8.14.3, Kotlin 2.2.21, AGP 8.9.2. Core tests run through `kotlin.test` (`core/src/commonTest/.../testing/Asserts.kt` is a small JUnit-style assertion shim). `testReleaseUnitTest` fails with a Robolectric "Unable to resolve activity" error that was already there before this work (not investigated).
+- Apple targets cannot be compiled on Windows, so anything under an `ios*` source set or `iosApp/` is only verifiable by the macOS GitHub Actions runner.
 - Files use CRLF. Commit with `git add -A; git -c core.safecrlf=false commit -q -m "..."` (CRLF warnings are harmless).
 - Compose tests: labels like "25", "Miss", "Bull" also appear as buttons, so use `onAllNodesWithText(x).onLast()`. The message text includes the round label, so use `substring = true`.
 
@@ -48,6 +52,37 @@ $env:JAVA_HOME='C:\temp\jdk17\extract\jdk-17.0.14+7'; $env:Path="$env:JAVA_HOME\
 7. **Not verified on a real phone:** the menu button over the live camera, sound volume and quality, the 36 dp bin target, the faster re-lock, the camera bull-off, the lighter theme.
 8. `plan.md` is stale (last refreshed 2026-11-22). It is not in the repo, only in the old session folder. Use this file instead.
 9. **Label review, then retrain (2026-11-28):** photos live in two git-ignored folders, `Screenshots\Training` (4395 photos, each with a `.labels.json`) and `Screenshots\Holdout` (382). Everything else (the old per-date folders, `my_photos*`, `my_holdout*`, the zips) was deleted; regenerate with `from_captures.py` and `pack_for_kaggle.py`. The owner is re-checking every label: `python label_photos.py ../Screenshots/Training --unreviewed` (a photo passed with SPACE is stamped `"reviewed": true`; `m` shows the model's cyan marks, `h` shows the key help). `audit_labels.py` (model vs label disagreements, writes `audit.json`) feeds `label_photos.py --queue audit.json`. After the review (done 2026-11-28) the YOLO sets were rebuilt: `python from_captures.py ../Screenshots/Training --out ../my_photos --close-repeat 8` (17979 pictures; the 52 photos with two darts under 10 mm apart get 8 extra jittered flat copies, because pasting synthetic darts did not work cleanly) and `python from_captures.py ../Screenshots/Holdout --out ../my_holdout` (1527), then `pack_for_kaggle.py` made `my_photos.zip` (3.6 GB) and `my_holdout.zip` (302 MB) in the repo root (git-ignored). Retrained on Kaggle (2026-11-29, 25 epochs, continued from the previous `best_ckpt.pth`) and **shipped the new `dartnet.tflite`** at the owner's choice. On the 382 holdout photos (`eval_real.py`) it scored 97.2% score accuracy / 98.5% recall / 98.5% precision against 98.2% / 99.5% / 98.2% for the previous model, so it is about 4 photos behind (close to noise); on the 52 close-pair photos both found 70% of the darts, the new one with no false darts. The remaining holdout errors are mostly darts hidden behind others, hand and barrel marks, and bull SB/DB calls. The previous model is in git history (before this commit); `models\` is git-excluded and holds `dartnet_new.tflite` and `best_ckpt.zip` (the new checkpoint, for continuing training). Next: check the D15 close pair and phantom darts on the phone; the weak-mark thresholds (0.08) were tuned on the old model.
+
+## iOS / Kotlin Multiplatform (started 2026-11-30, in progress)
+Owner's request: build the project for iOS, **everything automated in GitHub Actions** (no Mac available), spend effort on getting the structure right now so slow local tasks can be done later.
+
+**Done and committed (nothing pushed yet):**
+- `490a919` Gradle 8.14.3 and Kotlin 2.2.21.
+- `5e8ccac` `core` is a Kotlin Multiplatform module (jvm + iosArm64 + iosSimulatorArm64). All JVM-only APIs were replaced with common ones (`Math.*`, `String.format`, `java.util.Random` became `core/.../util/JavaRandom.kt` and `Numbers.kt` with `toRadians`, `Double.fixed()` and so on). All 292 core tests still pass through `kotlin.test` (`:core:jvmTest`), plus all `:app:testDebugUnitTest` Robolectric tests.
+
+**Decided direction:** Kotlin Multiplatform plus Compose Multiplatform (CMP **1.9.3**, which fits Kotlin 2.2.21; the newest CMP 1.12.x needs a newer Kotlin). Share core, session, UI and theme; thin native iOS bridges.
+- `:core`: done.
+- `:shared` (to create): `com.android.library` with `androidTarget()`, `iosArm64()`, `iosSimulatorArm64()` as a static framework `Shared`, depends on `:core`. Gets `session/`, the pure billing files (`Entitlements.kt`, `Plans.kt`), `ui/**`, theme, `SoundFx`, the common camera pipeline. Material 3 is `org.jetbrains.compose.material3:material3:1.9.0`; icons `org.jetbrains.compose.material:material-icons-extended:1.7.3` (the 20 icons used: MoreVert, Delete, List, CameraAlt, Keyboard, Undo, VolumeOff, VolumeUp, BarChart, PlayArrow, Settings, Add, Remove, KeyboardArrowRight, Adjust, Celebration, Grid3x3, Info, Timer, ArrowBack); `org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.9.6` for `GameSession`.
+- `:app`: thin Android shell (`MainActivity`, manifest, resources and icons, the 20 MB `dartnet.tflite` asset, Firebase, Play Billing, Credentials, `AppCheckSetup`). It injects an app-services host (account, subscriptions) into `OpenDartsApp(host)` so tests can pass fakes.
+- `iosApp/` (to create): XcodeGen `project.yml`, `Podfile` (`TensorFlowLiteSwift`), `Info.plist` (`NSCameraUsageDescription`, orientations), asset catalog, Swift entry plus Swift bridges (AVFoundation camera, TFLite runner, AVSpeechSynthesizer and AVAudioPlayer, UserDefaults).
+
+**Platform seams (expect/actual or interfaces):**
+- `KeyValueStore` and a provider replace `Context.getSharedPreferences` (store names and keys: `history/records`, `saved_game/setup+log`, `players/roster,selected,bulloff`, `camera_calibration/portrait,landscape`, `camera/zoom`, `opendarts_sound/on,speed,full`, `opendarts_detector/asset`, `training`, `opendarts_access`, `opendarts_plan/simulate_free`, the guide's `seen` flag). Android: SharedPreferences. iOS: UserDefaults with name-prefixed keys. Stored data must stay byte-compatible (`HistoryCodec`/`SetupCodec` use `URLEncoder`: write a common percent-encoder that gives the same output).
+- Account and billing: `AccountService : EntitlementProvider` (`available`, `signedIn`, `email`, `busy`, `message`, `isDebugBuild`, `simulateFreePlan`, `refresh()`, `signIn()`, `signOut()`, `deleteAccount()`, `accountHash()`) and `Subscriptions` (`plans`, `message`, `connect()`, `purchase(plan)`, `restore(manual)`), implemented by `RemoteEntitlements`/`PlayBilling` on Android. First iOS build uses an unlocked provider (camera scoring free). StoreKit 2, Sign in with Apple and server-side App Store verification are later and need the owner's decisions.
+- Camera: `CameraView` (CameraX `PreviewView`, `ImageAnalysis` 960x720) and `FrameConverter` stay Android; iOS shows a Swift `UIView` (AVCaptureVideoPreviewLayer) through `UIKitView` and passes upright gray and colour frames to Kotlin as `NSData` (converted with `usePinned` and `memcpy`). `ScoringCamera` logic and `CameraFrame` go common; its `Handler`, `Executors` and atomics become coroutines (`Dispatchers.Default.limitedParallelism(1)`) and `@Volatile`.
+- Detector: Kotlin keeps all pre/post-processing (`YoloDecoder.decode`, input as float32 640x640x3). `TfliteDartNet`/`TfliteTipNet` stay Android (`DartNet`/`TipNet` interfaces already exist in core); on iOS Swift runs the TFLite interpreter and hands raw output bytes back (dart net `[1,8400,9]`, tip net 3 floats).
+- Sound: `SoundFx` already synthesises PCM in pure Kotlin, so Swift only plays WAV bytes; speech uses AVSpeechSynthesizer.
+- Other: open URL and share text (`AccountSection`, `SettingsScreen`, `AdvancedPanel` CSV export), `SimpleDateFormat` in `StatsScreen` and `AdvancedStats` (common date formatter), `System.currentTimeMillis`, keep-screen-on and immersive mode in `GameWindow` (iOS: `UIApplication.idleTimerDisabled`), `BackHandler` (no-op on iOS), `LocalConfiguration` orientation checks (use `LocalWindowInfo.current.containerSize`), `TrainingCollector`/`DebugCapture` stay Android only (stubbed on iOS).
+- Font: `space_grotesk.ttf` is variable; pre-instantiate static Medium and Bold with fontTools `instancer` (check `OFL-SpaceGrotesk.txt` for a reserved name), put them in `shared/src/commonMain/composeResources/font/` and load with `Font(Res.font.…)`.
+- Tests: the 20 files in `app/src/test` (Robolectric UI plus JVM session tests) move with the code to `shared/src/androidUnitTest` (`unitTests.isIncludeAndroidResources = true`).
+
+**iOS CI (to write, `.github/workflows/ios.yml`):** `macos-15` arm64 runner (Xcode 16.4 default, CocoaPods 1.17, Java 17/21; `xcodegen` needs `brew install xcodegen`). Steps: `actions/setup-java` Temurin 17, `gradle/actions/setup-gradle`, cache `~/.konan`, `./gradlew :core:jvmTest :core:iosSimulatorArm64Test`, link `Shared.framework` with Gradle first (`:shared:linkReleaseFrameworkIosArm64`), `xcodegen`, `pod install`, `xcodebuild` with `CODE_SIGNING_ALLOWED=NO` to get an **unsigned .ipa** artifact (sideloadable from Windows with Sideloadly or AltStore using a free Apple ID), optional TestFlight upload gated by secrets. Reference `app/src/main/assets/dartnet.tflite` from the Xcode project (no second copy). Update `build-apk.yml` and `release-bundle.yml` when tests move to `:shared`. Expect several CI iterations to get the first green iOS build.
+
+**Open questions to settle at build time:** compileSdk 35 with the Compose 1.9.4 AARs (may need compileSdk 36 or `android.suppressUnsupportedCompileSdk`); the Compose Gradle plugin repositories under `repositoriesMode FAIL_ON_PROJECT_REPOS`; `Font(Res.font…)` under Robolectric; the TFLite pod's arm64-simulator slice (LiteRT is the alternative); Kotlin 2.2.21 with the Xcode version on the runner.
+
+**Remaining steps, in order:** (1) create `:shared` and move session, UI and tests, keeping `:app:assembleDebug` and every test green; (2) platform seams with Android implementations; (3) `iosMain` actuals plus the Swift bridge registry; (4) `iosApp/` project; (5) CI workflow; (6) docs. Commit at each milestone. **Ask the owner before pushing a branch so the macOS runner can verify the iOS parts**, and say clearly that the iOS code is unverified until then.
+
+**Owner decisions needed:** push permission; Apple Developer account (for TestFlight and App Store; sideloading works without it); StoreKit and sign-in plan; iOS bundle id (suggest `com.opendarts`); app icon (reuse the Android one).
 
 ## Release and Play
 - Upload keystore `C:\Users\YashwanthNimmala\open-darts-keys\upload.jks`, alias `upload`. GitHub secrets are set. The `release-bundle` workflow builds the signed `.aab`. CI is `.github/workflows/build-apk.yml` (Robolectric cache and pre-fetch).
