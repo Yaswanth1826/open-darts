@@ -189,7 +189,30 @@ class GameScreenTest {
         rule.waitForIdle()
         shot("long-names")
         check(rule.onAllNodesWithText("NEXT \u203A").fetchSemanticsNodes().size == 1) { "NEXT missing" }
-        check(rule.onAllNodesWithText("\u2039 PREVIOUS").fetchSemanticsNodes().size == 1) { "PREVIOUS missing" }
+        check(rule.onAllNodesWithText("\u2039 BACK").fetchSemanticsNodes().size == 1) { "BACK missing" }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun withTwoPlayersTheOpponentIsShownOnceAndNextAlwaysHandsOver() {
+        val session = GameSession().also { it.start(GameSetup(playerNames = listOf("Ann", "Bo"), input = InputMode.MANUAL)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.waitForIdle()
+        shot("two-players-start")
+        check(rule.onAllNodesWithText("BO").fetchSemanticsNodes().size == 1) { "the opponent is not shown exactly once" }
+        check(rule.onAllNodesWithText("\u2039 PREVIOUS").fetchSemanticsNodes().isEmpty()) { "PREVIOUS shown for two players" }
+        rule.onNodeWithText("\u2039 BACK").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Ann") { "BACK moved before anyone threw" }
+        rule.onNodeWithText("NEXT \u203A").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Bo") { "NEXT did not hand over to Bo" }
+        // Bo could go back here, yet NEXT has to move on to Ann rather than go back.
+        rule.onNodeWithText("NEXT \u203A").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Ann") { "NEXT went the wrong way: ${session.game!!.currentPlayer.name}" }
+        rule.onNodeWithText("\u2039 BACK").performClick()
+        rule.waitForIdle()
+        check(session.game!!.currentPlayer.name == "Bo") { "BACK did not return to Bo" }
     }
 
     private fun fourPlayers(input: InputMode, shotName: String) {

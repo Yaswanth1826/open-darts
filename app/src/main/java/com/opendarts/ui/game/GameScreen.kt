@@ -281,14 +281,14 @@ private fun ManualGame(session: GameSession, game: DartGame<*>, onExit: () -> Un
                 Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     card(Modifier.weight(1f), true)
                     MessageLine(status)
-                    NeighbourBar(game, onTap = session::selectPlayer)
+                    NeighbourBar(game, onPrevious = session::goBack, onNext = session::handOver)
                 }
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 card(Modifier, false)
                 MessageLine(status)
-                NeighbourBar(game, onTap = session::selectPlayer)
+                NeighbourBar(game, onPrevious = session::goBack, onNext = session::handOver)
             }
             keypad(Modifier.weight(1f))
         }

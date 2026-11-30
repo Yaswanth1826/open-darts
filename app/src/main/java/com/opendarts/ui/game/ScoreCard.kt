@@ -180,35 +180,54 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
 }
 
 /**
- * A short bar under the current player's card: the previous player on the left and the next one on the right, always both,
- * so the board can be read from the oche without repeating the current player. Tapping NEXT hands the throw over; tapping
- * PREVIOUS goes back at the start of a turn (it is dimmed when that is not possible and then only shows a hint).
+ * A short bar under the current player's card: the previous player on the left and the next one on the right, so the board can be
+ * read from the oche without repeating the current player. NEXT hands the throw over; PREVIOUS goes back at the start of a turn
+ * (dimmed when that is not possible). With two players the opponent is both, so the name is shown once on NEXT and the other
+ * button is a plain BACK.
  */
 @Composable
-fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onTap: ((Int) -> Unit)? = null) {
+fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null) {
     ObserveGame()
     val count = game.players.size
     if (count < 2) return
     val current = game.currentPlayerIndex
     val next = (current + 1) % count
     val previous = (current + count - 1) % count
-    val canBack = game.turnHits.isEmpty() && game.canGoBack()
-    val tappable = onTap != null && !game.isFinished
-    // Previous on the left, next on the right; with two players both are the same opponent.
+    val canBack = game.turnHits.isEmpty() && game.canGoBack() && !game.players[previous].isBot
+    val active = !game.isFinished
+    // With two players the previous and the next player are the same person: the name is shown once, on NEXT, and BACK is a plain button.
+    val sameAsNext = previous == next
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        NeighbourChip(game, previous, "\u2039 PREVIOUS", Modifier.weight(1f).fillMaxHeight(), highlight = false, dim = !canBack, tappable, onTap)
-        NeighbourChip(game, next, "NEXT \u203A", Modifier.weight(1f).fillMaxHeight(), highlight = game.turnHits.isNotEmpty(), dim = false, tappable, onTap)
+        if (sameAsNext) {
+            if (!game.players[previous].isBot) BackChip(Modifier.fillMaxHeight(), dim = !canBack, if (active) onPrevious else null)
+        } else {
+            NeighbourChip(game, previous, "\u2039 PREVIOUS", Modifier.weight(1f).fillMaxHeight(), highlight = false, dim = !canBack, if (active) onPrevious else null)
+        }
+        NeighbourChip(game, next, "NEXT \u203A", Modifier.weight(1f).fillMaxHeight(), highlight = game.turnHits.isNotEmpty(), dim = false, if (active) onNext else null)
     }
 }
 
 @Composable
-private fun NeighbourChip(game: DartGame<*>, index: Int, label: String, modifier: Modifier, highlight: Boolean, dim: Boolean, tappable: Boolean, onTap: ((Int) -> Unit)?) {
+private fun BackChip(modifier: Modifier, dim: Boolean, onTap: (() -> Unit)?) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier.alpha(if (dim) 0.6f else 1f).clip(shape).background(Pal.Surface).border(BorderStroke(1.dp, Pal.Line), shape)
+            .then(if (onTap != null) Modifier.clickable { onTap() } else Modifier)
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("\u2039 BACK", color = Pal.Muted, fontFamily = Display, fontSize = 16.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun NeighbourChip(game: DartGame<*>, index: Int, label: String, modifier: Modifier, highlight: Boolean, dim: Boolean, onTap: (() -> Unit)?) {
     val shape = RoundedCornerShape(16.dp)
     val s = standing(game, index)
     Row(
         modifier.alpha(if (dim) 0.6f else 1f).clip(shape).background(Pal.Surface)
             .border(BorderStroke(1.dp, if (highlight) Pal.Lime else Pal.Line), shape)
-            .then(if (tappable) Modifier.clickable { onTap?.invoke(index) } else Modifier)
+            .then(if (onTap != null) Modifier.clickable { onTap() } else Modifier)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

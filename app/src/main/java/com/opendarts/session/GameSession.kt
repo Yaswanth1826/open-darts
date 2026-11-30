@@ -379,22 +379,25 @@ class GameSession : ViewModel() {
         advance()
     }
 
-    /**
-     * A tap on a player's tab. The next player takes over the throw (the visit is closed); at the start of a turn the previous player
-     * is the way back to their darts, to correct them. Anyone else cannot be skipped to.
-     */
-    fun selectPlayer(index: Int) {
+    /** NEXT: the throw goes to the next player and the visit is closed (darts not thrown count as misses). */
+    fun handOver() {
         val g = game ?: return
-        if (bullOff != null || g.isFinished || g.currentPlayer.isBot || index == g.currentPlayerIndex || index !in g.players.indices) return
+        if (bullOff != null || g.isFinished || g.currentPlayer.isBot) return
+        advance()
+    }
+
+    /** PREVIOUS / BACK: at the start of a turn, returns to the previous player's darts so they can be corrected. */
+    fun goBack() {
+        val g = game ?: return
+        if (bullOff != null || g.isFinished || g.currentPlayer.isBot) return
         val count = g.players.size
-        val previous = (g.currentPlayerIndex + count - 1) % count
-        val next = (g.currentPlayerIndex + 1) % count
-        when {
-            index == previous && g.turnHits.isEmpty() && g.canGoBack() -> previousPlayer()
-            index == next -> advance()
-            index == previous -> message = "Tap ${g.players[next].name} to hand over the throw"
-            else -> message = "Tap ${g.players[next].name} to hand over, players cannot be skipped"
+        val refusal = when {
+            g.turnHits.isNotEmpty() -> "Back only works before the first dart of a turn"
+            !g.canGoBack() -> "Already at the first turn"
+            g.players[(g.currentPlayerIndex + count - 1) % count].isBot -> "The computer's turn cannot be changed"
+            else -> null
         }
+        if (refusal == null) previousPlayer() else { message = refusal; changed() }
     }
 
     /** One step of the computer opponent: it throws its next dart, or hands over once its visit is over. */
