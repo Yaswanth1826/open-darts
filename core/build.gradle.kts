@@ -1,16 +1,19 @@
-plugins {
-    id("org.jetbrains.kotlin.jvm")
-}
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+plugins {
+    id("org.jetbrains.kotlin.multiplatform")
 }
 
 kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-}
+    jvm {
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    }
+    iosArm64()
+    iosSimulatorArm64()
 
-dependencies {
-    testImplementation("junit:junit:4.13.2")
+    sourceSets {
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
 }

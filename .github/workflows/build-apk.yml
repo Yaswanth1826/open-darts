@@ -32,8 +32,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
 
       - name: Cache Robolectric Android jars
         uses: actions/cache@v4
@@ -64,7 +62,7 @@ jobs:
             echo "No GOOGLE_SERVICES_JSON secret: building without Firebase (sign-in disabled)."
           fi
       - name: Run unit tests and build debug APK
-        run: gradle :core:test testDebugUnitTest assembleDebug
+        run: ./gradlew :core:jvmTest testDebugUnitTest assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
