@@ -43,6 +43,8 @@ class TwoPassDetector(
     private val weakReachMm: Double = 16.0,
     /** Look for a second tip beside each sure dart in a magnified window, see [zoomedMarks]. */
     private val zoomPass: Boolean = true,
+    /** Also read darts that landed beyond the flattened view from the whole-frame pass, see [withFar]. */
+    private val farPass: Boolean = true,
 ) {
     /** Corner positions (share of the image) of the flattened board, the layout the network was trained on. */
     private val flatCorners: List<Point> = BoardGeometry.MODEL_CALIBRATION_POINTS.map {
@@ -55,7 +57,7 @@ class TwoPassDetector(
     fun detect(frame: ColorFrame, hint: List<Point>? = null): FrameDetections {
         if (hint != null) {
             val again = flattened(frame, hint)
-            if (again != null && again.found >= 3) { hintMisses = 0; return again }
+            if (again != null && again.found >= 3) { hintMisses = 0; return withFar(frame, again, null) }
             // A single bad look (a hand over a corner) is not worth two more network runs; the tracker holds the last board.
             if (again != null && ++hintMisses < HINT_MISSES_BEFORE_SEARCH) return again
         }
@@ -64,7 +66,38 @@ class TwoPassDetector(
         val whole = look(frame)
         val rough = completeCorners(whole.corners) ?: return whole
         val refined = flattened(frame, rough)
-        return if (refined != null && refined.found >= 3) refined else whole
+        return if (refined != null && refined.found >= 3) withFar(frame, refined, whole) else whole
+    }
+
+    private var farLooks = 0
+    private var far: List<Pair<Point, Float>> = emptyList()
+
+    /**
+     * The flattened view only reaches about 226 mm from the bull, so a dart that missed the board far out is not in it. The whole-frame pass sees
+     * the whole picture (at a lower resolution, enough for a far miss), so its darts beyond [FAR_MM] are added. It is run only every [FAR_EVERY_LOOKS] looks
+     * (or whenever the board is searched anyway, [whole]); in between the last far darts are reused.
+     */
+    private fun withFar(frame: ColorFrame, result: FrameDetections, whole: FrameDetections?): FrameDetections {
+        if (!farPass) return result
+        val corners = result.calibration ?: return result
+        val toFlat = runCatching { Homography.fromFourPoints(corners, flatCorners) }.getOrNull() ?: return result
+        val perMm = net.inputSize * FLAT_SCALE
+        val centre = net.inputSize / 2.0
+        fun mmOf(p: Point) = toFlat.apply(p).let { hypot(it.x - centre, it.y - centre) / perMm }
+
+        val source = whole ?: if (++farLooks >= FAR_EVERY_LOOKS) look(frame) else null
+        if (source != null) {
+            farLooks = 0
+            far = source.darts.mapIndexed { i, p -> p to source.strengthOf(i) }.filter { (p, _) -> mmOf(p) >= FAR_MM }
+        }
+        val own = result.darts.map { toFlat.apply(it) }
+        val extra = far.filter { (p, _) ->
+            val f = toFlat.apply(p)
+            mmOf(p) >= FAR_MM && own.none { hypot(it.x - f.x, it.y - f.y) / perMm < FAR_DUPLICATE_MM }
+        }
+        if (extra.isEmpty()) return result
+        val strengths = if (result.strengths.size == result.darts.size) result.strengths + extra.map { it.second } else emptyList()
+        return FrameDetections(result.corners, result.darts + extra.map { it.first }, strengths)
     }
 
     private fun look(frame: ColorFrame): FrameDetections {
@@ -150,6 +183,9 @@ class TwoPassDetector(
         /** The flattened training images show the 170 mm outer edge of the board at 0.37628 of their size. */
         const val HINT_MISSES_BEFORE_SEARCH = 2
         const val CLOSE_PAIR_MM = 6.0
+        const val FAR_MM = 215.0
+        const val FAR_DUPLICATE_MM = 12.0
+        const val FAR_EVERY_LOOKS = 3
         val ZOOMS = listOf(2.0, 3.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0

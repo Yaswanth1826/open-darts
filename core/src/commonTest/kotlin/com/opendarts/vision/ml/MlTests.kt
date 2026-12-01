@@ -130,7 +130,7 @@ class TwoPassDetectorTest {
 
     @Test
     fun findsASideOnBoardByFlatteningItAndMapsBackToFramePixels() {
-        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame())
+        val result = TwoPassDetector(net, zoomPass = false, farPass = false).detect(sideFrame())
         val cal = result.calibration!!
         corners.forEachIndexed { i, p -> assertTrue("corner ${i + 1}: ${cal[i]} vs $p", near(cal[i], p)) }
         assertEquals(1, result.darts.size)
@@ -141,7 +141,7 @@ class TwoPassDetectorTest {
     @Test
     fun skipsTheFirstPassWhenTheBoardIsAlreadyKnown() {
         val hint = corners.map { Point(it.x + 6, it.y - 5) }
-        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame(), hint)
+        val result = TwoPassDetector(net, zoomPass = false, farPass = false).detect(sideFrame(), hint)
         assertEquals(1, runs)
         assertTrue(near(result.calibration!![2], corners[2]))
         assertTrue(near(result.darts.single(), dartAt))
@@ -150,7 +150,7 @@ class TwoPassDetectorTest {
     @Test
     fun fallsBackToTheWholeFrameWhenTheHintIsWrong() {
         val hint = corners.map { Point(it.x * 0.5, it.y * 0.5) }
-        val detector = TwoPassDetector(net, zoomPass = false)
+        val detector = TwoPassDetector(net, zoomPass = false, farPass = false)
         detector.detect(sideFrame(), hint)
         assertEquals(1, runs)
         val result = detector.detect(sideFrame(), hint)
@@ -160,7 +160,7 @@ class TwoPassDetectorTest {
 
     @Test
     fun stillFindsTheDartWhenOneCornerIsHidden() {
-        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame(listOf(0, 1, 3)))
+        val result = TwoPassDetector(net, zoomPass = false, farPass = false).detect(sideFrame(listOf(0, 1, 3)))
         assertEquals(3, result.found)
         assertNull(result.corners[2])
         assertTrue(near(result.darts.single(), dartAt))
@@ -169,7 +169,7 @@ class TwoPassDetectorTest {
     @Test
     fun reportsNoBoardWhenCalibrationPointsAreMissing() {
         val frame = frameWithDots(640, 480, listOf(1 to Point(100.0, 100.0), 2 to Point(200.0, 200.0), DartClass.DART to Point(150.0, 150.0)))
-        assertNull(TwoPassDetector(net, zoomPass = false).detect(frame).calibration)
+        assertNull(TwoPassDetector(net, zoomPass = false, farPass = false).detect(frame).calibration)
     }
 
     /** A network that always answers with the same detections, in shares of the (flattened) image. */
@@ -1136,7 +1136,7 @@ class MlDartTrackerTest {
 
     @Test
     fun ignoresDartsOutsideTheBoard() {
-        visible = listOf(boardToPixel.apply(Point(0.0, 230.0)))
+        visible = listOf(boardToPixel.apply(Point(0.0, 340.0)))
         repeat(3) { assertTrue(look().isEmpty()) }
         assertEquals(0, tracker.darts)
     }
