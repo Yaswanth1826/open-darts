@@ -130,7 +130,7 @@ class TwoPassDetectorTest {
 
     @Test
     fun findsASideOnBoardByFlatteningItAndMapsBackToFramePixels() {
-        val result = TwoPassDetector(net).detect(sideFrame())
+        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame())
         val cal = result.calibration!!
         corners.forEachIndexed { i, p -> assertTrue("corner ${i + 1}: ${cal[i]} vs $p", near(cal[i], p)) }
         assertEquals(1, result.darts.size)
@@ -141,7 +141,7 @@ class TwoPassDetectorTest {
     @Test
     fun skipsTheFirstPassWhenTheBoardIsAlreadyKnown() {
         val hint = corners.map { Point(it.x + 6, it.y - 5) }
-        val result = TwoPassDetector(net).detect(sideFrame(), hint)
+        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame(), hint)
         assertEquals(1, runs)
         assertTrue(near(result.calibration!![2], corners[2]))
         assertTrue(near(result.darts.single(), dartAt))
@@ -150,7 +150,7 @@ class TwoPassDetectorTest {
     @Test
     fun fallsBackToTheWholeFrameWhenTheHintIsWrong() {
         val hint = corners.map { Point(it.x * 0.5, it.y * 0.5) }
-        val detector = TwoPassDetector(net)
+        val detector = TwoPassDetector(net, zoomPass = false)
         detector.detect(sideFrame(), hint)
         assertEquals(1, runs)
         val result = detector.detect(sideFrame(), hint)
@@ -160,7 +160,7 @@ class TwoPassDetectorTest {
 
     @Test
     fun stillFindsTheDartWhenOneCornerIsHidden() {
-        val result = TwoPassDetector(net).detect(sideFrame(listOf(0, 1, 3)))
+        val result = TwoPassDetector(net, zoomPass = false).detect(sideFrame(listOf(0, 1, 3)))
         assertEquals(3, result.found)
         assertNull(result.corners[2])
         assertTrue(near(result.darts.single(), dartAt))
@@ -169,12 +169,18 @@ class TwoPassDetectorTest {
     @Test
     fun reportsNoBoardWhenCalibrationPointsAreMissing() {
         val frame = frameWithDots(640, 480, listOf(1 to Point(100.0, 100.0), 2 to Point(200.0, 200.0), DartClass.DART to Point(150.0, 150.0)))
-        assertNull(TwoPassDetector(net).detect(frame).calibration)
+        assertNull(TwoPassDetector(net, zoomPass = false).detect(frame).calibration)
     }
 
     /** A network that always answers with the same detections, in shares of the (flattened) image. */
     private class Scripted(override val inputSize: Int, private val answer: List<Detection>) : DartNet {
         override fun run(image: ColorFrame) = answer
+    }
+
+    /** Answers [first] on the first look at the flat board, [zoomed] on the first magnified look and nothing after that. */
+    private class ScriptedZoom(override val inputSize: Int, private val first: List<Detection>, private val zoomed: List<Detection>) : DartNet {
+        var runs = 0
+        override fun run(image: ColorFrame) = when (runs++) { 0 -> first; 1 -> zoomed; else -> emptyList() }
     }
 
     private val flatFrame = ColorFrame(640, 640, ByteArray(640 * 640 * 3))
@@ -195,6 +201,19 @@ class TwoPassDetectorTest {
         assertTrue(near(darts[0], Point(0.7 * 640, 0.7 * 640), 0.5))
         val gapMm = hypot(darts[1].x - darts[0].x, darts[1].y - darts[0].y) / (640 * TwoPassDetector.FLAT_SCALE)
         assertEquals(TwoPassDetector.CLOSE_PAIR_MM, gapMm, 0.1)
+    }
+
+    @Test
+    fun aSecondTipThatOnlyShowsInTheMagnifiedWindowIsAddedAtItsOwnPlace() {
+        val sure = Detection(DartClass.DART, 0.9f, 0.7, 0.7)
+        val tipPx = (0.7 - mmShare(8.0)) * 640
+        val second = Detection(DartClass.DART, 0.8f, (tipPx - (0.7 * 640 - 160)) / 320, 0.5)
+        val net = ScriptedZoom(640, flatCorners + sure, listOf(second))
+        val found = TwoPassDetector(net).detect(flatFrame, flatHint)
+        assertEquals(2, found.darts.size)
+        assertEquals(listOf(0.9f, 0.8f), found.strengths)
+        val gapMm = hypot(found.darts[1].x - found.darts[0].x, found.darts[1].y - found.darts[0].y) / (640 * TwoPassDetector.FLAT_SCALE)
+        assertEquals(8.0, gapMm, 0.3)
     }
 
     @Test

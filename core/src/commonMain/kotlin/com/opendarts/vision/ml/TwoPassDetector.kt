@@ -41,6 +41,8 @@ class TwoPassDetector(
     /** Two tips only a few millimetres apart read as one dart: the second one only gets a weak score. Such a mark counts when a sure dart is this close (mm) to it. */
     private val weakDartScore: Float = YoloDecoder.WEAK_SCORE,
     private val weakReachMm: Double = 16.0,
+    /** Look for a second tip beside each sure dart in a magnified window, see [zoomedMarks]. */
+    private val zoomPass: Boolean = true,
 ) {
     /** Corner positions (share of the image) of the flattened board, the layout the network was trained on. */
     private val flatCorners: List<Point> = BoardGeometry.MODEL_CALIBRATION_POINTS.map {
@@ -78,17 +80,49 @@ class TwoPassDetector(
         val size = net.inputSize
         val flat = frame.warp(flatToFrame, size)
         val found = net.run(flat)
-        return read(found, { flatToFrame.apply(it.x * size, it.y * size) }, withWeak = true) { darts ->
+        val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
+        return read(found, { flatToFrame.apply(it.x * size, it.y * size) }, withWeak = true, extra = extra) { darts ->
             val marks = darts.sortedByDescending { it.score }.map { Point(it.x * size, it.y * size) }
             (tips?.refine(flat, marks) ?: marks).map { flatToFrame.apply(it.x, it.y) }
         }
     }
 
-    private fun read(found: List<Detection>, toFrame: (Detection) -> Point, withWeak: Boolean = false, dartMarks: (List<Detection>) -> List<Point> = { it.map(toFrame) }): FrameDetections {
+    private var zoomedFor: List<Detection> = emptyList()
+    private var zoomed: List<Detection> = emptyList()
+    private var looksSinceZoom = 0
+
+    /**
+     * A second tip that nearly touches a sure dart only gets a weak score on the whole flat board, but is found clearly in a magnified
+     * window around that dart. This costs two extra network runs per dart, so it only runs when the sure darts changed (or every
+     * [ZOOM_REFRESH_LOOKS] looks); in between the last result is reused.
+     */
+    private fun zoomedMarks(flat: ColorFrame, sure: List<Detection>): List<Detection> {
+        val same = sure.size == zoomedFor.size && sure.all { s -> zoomedFor.any { hypot(it.x - s.x, it.y - s.y) < SAME_DART_SHARE } }
+        if (same && ++looksSinceZoom < ZOOM_REFRESH_LOOKS) return zoomed
+        looksSinceZoom = 0
+        val size = net.inputSize
+        val found = ArrayList<Detection>()
+        for (dart in sure) for (zoom in ZOOMS) {
+            val side = size / zoom
+            val cx = (dart.x * size).coerceIn(side / 2, size - side / 2)
+            val cy = (dart.y * size).coerceIn(side / 2, size - side / 2)
+            for (d in net.run(flat.window(cx, cy, side, size))) {
+                if (d.cls != DartClass.DART || d.score < ZOOM_SCORE) continue
+                val mark = Detection(d.cls, d.score, (cx - side / 2 + d.x * side) / size, (cy - side / 2 + d.y * side) / size)
+                if (hypot(mark.x - dart.x, mark.y - dart.y) > ZOOM_REACH_MM * FLAT_SCALE) continue
+                if ((sure + found).none { hypot(it.x - mark.x, it.y - mark.y) < YoloDecoder.TIP_SEPARATION * 1.5 }) found += mark
+            }
+        }
+        zoomedFor = sure
+        zoomed = found
+        return found
+    }
+
+    private fun read(found: List<Detection>, toFrame: (Detection) -> Point, withWeak: Boolean = false, extra: List<Detection> = emptyList(), dartMarks: (List<Detection>) -> List<Point> = { it.map(toFrame) }): FrameDetections {
         val corners = (DartClass.CAL_FIRST..DartClass.CAL_LAST).map { cls ->
             found.filter { it.cls == cls && it.score >= calibrationScore }.maxByOrNull { it.score }?.let(toFrame)
         }
-        val sure = found.filter { it.cls == DartClass.DART && it.score >= dartScore }
+        val sure = found.filter { it.cls == DartClass.DART && it.score >= dartScore } + extra
         val picked = (if (withWeak) sure + closeToSure(found, sure) else sure).sortedByDescending { it.score }
         val darts = dartMarks(picked)
         // The scores only line up with the marks when none was dropped or moved by the tip refiner.
@@ -107,7 +141,8 @@ class TwoPassDetector(
             val gap = hypot(next.x - weak.x, next.y - weak.y)
             if (gap > reach) return@mapNotNull null
             val k = if (gap > pull) pull / gap else 1.0
-            Detection(weak.cls, weak.score, next.x + (weak.x - next.x) * k, next.y + (weak.y - next.y) * k)
+            val moved = Detection(weak.cls, weak.score, next.x + (weak.x - next.x) * k, next.y + (weak.y - next.y) * k)
+            moved.takeIf { m -> sure.none { hypot(it.x - m.x, it.y - m.y) < YoloDecoder.TIP_SEPARATION * 1.5 } }
         }
     }
 
@@ -115,6 +150,12 @@ class TwoPassDetector(
         /** The flattened training images show the 170 mm outer edge of the board at 0.37628 of their size. */
         const val HINT_MISSES_BEFORE_SEARCH = 2
         const val CLOSE_PAIR_MM = 6.0
+        val ZOOMS = listOf(2.0, 3.0)
+        const val ZOOM_SCORE = 0.6f
+        const val ZOOM_REACH_MM = 16.0
+        const val ZOOM_REFRESH_LOOKS = 5
+        /** About 3 mm: darts closer than this between two looks are the same dart. */
+        const val SAME_DART_SHARE = 3.0 * (0.37628 / BoardGeometry.DOUBLE_OUTER_RADIUS)
         const val FLAT_SCALE = 0.37628 / BoardGeometry.DOUBLE_OUTER_RADIUS
     }
 }
