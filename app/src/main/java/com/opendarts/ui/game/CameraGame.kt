@@ -272,7 +272,7 @@ private fun CameraArea(
                     when {
                         aligning -> AlignCard(onLock, onCancelAlign)
                         !finished && status.phase != CameraPhase.TRACKING -> FindingCard(status.phase == CameraPhase.NOT_FOUND, camera, onAlign, onCalibrate, onTips)
-                        else -> StatusPill(status, message, showBoard, Modifier.align(Alignment.CenterHorizontally))
+                        else -> StatusPill(status, message, showBoard || (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0, Modifier.align(Alignment.CenterHorizontally))
                     }
                 }
                 ZoomButtons(zoom, zoomRange, onZoom, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
