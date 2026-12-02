@@ -65,6 +65,7 @@ import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.TfliteTipNet
+import com.opendarts.ui.camera.DetectionOptions
 import com.opendarts.ui.camera.TrainingCollector
 import com.opendarts.ui.common.CameraGuide
 import com.opendarts.ui.common.SetupTipsDialog
@@ -122,6 +123,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             net = TfliteDartNet.loadOrNull(context, model),
             tipNet = TfliteTipNet.loadOrNull(context),
             collector = collector,
+            zoomPass = DetectionOptions.zoomPass(context),
+            farPass = DetectionOptions.farPass(context),
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)

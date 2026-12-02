@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
+import com.opendarts.ui.camera.DetectionOptions
 import com.opendarts.ui.camera.TrainingCollector
 import com.opendarts.ui.common.SectionLabel
 import com.opendarts.ui.common.findActivity
@@ -42,6 +43,20 @@ import com.opendarts.ui.theme.Display
 import com.opendarts.ui.theme.Pal
 
 @Composable
+private fun PassSwitch(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+            Text(hint, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+        }
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Pal.Lime, checkedThumbColor = Pal.OnLime, uncheckedTrackColor = Pal.Raised, uncheckedThumbColor = Pal.Muted, uncheckedBorderColor = Pal.Line),
+        )
+    }
+}
+
+@Composable
 fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
     val context = LocalContext.current
     var sound by remember { mutableStateOf(SoundSetting.isOn(context)) }
@@ -50,6 +65,8 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
     var simulate by remember { mutableStateOf(entitlements.simulateFreePlan) }
     var tips by remember { mutableStateOf(false) }
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
+    var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
+    var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
     var notices by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -122,6 +139,11 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
                         colors = SwitchDefaults.colors(checkedTrackColor = Pal.Lime, checkedThumbColor = Pal.OnLime, uncheckedTrackColor = Pal.Raised, uncheckedThumbColor = Pal.Muted, uncheckedBorderColor = Pal.Line),
                     )
                 }
+            }
+            if (entitlements.isDebugBuild) {
+                SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
+                PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
+                PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
             }
             SectionLabel("About", Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().panel(18.dp).clickable { notices = true }.padding(horizontal = 16.dp, vertical = 16.dp)) {

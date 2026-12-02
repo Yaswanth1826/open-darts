@@ -63,8 +63,10 @@ class ScoringCamera(
     private val net: DartNet? = null,
     private val tipNet: TipNet? = null,
     private val collector: TrainingCollector? = null,
+    zoomPass: Boolean = true,
+    farPass: Boolean = true,
 ) {
-    private val mlTracker = net?.let { MlDartTracker(TwoPassDetector(it, tips = tipNet?.let(::TipRefiner))::detect) }
+    private val mlTracker = net?.let { MlDartTracker(TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass)::detect) }
     @Volatile private var mlActive = net != null
     @Volatile private var released = false
     private var lastLook = 0L
