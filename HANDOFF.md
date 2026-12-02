@@ -101,3 +101,5 @@ Owner's request: build the project for iOS, **everything automated in GitHub Act
 - `DartGame` snapshots are immutable. `throwDart` after `turnOver` implicitly calls `endTurn`. `advance()` pads a short visit with `DartHit.MISS`, so going back shows those misses (they can be corrected). The X01 leg starter rotates each leg; player order is throwing order and index 0 starts.
 - `DartHit(base, multiplier)` has `single`, `double`, `treble` factories. The enum value is `Multiplier.TRIPLE`.
 - `VisitCall.of` still returns "Bust"/"Game shot" text; the session just doesn't speak it, and shows "Bust" as "NO SCORE".
+
+**Retrain 2026-12-02:** fine-tuned 12 epochs from the previous best_ckpt with the extra batch my_photos_011226.zip (notebook EXTRA_PHOTOS); shipped the new dartnet.tflite. Holdout (382, --weak): 97.2% / 98.5% / 98.3% vs 97.3% / 98.5% / 98.0% for the old one, so equal with 2 fewer false darts. Old model and new checkpoint are in git-excluded models\ (dartnet_old_before011226.tflite, est_ckpt_011226.pth). Far pass (flat view + whole-frame, ignoreBeyondMm 320) is not yet verified on the phone: watch lookMs and phantom darts from bumpers.
