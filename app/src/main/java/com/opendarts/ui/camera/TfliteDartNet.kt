@@ -120,6 +120,8 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         fun label(asset: String): String = when (asset) {
             "dartnet_yolox_tiny.tflite" -> "YOLOX-Tiny"
             "dartnet_yolox_nano.tflite" -> "YOLOX-Nano"
+            ASSET -> "Standard (float)"
+            "dartnet_int8.tflite" -> "Int8 weights"
             else -> asset.removePrefix("dartnet").removePrefix("_").removeSuffix(".tflite").replace('_', ' ').ifBlank { "Default" }
         }
 
