@@ -59,7 +59,7 @@ def to_onnx(wrapper, size, path):
     return dummy.numpy()
 
 
-def to_tflite(onnx_path, work, out):
+def to_tflite(onnx_path, work, out, dynamic=False):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     # onnx2tf looks for (and otherwise downloads) a sample picture file in the working folder; it only feeds optional checks
@@ -67,7 +67,8 @@ def to_tflite(onnx_path, work, out):
     command = [sys.executable, "-m", "onnx2tf", "-i", os.path.abspath(onnx_path), "-o", "saved_model", "-n"]
     print("$", " ".join(command), flush=True)
     subprocess.run(command, check=True, cwd=work)
-    found = sorted(glob.glob(os.path.join(work, "saved_model", "*float32.tflite"))) or sorted(glob.glob(os.path.join(work, "saved_model", "*.tflite")))
+    pattern = "*dynamic_range_quant.tflite" if dynamic else "*float32.tflite"
+    found = sorted(glob.glob(os.path.join(work, "saved_model", pattern))) or sorted(glob.glob(os.path.join(work, "saved_model", "*.tflite")))
     if not found:
         raise SystemExit("onnx2tf produced no .tflite file")
     shutil.copy(found[0], out)
@@ -101,14 +102,16 @@ def main():
     parser.add_argument("--ckpt", required=True)
     parser.add_argument("--out", default="dartnet.tflite")
     parser.add_argument("--work", default="export_work")
+    parser.add_argument("--dynamic", action="store_true", help="ship onnx2tf's dynamic-range (int8 weights) model: smaller and often faster on the CPU; check it with eval_real.py first")
     args = parser.parse_args()
 
     exp, wrapper = load(args.exp, args.ckpt)
     os.makedirs(args.work, exist_ok=True)
     onnx_path = os.path.join(args.work, "dartnet.onnx")
     sample = to_onnx(wrapper, exp.test_size, onnx_path)
-    to_tflite(onnx_path, os.path.join(args.work, "tf"), args.out)
-    check(onnx_path, args.out, sample)
+    to_tflite(onnx_path, os.path.join(args.work, "tf"), args.out, args.dynamic)
+    if not args.dynamic:
+        check(onnx_path, args.out, sample)
     print("wrote", args.out, "-", round(os.path.getsize(args.out) / 1e6, 1), "MB")
 
 

@@ -6,6 +6,8 @@ import com.opendarts.vision.ml.DartNet
 import com.opendarts.vision.ml.Detection
 import com.opendarts.vision.ml.YoloDecoder
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.CompatibilityList
+import org.tensorflow.lite.gpu.GpuDelegate
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -13,7 +15,10 @@ import java.nio.ByteOrder
  * The trained dart detector, run with TensorFlow Lite. The model file is `assets/dartnet.tflite`
  * (see the `training` folder); without it the app falls back to the classic detection.
  */
-class TfliteDartNet private constructor(private val interpreter: Interpreter) : DartNet, AutoCloseable {
+class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean) : DartNet, AutoCloseable {
+    private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(4))
+    private var gpu: GpuDelegate? = null
+    private var gpuTried = false
     private val shape = interpreter.getInputTensor(0).shape()
     /** Models are exported either as [1, H, W, 3] or, less often, as [1, 3, H, W]. */
     private val channelsFirst = shape[1] == 3 && shape[3] != 3
@@ -41,12 +46,51 @@ class TfliteDartNet private constructor(private val interpreter: Interpreter) : 
         }
         input.asFloatBuffer().put(values)
         output.rewind()
-        interpreter.run(input, output)
+        if (wantGpu && !gpuTried) tryGpu()
+        try {
+            interpreter.run(input, output)
+        } catch (e: Throwable) {
+            if (gpu == null) throw e
+            useProcessor()
+            output.rewind()
+            interpreter.run(input, output)
+        }
         output.rewind()
         val result = FloatArray(output.capacity() / 4)
         output.asFloatBuffer().get(result)
         val dims = outputShape.filter { it > 1 }
         return YoloDecoder.decode(result, dims[0], dims[1], inputSize, scoreThreshold = YoloDecoder.WEAK_SCORE, suppressDistance = YoloDecoder.TIP_SEPARATION)
+    }
+
+    /**
+     * The graphics chip is much faster on phones that support it. Its delegate must be made on the thread that runs the network, so it is
+     * made on the first look, not when the model is loaded. A phone or model it cannot handle stays on the processor.
+     */
+    private fun tryGpu() {
+        gpuTried = true
+        if (!CompatibilityList().use { it.isDelegateSupportedOnThisDevice }) return
+        val delegate = GpuDelegate()
+        try {
+            val onGpu = Interpreter(model, Interpreter.Options().addDelegate(delegate))
+            onGpu.run(input, output)
+            interpreter.close()
+            interpreter = onGpu
+            gpu = delegate
+            input.rewind()
+            output.rewind()
+        } catch (e: Throwable) {
+            runCatching { delegate.close() }
+            input.rewind()
+            output.rewind()
+        }
+    }
+
+    private fun useProcessor() {
+        runCatching { interpreter.close() }
+        runCatching { gpu?.close() }
+        gpu = null
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(4))
+        input.rewind()
     }
 
     /** Waits for a running look to finish, so the interpreter is never freed while it is in use. */
@@ -55,6 +99,7 @@ class TfliteDartNet private constructor(private val interpreter: Interpreter) : 
         if (closed) return
         closed = true
         interpreter.close()
+        runCatching { gpu?.close() }
     }
 
     companion object {
@@ -93,7 +138,7 @@ class TfliteDartNet private constructor(private val interpreter: Interpreter) : 
         fun loadOrNull(context: Context, asset: String = ASSET): TfliteDartNet? = runCatching {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
-            TfliteDartNet(Interpreter(model, Interpreter.Options().setNumThreads(4)))
+            TfliteDartNet(model, DetectionOptions.gpu(context))
         }.getOrNull()
     }
 }

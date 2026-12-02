@@ -53,8 +53,26 @@ class TwoPassDetector(
 
     private var hintMisses = 0
 
-    /** [hint] is where the corners were last time, if known. */
+    private val change = FrameChange()
+    private var cached: FrameDetections? = null
+    private var cachedLooks = 0
+
+    /**
+     * [hint] is where the corners were last time, if known. A frame that shows the same scene as the last one reuses the last answer (the
+     * network is skipped), but never for more than [MAX_REUSED_LOOKS] looks in a row.
+     */
     fun detect(frame: ColorFrame, hint: List<Point>? = null): FrameDetections {
+        val before = cached
+        val changed = change.changed(frame)
+        if (!changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
+            cachedLooks++
+            return before
+        }
+        cachedLooks = 0
+        return detectNow(frame, hint).also { cached = it }
+    }
+
+    private fun detectNow(frame: ColorFrame, hint: List<Point>?): FrameDetections {
         if (hint != null) {
             val again = flattened(frame, hint)
             if (again != null && again.found >= 3) { hintMisses = 0; return withFar(frame, again, null) }
@@ -188,6 +206,7 @@ class TwoPassDetector(
         const val FAR_MM = 215.0
         const val FAR_DUPLICATE_MM = 12.0
         const val FAR_EVERY_LOOKS = 8
+        const val MAX_REUSED_LOOKS = 10
         val ZOOMS = listOf(2.0, 3.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0

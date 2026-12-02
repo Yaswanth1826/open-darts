@@ -67,6 +67,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
     var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
     var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
+    var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
     var notices by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -144,6 +145,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
                 SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
                 PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
                 PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
+                PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }
             }
             SectionLabel("About", Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().panel(18.dp).clickable { notices = true }.padding(horizontal = 16.dp, vertical = 16.dp)) {
