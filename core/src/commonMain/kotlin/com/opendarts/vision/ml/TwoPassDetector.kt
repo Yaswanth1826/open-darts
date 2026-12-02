@@ -120,22 +120,26 @@ class TwoPassDetector(
         }
     }
 
-    private var zoomedFor: List<Detection> = emptyList()
-    private var zoomed: List<Detection> = emptyList()
-    private var looksSinceZoom = 0
+    private class Zoomed(val dart: Detection, val marks: List<Detection>)
+    private var zoomedDarts: List<Zoomed> = emptyList()
 
     /**
      * A second tip that nearly touches a sure dart only gets a weak score on the whole flat board, but is found clearly in a magnified
-     * window around that dart. This costs two extra network runs per dart, so it only runs when the sure darts changed (or every
-     * [ZOOM_REFRESH_LOOKS] looks); in between the last result is reused.
+     * window around that dart. Each dart is magnified once, and only one new dart per look (two network runs), so a look never gets
+     * slow; the result is kept for as long as the dart stays where it is.
      */
     private fun zoomedMarks(flat: ColorFrame, sure: List<Detection>): List<Detection> {
-        val same = sure.size == zoomedFor.size && sure.all { s -> zoomedFor.any { hypot(it.x - s.x, it.y - s.y) < SAME_DART_SHARE } }
-        if (same && ++looksSinceZoom < ZOOM_REFRESH_LOOKS) return zoomed
-        looksSinceZoom = 0
+        fun same(a: Detection, b: Detection) = hypot(a.x - b.x, a.y - b.y) < SAME_DART_SHARE
+        val kept = zoomedDarts.filter { z -> sure.any { same(it, z.dart) } }
+        val fresh = sure.firstOrNull { s -> kept.none { same(it.dart, s) } }
+        zoomedDarts = if (fresh == null) kept else kept + Zoomed(fresh, zoomAround(flat, fresh, sure))
+        return zoomedDarts.flatMap { it.marks }.filter { m -> sure.none { hypot(it.x - m.x, it.y - m.y) < YoloDecoder.TIP_SEPARATION * 1.5 } }
+    }
+
+    private fun zoomAround(flat: ColorFrame, dart: Detection, sure: List<Detection>): List<Detection> {
         val size = net.inputSize
         val found = ArrayList<Detection>()
-        for (dart in sure) for (zoom in ZOOMS) {
+        for (zoom in ZOOMS) {
             val side = size / zoom
             val cx = (dart.x * size).coerceIn(side / 2, size - side / 2)
             val cy = (dart.y * size).coerceIn(side / 2, size - side / 2)
@@ -146,8 +150,6 @@ class TwoPassDetector(
                 if ((sure + found).none { hypot(it.x - mark.x, it.y - mark.y) < YoloDecoder.TIP_SEPARATION * 1.5 }) found += mark
             }
         }
-        zoomedFor = sure
-        zoomed = found
         return found
     }
 
@@ -185,11 +187,10 @@ class TwoPassDetector(
         const val CLOSE_PAIR_MM = 6.0
         const val FAR_MM = 215.0
         const val FAR_DUPLICATE_MM = 12.0
-        const val FAR_EVERY_LOOKS = 3
+        const val FAR_EVERY_LOOKS = 8
         val ZOOMS = listOf(2.0, 3.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0
-        const val ZOOM_REFRESH_LOOKS = 5
         /** About 3 mm: darts closer than this between two looks are the same dart. */
         const val SAME_DART_SHARE = 3.0 * (0.37628 / BoardGeometry.DOUBLE_OUTER_RADIUS)
         const val FLAT_SCALE = 0.37628 / BoardGeometry.DOUBLE_OUTER_RADIUS
