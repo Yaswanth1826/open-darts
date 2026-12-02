@@ -257,6 +257,7 @@ private fun CameraArea(
 ) {
     val portrait = LocalConfiguration.current.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val zoomNow by rememberUpdatedState(zoom)
+    val testBuild = (LocalContext.current.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     val zoomTo by rememberUpdatedState(onZoom)
     val aspect = if (status.frameWidth > 0) status.frameWidth.toFloat() / status.frameHeight else if (portrait) 0.75f else 1.3333f
     Box(modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
@@ -272,7 +273,7 @@ private fun CameraArea(
                     when {
                         aligning -> AlignCard(onLock, onCancelAlign)
                         !finished && status.phase != CameraPhase.TRACKING -> FindingCard(status.phase == CameraPhase.NOT_FOUND, camera, onAlign, onCalibrate, onTips)
-                        else -> StatusPill(status, message, showBoard || (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0, Modifier.align(Alignment.CenterHorizontally))
+                        else -> StatusPill(status, message, showBoard || testBuild, Modifier.align(Alignment.CenterHorizontally))
                     }
                 }
                 ZoomButtons(zoom, zoomRange, onZoom, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
