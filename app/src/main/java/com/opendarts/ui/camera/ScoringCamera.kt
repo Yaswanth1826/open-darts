@@ -46,8 +46,6 @@ data class CameraStatus(
     val collected: Int = 0,
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
-    /** Where [lookMs] went, e.g. "conv 40 · net 650 ×1" (test builds). */
-    val lookDetail: String = "",
 )
 
 /**
@@ -67,6 +65,7 @@ class ScoringCamera(
     private val collector: TrainingCollector? = null,
     zoomPass: Boolean = true,
     farPass: Boolean = true,
+    private val debuggable: Boolean = false,
 ) {
     private val detector2 = net?.let { TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass) }
     private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
@@ -276,7 +275,7 @@ class ScoringCamera(
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
-        val detail = if (spent == null) "" else "frame $convMs · same? ${spent.changeMs} · net ${spent.netMs}×${spent.runs} · warp ${spent.warpMs} · tips ${spent.tipsMs}"
+        if (spent != null && debuggable) android.util.Log.i("OpenDartsLook", "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}, state ${tracker.state}")
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
         missedLooks = if (ready) 0 else missedLooks + 1
         val phase = when {
@@ -284,7 +283,7 @@ class ScoringCamera(
             missedLooks >= NOT_FOUND_LOOKS -> CameraPhase.NOT_FOUND
             else -> CameraPhase.FINDING_BOARD
         }
-        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs, lookDetail = detail))
+        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs))
         events.forEach { event ->
             if (collecting) collect(event, colour, tracker)
             main.post { onEvent(event) }
