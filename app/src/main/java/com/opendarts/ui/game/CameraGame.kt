@@ -326,7 +326,7 @@ private fun StatusPill(status: CameraStatus, message: String, debug: Boolean, mo
             TrackerState.READY -> coaching(status.view) ?: (message + (if (status.darts > 0) "  \u00B7  ${status.darts} on board" else ""))
         }
         else -> message
-    } + if (debug && status.usingAi && status.lookMs > 0) "  \u00B7  ${status.lookMs} ms" else ""
+    } + if (debug && status.usingAi && status.lookMs > 0) "  \u00B7  ${status.lookMs} ms" + (if (status.lookDetail.isNotEmpty()) " (${status.lookDetail})" else "") else ""
     Box(modifier.clip(RoundedCornerShape(50)).background(Color(0xB3000000)).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(text, color = Color.White, fontFamily = Display, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 1)
     }

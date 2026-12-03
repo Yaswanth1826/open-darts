@@ -46,6 +46,8 @@ data class CameraStatus(
     val collected: Int = 0,
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
+    /** Where [lookMs] went, e.g. "conv 40 · net 650 ×1" (test builds). */
+    val lookDetail: String = "",
 )
 
 /**
@@ -66,7 +68,8 @@ class ScoringCamera(
     zoomPass: Boolean = true,
     farPass: Boolean = true,
 ) {
-    private val mlTracker = net?.let { MlDartTracker(TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass)::detect) }
+    private val detector2 = net?.let { TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass) }
+    private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
     @Volatile private var mlActive = net != null
     @Volatile private var released = false
     private var lastLook = 0L
@@ -261,6 +264,7 @@ class ScoringCamera(
         if (now - lastLook < LOOK_INTERVAL_MS) return
         lastLook = now
         val colour = camera.color()
+        val convMs = System.currentTimeMillis() - now
         lastColor = colour
         frameSize = colour.width to colour.height
         resetRequested.set(false)
@@ -271,6 +275,8 @@ class ScoringCamera(
         lastDarts = tracker.dartPixels
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
+        val spent = detector2?.spent
+        val detail = if (spent == null) "" else "frame $convMs · same? ${spent.changeMs} · net ${spent.netMs}×${spent.runs} · warp ${spent.warpMs} · tips ${spent.tipsMs}"
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
         missedLooks = if (ready) 0 else missedLooks + 1
         val phase = when {
@@ -278,7 +284,7 @@ class ScoringCamera(
             missedLooks >= NOT_FOUND_LOOKS -> CameraPhase.NOT_FOUND
             else -> CameraPhase.FINDING_BOARD
         }
-        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs))
+        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs, lookDetail = detail))
         events.forEach { event ->
             if (collecting) collect(event, colour, tracker)
             main.post { onEvent(event) }

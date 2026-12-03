@@ -4,6 +4,7 @@ import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Homography
 import com.opendarts.geometry.Point
 import kotlin.math.hypot
+import kotlin.time.TimeSource
 
 /**
  * Where the network found the four calibration points (in frame pixels; null where one is missing) and the darts.
@@ -57,13 +58,32 @@ class TwoPassDetector(
     private var cached: FrameDetections? = null
     private var cachedLooks = 0
 
+    /** Where the time of the latest [detect] went, in milliseconds (for the test-build display). */
+    class Spent {
+        var changeMs = 0L
+        var netMs = 0L
+        var warpMs = 0L
+        var tipsMs = 0L
+        var runs = 0
+        internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; tipsMs = 0; runs = 0 }
+    }
+    val spent = Spent()
+
+    private fun runNet(image: ColorFrame): List<Detection> {
+        val start = TimeSource.Monotonic.markNow()
+        return net.run(image).also { spent.netMs += start.elapsedNow().inWholeMilliseconds; spent.runs++ }
+    }
+
     /**
      * [hint] is where the corners were last time, if known. A frame that shows the same scene as the last one reuses the last answer (the
      * network is skipped), but never for more than [MAX_REUSED_LOOKS] looks in a row.
      */
     fun detect(frame: ColorFrame, hint: List<Point>? = null): FrameDetections {
+        spent.clear()
         val before = cached
+        val start = TimeSource.Monotonic.markNow()
         val changed = change.changed(frame)
+        spent.changeMs = start.elapsedNow().inWholeMilliseconds
         if (!changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
             cachedLooks++
             return before
@@ -122,19 +142,22 @@ class TwoPassDetector(
         val side = maxOf(frame.width, frame.height).toDouble()
         val cx = frame.width / 2.0
         val cy = frame.height / 2.0
-        val found = net.run(frame.window(cx, cy, side, net.inputSize))
+        val found = runNet(frame.window(cx, cy, side, net.inputSize))
         return read(found, { Point(cx - side / 2 + it.x * side, cy - side / 2 + it.y * side) })
     }
 
     private fun flattened(frame: ColorFrame, corners: List<Point>): FrameDetections? {
         val flatToFrame = runCatching { Homography.fromFourPoints(flatCorners, corners) }.getOrNull() ?: return null
         val size = net.inputSize
+        val warpStart = TimeSource.Monotonic.markNow()
         val flat = frame.warp(flatToFrame, size)
-        val found = net.run(flat)
+        spent.warpMs += warpStart.elapsedNow().inWholeMilliseconds
+        val found = runNet(flat)
         val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
         return read(found, { flatToFrame.apply(it.x * size, it.y * size) }, withWeak = true, extra = extra) { darts ->
             val marks = darts.sortedByDescending { it.score }.map { Point(it.x * size, it.y * size) }
-            (tips?.refine(flat, marks) ?: marks).map { flatToFrame.apply(it.x, it.y) }
+            val tipStart = TimeSource.Monotonic.markNow()
+            (tips?.refine(flat, marks) ?: marks).map { flatToFrame.apply(it.x, it.y) }.also { spent.tipsMs += tipStart.elapsedNow().inWholeMilliseconds }
         }
     }
 
@@ -161,7 +184,7 @@ class TwoPassDetector(
             val side = size / zoom
             val cx = (dart.x * size).coerceIn(side / 2, size - side / 2)
             val cy = (dart.y * size).coerceIn(side / 2, size - side / 2)
-            for (d in net.run(flat.window(cx, cy, side, size))) {
+            for (d in runNet(flat.window(cx, cy, side, size))) {
                 if (d.cls != DartClass.DART || d.score < ZOOM_SCORE) continue
                 val mark = Detection(d.cls, d.score, (cx - side / 2 + d.x * side) / size, (cy - side / 2 + d.y * side) / size)
                 if (hypot(mark.x - dart.x, mark.y - dart.y) > ZOOM_REACH_MM * FLAT_SCALE) continue
