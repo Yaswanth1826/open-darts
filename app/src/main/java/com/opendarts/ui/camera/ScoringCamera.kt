@@ -63,10 +63,11 @@ class ScoringCamera(
     private val net: DartNet? = null,
     private val tipNet: TipNet? = null,
     private val collector: TrainingCollector? = null,
-    zoomPass: Boolean = true,
-    farPass: Boolean = true,
+    private val zoomPass: Boolean = true,
+    private val farPass: Boolean = true,
     private val debuggable: Boolean = false,
 ) {
+    @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass) }
     private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
     @Volatile private var mlActive = net != null
@@ -275,7 +276,10 @@ class ScoringCamera(
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
-        if (spent != null && debuggable) android.util.Log.i("OpenDartsLook", "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}, state ${tracker.state}")
+        if (spent != null) {
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}; zoom ${zoomPass}, far ${farPass}"
+            if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
+        }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
         missedLooks = if (ready) 0 else missedLooks + 1
         val phase = when {
@@ -300,7 +304,7 @@ class ScoringCamera(
             else -> return
         }
         lastSample = System.currentTimeMillis()
-        collector?.save(colour, corners, tracker.dartPixels, note) { n ->
+        collector?.save(colour, corners, tracker.dartPixels, note, timing = lastTiming) { n ->
             if (n >= 0) {
                 collected = n
                 lastStatus?.let { publish(it.copy(collected = n)) }

@@ -56,7 +56,7 @@ class TrainingCollector(private val context: Context) {
      * Saves [frame] with its labels; [onSaved] gets the number of photos now stored (or -1 on failure).
      * A [fix] is a dart the player corrected: what the player said is stored with the photo.
      */
-    fun save(frame: ColorFrame, corners: List<Point>, darts: List<Point>, note: String, fix: JSONObject? = null, onSaved: (Int) -> Unit) {
+    fun save(frame: ColorFrame, corners: List<Point>, darts: List<Point>, note: String, fix: JSONObject? = null, timing: String? = null, onSaved: (Int) -> Unit) {
         if (released || corners.size != 4) return
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date()) + if (fix != null) "-fix" else ""
         io.execute {
@@ -68,6 +68,7 @@ class TrainingCollector(private val context: Context) {
                     .put("darts", points(darts))
                     .put("note", note)
                 if (fix != null) json.put("fix", fix)
+                if (timing != null) json.put("timing", timing)
                 write("$stamp.jpg", withComment(jpeg(frame), json.toString()))
                 prefs.edit().putInt(COUNT, count() + 1).apply()
             }.isSuccess
