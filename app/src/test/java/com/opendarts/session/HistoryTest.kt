@@ -46,27 +46,42 @@ class HistoryTest {
     }
 
     @Test
-    fun anUndoneWinIsTakenBackOutOfTheHistory() {
+    fun anUndoneWinBecomesAnUnfinishedGameInTheHistoryAndIsFinishedAgainByTheNextDart() {
         val book = Memory()
         val s = finished(book)
         s.undo()
-        assertTrue(book.records.isEmpty())
+        assertEquals(1, book.records.size)
+        assertTrue(!book.records.single().finished)
+        assertTrue(book.records.single().winners.isEmpty())
         s.throwDart(DartHit.double(20))
         assertEquals(1, book.records.size)
+        assertTrue(book.records.single().finished)
     }
 
     @Test
-    fun aGameThatIsNotFinishedIsNotRecordedAndARematchIsAGameOfItsOwn() {
+    fun aGameThatIsNotFinishedStillCountsAndARematchIsAGameOfItsOwn() {
         val book = Memory()
         val s = GameSession().also { it.history = book; it.start(setup) }
-        s.throwDart(DartHit.treble(20))
-        assertTrue(book.records.isEmpty())
+        s.throwDart(DartHit.single(20))
+        assertEquals(20, book.records.single().players[0].points)
+        assertTrue(!book.records.single().finished)
         s.leave()
+        Thread.sleep(3)
         val t = finished(book)
         Thread.sleep(3)
         t.rematch()
         t.throwDart(DartHit.double(20))
-        assertEquals(2, book.records.size)
+        assertEquals(3, book.records.size)
+    }
+
+    @Test
+    fun theBestVisitOfAnUnfinishedGameIsInTheStats() {
+        val book = Memory()
+        val s = GameSession().also { it.history = book; it.start(GameSetup(playerNames = listOf("Ann"), x01 = X01Config(501, InOut.STRAIGHT, InOut.DOUBLE), input = InputMode.MANUAL)) }
+        s.throwDart(DartHit.treble(20)); s.throwDart(DartHit.treble(15)); s.throwDart(DartHit.MISS)
+        s.nextPlayer()
+        s.throwDart(DartHit.single(1))
+        assertEquals(105, book.all().playerStats().single().bestVisit)
     }
 
     @Test

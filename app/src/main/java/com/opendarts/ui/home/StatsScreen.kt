@@ -127,7 +127,7 @@ private fun Figure(label: String, value: String, modifier: Modifier = Modifier) 
 
 @Composable
 private fun MatchRow(record: MatchRecord, onClick: () -> Unit) {
-    val result = if (record.winners.isEmpty()) "No winner" else record.winners.joinToString(" & ") { it.name } + " won"
+    val result = if (!record.finished) "Unfinished" else if (record.winners.isEmpty()) "No winner" else record.winners.joinToString(" & ") { it.name } + " won"
     Row(Modifier.fillMaxWidth().panel(16.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text(record.players.joinToString(" vs ") { it.name }, color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

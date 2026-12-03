@@ -38,6 +38,8 @@ data class MatchRecord(
     val input: InputMode,
     val rounds: Int,
     val players: List<MatchPlayer>,
+    /** False for a game that was left or is still being played; its darts count towards the figures all the same. */
+    val finished: Boolean = true,
 ) {
     val winners: List<MatchPlayer> get() = players.filter { it.won }
 
@@ -55,7 +57,7 @@ data class MatchRecord(
                     finishingDarts = s?.finishingDarts ?: 0, checkoutHits = s?.checkoutHits ?: 0, legs = s?.legs ?: 0, sets = s?.sets ?: 0, bot = player.isBot, detail = details[i],
                 )
             }
-            return MatchRecord(id, setup.kind, setup.title, setup.input, game.round, players)
+            return MatchRecord(id, setup.kind, setup.title, setup.input, game.round, players, game.isFinished)
         }
     }
 }
@@ -119,7 +121,7 @@ object HistoryCodec {
         val players = r.players.joinToString(";") { p ->
             listOf(enc(p.name), p.won, p.darts, p.points, p.bestVisit, p.hundredPlus, p.oneFortyPlus, p.oneEighties, p.finishingDarts, p.checkoutHits, p.legs, p.sets, p.bot, p.detail.shots, p.detail.doubles, p.detail.first9Points, p.detail.first9Darts).joinToString(",")
         }
-        return listOf(r.id.toString(), r.kind.name, enc(r.title), r.input.name, r.rounds.toString(), players).joinToString("|")
+        return listOf(r.id.toString(), r.kind.name, enc(r.title), r.input.name, r.rounds.toString(), players, r.finished.toString()).joinToString("|")
     }
 
     fun decode(line: String): MatchRecord? = runCatching {
@@ -129,7 +131,7 @@ object HistoryCodec {
             MatchPlayer(dec(p[0]), p[1].toBoolean(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toInt(), p[8].toInt(), p[9].toInt(), p[10].toInt(), p[11].toInt(), p.getOrNull(12).toBoolean(),
                 detail = ShotDetail(p.getOrNull(13).orEmpty(), p.getOrNull(14).orEmpty(), p.getOrNull(15)?.toIntOrNull() ?: 0, p.getOrNull(16)?.toIntOrNull() ?: 0))
         }
-        MatchRecord(f[0].toLong(), GameKind.valueOf(f[1]), dec(f[2]), InputMode.valueOf(f[3]), f[4].toInt(), players)
+        MatchRecord(f[0].toLong(), GameKind.valueOf(f[1]), dec(f[2]), InputMode.valueOf(f[3]),         f[4].toInt(), players, f.getOrNull(6) != "false")
     }.getOrNull()
 }
 

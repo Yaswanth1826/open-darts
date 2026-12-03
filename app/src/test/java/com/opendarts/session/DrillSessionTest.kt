@@ -54,8 +54,8 @@ class DrillSessionTest {
         val book = object : MatchHistory {
             val list = ArrayList<MatchRecord>()
             override fun all() = list.toList()
-            override fun add(record: MatchRecord) { list.add(0, record) }
-            override fun remove(id: Long) {}
+            override fun add(record: MatchRecord) { list.removeAll { it.id == record.id }; list.add(0, record) }
+            override fun remove(id: Long) { list.removeAll { it.id == id } }
             override fun clear() = list.clear()
         }
         val s = GameSession().also { it.history = book; it.start(GameSetup(kind = GameKind.WEAK_SPOTS, playerNames = listOf("Ann"), drillTargets = listOf(16), input = InputMode.MANUAL)) }

@@ -89,9 +89,11 @@ class GameSession : ViewModel() {
         setup = saved
         cameraCounted = saved.input == InputMode.CAMERA
         game = restored
-        // A game saved while finished was recorded when it finished; the latest entry is taken to be it.
-        recorded = restored.isFinished
-        gameId = if (recorded) history?.all()?.firstOrNull()?.id ?: System.currentTimeMillis() else System.currentTimeMillis()
+        // The latest history entry is taken to be this game, finished or not, so it is updated rather than counted twice.
+        val last = history?.all()?.firstOrNull()
+        recorded = last != null && last.finished == restored.isFinished
+        recordedFinished = recorded && restored.isFinished
+        gameId = if (recorded) last!!.id else System.currentTimeMillis()
         log.clear()
         savedLog.actions.forEach(log::add)
         trace.sync(restored.turnHits.size)
@@ -113,17 +115,24 @@ class GameSession : ViewModel() {
 
     private var gameId = System.currentTimeMillis()
     private var recorded = false
+    private var recordedFinished = false
 
-    /** A finished game is added to the history once; if an undo brings it back to life, it is taken out again. */
-    private fun syncHistory() {
+    /**
+     * Keeps this game's entry in the history up to date, so the Stats tab counts every dart even when the game is left unfinished.
+     * It is rewritten when a visit ends, when the game finishes and when an undo reopens it; an edit after the end is picked up too.
+     */
+    private fun syncHistory(force: Boolean = false) {
         val g = game ?: return
         val book = history ?: return
-        if (g.isFinished && !recorded) {
+        val throws = log.actions.count { it is GameAction.Throw } - log.actions.count { it is GameAction.Undo }
+        if (throws <= 0) {
+            if (recorded) { book.remove(gameId); recorded = false }
+            return
+        }
+        if (force || !recorded || g.isFinished || g.turnOver || g.turnHits.isEmpty() || recordedFinished) {
             book.add(MatchRecord.of(gameId, setup, g))
             recorded = true
-        } else if (!g.isFinished && recorded) {
-            book.remove(gameId)
-            recorded = false
+            recordedFinished = g.isFinished
         }
     }
 
@@ -221,6 +230,7 @@ class GameSession : ViewModel() {
         game = newSetup.buildGame()
         gameId = System.currentTimeMillis()
         recorded = false
+        recordedFinished = false
         turnEndedEarly = false
         cameraMemory = null
         callout = null
@@ -309,6 +319,7 @@ class GameSession : ViewModel() {
 
     /** Quits for good: the unfinished game is thrown away. (Leaving the screen with Back keeps it for Resume.) */
     fun leave() {
+        syncHistory(force = true)
         game = null
         bullOff = null
         bullOffWait = false
