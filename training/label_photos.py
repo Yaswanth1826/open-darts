@@ -181,7 +181,7 @@ def main():
     if args.queue:
         queue = [e for e in json.load(open(args.queue)) if e["score"] >= args.min_score]
         if not args.again:
-            queue = [e for e in queue if not json.load(open(labels_path(e["path"]))).get("reviewed")]
+            queue = [e for e in queue if not (os.path.exists(labels_path(e["path"])) and json.load(open(labels_path(e["path"]))).get("reviewed"))]
         entries = {e["path"]: e for e in queue}
         paths = [e["path"] for e in queue]
         done_before = 0
