@@ -66,6 +66,7 @@ class ScoringCamera(
     private val zoomPass: Boolean = true,
     private val farPass: Boolean = true,
     private val debuggable: Boolean = false,
+    private val modelName: String = "",
 ) {
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass) }
@@ -277,7 +278,7 @@ class ScoringCamera(
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
-            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}; zoom ${zoomPass}, far ${farPass}"
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY

@@ -15,10 +15,18 @@ import java.nio.ByteOrder
  * The trained dart detector, run with TensorFlow Lite. The model file is `assets/dartnet.tflite`
  * (see the `training` folder); without it the app falls back to the classic detection.
  */
-class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean) : DartNet, AutoCloseable {
-    private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(4))
+class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean, private val threads: Int) : DartNet, AutoCloseable {
+    private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
     private var gpu: GpuDelegate? = null
     private var gpuTried = false
+
+    /** What the network is really running on, for the test log: the GPU may have been asked for and refused. */
+    val backend: String get() = when {
+        gpu != null -> "gpu"
+        wantGpu && gpuTried -> "cpu$threads(gpu refused)"
+        wantGpu -> "cpu$threads(gpu pending)"
+        else -> "cpu$threads"
+    }
     private val shape = interpreter.getInputTensor(0).shape()
     /** Models are exported either as [1, H, W, 3] or, less often, as [1, 3, H, W]. */
     private val channelsFirst = shape[1] == 3 && shape[3] != 3
@@ -89,8 +97,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         runCatching { interpreter.close() }
         runCatching { gpu?.close() }
         gpu = null
-        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(4))
-        input.rewind()
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
     }
 
     /** Waits for a running look to finish, so the interpreter is never freed while it is in use. */
@@ -140,7 +147,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         fun loadOrNull(context: Context, asset: String = ASSET): TfliteDartNet? = runCatching {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
-            TfliteDartNet(model, DetectionOptions.gpu(context))
+            TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context))
         }.getOrNull()
     }
 }

@@ -124,6 +124,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             tipNet = TfliteTipNet.loadOrNull(context),
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+            modelName = model,
             zoomPass = DetectionOptions.zoomPass(context),
             farPass = DetectionOptions.farPass(context),
         ).also {

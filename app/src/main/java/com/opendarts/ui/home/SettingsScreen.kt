@@ -2,7 +2,9 @@ package com.opendarts.ui.home
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,6 +70,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
     var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
     var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
     var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
+    var threads by remember { mutableStateOf(DetectionOptions.threads(context)) }
     var notices by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -146,6 +149,19 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
                 PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
                 PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
                 PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }
+                Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("Processor threads: $threads", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+                    Text("Tap to change (1, 2, 4, 6). Your phone has 2 fast and 6 slow cores, so 2 may beat 4. Ignored on the GPU. Applies from the next camera game.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (n in listOf(1, 2, 4, 6)) {
+                            val on = n == threads
+                            Text(
+                                n.toString(), color = if (on) Pal.OnLime else Pal.Text, fontFamily = Display, fontSize = 16.sp,
+                                modifier = Modifier.background(if (on) Pal.Lime else Pal.Raised, RoundedCornerShape(12.dp)).clickable { threads = n; DetectionOptions.setThreads(context, n) }.padding(horizontal = 18.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
             SectionLabel("About", Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().panel(18.dp).clickable { notices = true }.padding(horizontal = 16.dp, vertical = 16.dp)) {

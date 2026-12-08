@@ -13,6 +13,9 @@ object DetectionOptions {
     fun setGpu(context: Context, on: Boolean) = set(context, "gpu", on)
     fun setZoomPass(context: Context, on: Boolean) = set(context, "zoom", on)
     fun setFarPass(context: Context, on: Boolean) = set(context, "far", on)
+    /** Processor threads for the network. The phone's fast cores are few, so fewer threads can be quicker than more. */
+    fun threads(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt("threads", 4)
+    fun setThreads(context: Context, n: Int) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt("threads", n).apply()
 
     private fun flag(context: Context, key: String) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(key, true)
     private fun set(context: Context, key: String, on: Boolean) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, on).apply()
