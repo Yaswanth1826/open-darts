@@ -9,7 +9,9 @@ object DetectionOptions {
     fun zoomPass(context: Context) = flag(context, "zoom")
     fun farPass(context: Context) = flag(context, "far")
     /** Runs the detector on the graphics chip. Off by default: some phones give wrong results, so it is switched on by hand and compared. */
-    fun gpu(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("gpu", false)
+    // Test builds try the GPU unless it was switched off; release builds stay on the CPU until it is proven in real games.
+    fun gpu(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        .getBoolean("gpu", (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
     fun setGpu(context: Context, on: Boolean) = set(context, "gpu", on)
     fun setZoomPass(context: Context, on: Boolean) = set(context, "zoom", on)
     fun setFarPass(context: Context, on: Boolean) = set(context, "far", on)

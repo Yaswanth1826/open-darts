@@ -50,6 +50,47 @@ class ColorFrame(val width: Int, val height: Int, val rgb: ByteArray) {
         return ColorFrame(outSize, outSize, out)
     }
 
+    /**
+     * Same result as [warp] (to within 1/256 of a grey level) but through a [WarpMap], so a board that has not moved is flattened by
+     * reading pixels only, and the result goes into [into] when it is given (and fits), so nothing is allocated per look.
+     */
+    fun warp(map: WarpMap, into: ByteArray? = null): ColorFrame {
+        require(map.srcWidth == width && map.srcHeight == height) { "warp map was made for another frame size" }
+        val size = map.outSize
+        val out = into?.takeIf { it.size == size * size * 3 } ?: ByteArray(size * size * 3)
+        val m = map.matrix
+        val index = map.index
+        val wx = map.wx
+        val wy = map.wy
+        val src = rgb
+        val stride = width * 3
+        var o = 0
+        for (i in 0 until size * size) {
+            val p = index[i]
+            if (p >= 0) {
+                val a = wx[i].toInt() and 0xFF
+                val b = wy[i].toInt() and 0xFF
+                val na = 256 - a
+                val nb = 256 - b
+                for (c in 0 until 3) {
+                    val q = p + c
+                    val top = (src[q].toInt() and 0xFF) * na + (src[q + 3].toInt() and 0xFF) * a
+                    val bottom = (src[q + stride].toInt() and 0xFF) * na + (src[q + stride + 3].toInt() and 0xFF) * a
+                    out[o + c] = ((top * nb + bottom * b + 32768) shr 16).toByte()
+                }
+            } else {
+                val oy = i / size
+                val ox = i - oy * size
+                val x = ox + 0.5
+                val y = oy + 0.5
+                val w = m[6] * x + m[7] * y + m[8]
+                sample((m[0] * x + m[1] * y + m[2]) / w - 0.5, (m[3] * x + m[4] * y + m[5]) / w - 0.5, out, o)
+            }
+            o += 3
+        }
+        return ColorFrame(size, size, out)
+    }
+
     private fun sample(sx: Double, sy: Double, out: ByteArray, o: Int) {
         if (!(sx >= -1 && sy >= -1 && sx <= width && sy <= height)) {
             out[o] = PAD; out[o + 1] = PAD; out[o + 2] = PAD
@@ -85,5 +126,39 @@ class ColorFrame(val width: Int, val height: Int, val rgb: ByteArray) {
 
     private companion object {
         const val PAD: Byte = 114
+    }
+}
+
+/**
+ * Where every pixel of a flattened [outSize] image comes from in a [srcWidth] x [srcHeight] frame, worked out once for one homography:
+ * the byte offset of its top-left source pixel and the blend weights in 1/256. A pixel that does not lie fully inside the frame has
+ * index -1 and is sampled the slow way, so the edges behave exactly as in [ColorFrame.warp].
+ */
+class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val srcHeight: Int) {
+    val matrix: DoubleArray = outToFrame.matrix.copyOf()
+    val index = IntArray(outSize * outSize)
+    val wx = ByteArray(outSize * outSize)
+    val wy = ByteArray(outSize * outSize)
+
+    init {
+        val m = matrix
+        var i = 0
+        for (oy in 0 until outSize) {
+            val y = oy + 0.5
+            for (ox in 0 until outSize) {
+                val x = ox + 0.5
+                val w = m[6] * x + m[7] * y + m[8]
+                val sx = (m[0] * x + m[1] * y + m[2]) / w - 0.5
+                val sy = (m[3] * x + m[4] * y + m[5]) / w - 0.5
+                val ix = floor(sx).toInt()
+                val iy = floor(sy).toInt()
+                if (sx.isFinite() && sy.isFinite() && ix >= 0 && iy >= 0 && ix + 1 < srcWidth && iy + 1 < srcHeight) {
+                    index[i] = (iy * srcWidth + ix) * 3
+                    wx[i] = ((sx - ix) * 256).toInt().coerceIn(0, 255).toByte()
+                    wy[i] = ((sy - iy) * 256).toInt().coerceIn(0, 255).toByte()
+                } else index[i] = -1
+                i++
+            }
+        }
     }
 }

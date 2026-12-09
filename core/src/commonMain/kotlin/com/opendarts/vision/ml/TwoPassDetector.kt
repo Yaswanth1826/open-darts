@@ -65,7 +65,14 @@ class TwoPassDetector(
         var warpMs = 0L
         var tipsMs = 0L
         var runs = 0
-        internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; tipsMs = 0; runs = 0 }
+        /** Time of the whole [detect] call, so what is not the network, warp or tips (decoding, bookkeeping) shows as the difference. */
+        var detectMs = 0L
+        var mapsBuilt = 0
+        var mapsReused = 0
+        /** Looks so far, and how many of them reused the last answer because the picture had not changed. */
+        var looks = 0
+        var skipped = 0
+        internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; tipsMs = 0; runs = 0; detectMs = 0; mapsBuilt = 0; mapsReused = 0 }
     }
     val spent = Spent()
 
@@ -80,16 +87,19 @@ class TwoPassDetector(
      */
     fun detect(frame: ColorFrame, hint: List<Point>? = null): FrameDetections {
         spent.clear()
+        spent.looks++
         val before = cached
         val start = TimeSource.Monotonic.markNow()
         val changed = change.changed(frame)
         spent.changeMs = start.elapsedNow().inWholeMilliseconds
         if (!changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
             cachedLooks++
+            spent.skipped++
+            spent.detectMs = start.elapsedNow().inWholeMilliseconds
             return before
         }
         cachedLooks = 0
-        return detectNow(frame, hint).also { cached = it }
+        return detectNow(frame, hint).also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }
     }
 
     private fun detectNow(frame: ColorFrame, hint: List<Point>?): FrameDetections {
@@ -146,11 +156,27 @@ class TwoPassDetector(
         return read(found, { Point(cx - side / 2 + it.x * side, cy - side / 2 + it.y * side) })
     }
 
+    private var warpMap: WarpMap? = null
+    private var warpCorners: List<Point> = emptyList()
+    private var warpBuffer: ByteArray? = null
+
+    /** The flattening of a board that has not moved is worked out once; corners within [WARP_REUSE_PX] of the last ones reuse it. */
+    private fun warpMapFor(frame: ColorFrame, corners: List<Point>, flatToFrame: Homography, size: Int): WarpMap {
+        val old = warpMap
+        if (old != null && old.srcWidth == frame.width && old.srcHeight == frame.height && old.outSize == size &&
+            warpCorners.size == corners.size && corners.indices.all { hypot(corners[it].x - warpCorners[it].x, corners[it].y - warpCorners[it].y) <= WARP_REUSE_PX }) {
+            spent.mapsReused++
+            return old
+        }
+        spent.mapsBuilt++
+        return WarpMap(flatToFrame, size, frame.width, frame.height).also { warpMap = it; warpCorners = corners }
+    }
+
     private fun flattened(frame: ColorFrame, corners: List<Point>): FrameDetections? {
         val flatToFrame = runCatching { Homography.fromFourPoints(flatCorners, corners) }.getOrNull() ?: return null
         val size = net.inputSize
         val warpStart = TimeSource.Monotonic.markNow()
-        val flat = frame.warp(flatToFrame, size)
+        val flat = frame.warp(warpMapFor(frame, corners, flatToFrame, size), warpBuffer).also { warpBuffer = it.rgb }
         spent.warpMs += warpStart.elapsedNow().inWholeMilliseconds
         val found = runNet(flat)
         val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
@@ -230,6 +256,7 @@ class TwoPassDetector(
         const val FAR_DUPLICATE_MM = 12.0
         const val FAR_EVERY_LOOKS = 8
         const val MAX_REUSED_LOOKS = 10
+        const val WARP_REUSE_PX = 0.5
         val ZOOMS = listOf(2.0, 3.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0

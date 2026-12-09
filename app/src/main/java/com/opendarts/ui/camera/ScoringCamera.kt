@@ -278,7 +278,7 @@ class ScoringCamera(
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
-            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs}, tips ${spent.tipsMs}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}), tips ${spent.tipsMs}; skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
