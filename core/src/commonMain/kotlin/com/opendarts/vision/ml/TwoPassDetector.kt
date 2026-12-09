@@ -32,13 +32,12 @@ class FrameDetections(val corners: List<Point?>, val darts: List<Point>, val str
  * it from the side. So the board is found in the raw frame first (coarse), then the frame is warped square-on
  * using those corners and the network runs again on the flat board, which gives precise corners and dart tips.
  * Once the board is known the first pass is skipped and the previous corners are used to flatten the next frame.
- * Results are mapped back to frame pixels. With a [tips] refiner the dart marks found on the flat board are moved onto the tips.
+ * Results are mapped back to frame pixels.
  */
 class TwoPassDetector(
     private val net: DartNet,
     private val dartScore: Float = 0.35f,
     private val calibrationScore: Float = 0.3f,
-    private val tips: TipRefiner? = null,
     /** Two tips only a few millimetres apart read as one dart: the second one only gets a weak score. Such a mark counts when a sure dart is this close (mm) to it. */
     private val weakDartScore: Float = YoloDecoder.WEAK_SCORE,
     private val weakReachMm: Double = 16.0,
@@ -63,16 +62,15 @@ class TwoPassDetector(
         var changeMs = 0L
         var netMs = 0L
         var warpMs = 0L
-        var tipsMs = 0L
         var runs = 0
-        /** Time of the whole [detect] call, so what is not the network, warp or tips (decoding, bookkeeping) shows as the difference. */
+        /** Time of the whole [detect] call, so what is not the network or warp (decoding, bookkeeping) shows as the difference. */
         var detectMs = 0L
         var mapsBuilt = 0
         var mapsReused = 0
         /** Looks so far, and how many of them reused the last answer because the picture had not changed. */
         var looks = 0
         var skipped = 0
-        internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; tipsMs = 0; runs = 0; detectMs = 0; mapsBuilt = 0; mapsReused = 0 }
+        internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; runs = 0; detectMs = 0; mapsBuilt = 0; mapsReused = 0 }
     }
     val spent = Spent()
 
@@ -181,9 +179,7 @@ class TwoPassDetector(
         val found = runNet(flat)
         val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
         return read(found, { flatToFrame.apply(it.x * size, it.y * size) }, withWeak = true, extra = extra) { darts ->
-            val marks = darts.sortedByDescending { it.score }.map { Point(it.x * size, it.y * size) }
-            val tipStart = TimeSource.Monotonic.markNow()
-            (tips?.refine(flat, marks) ?: marks).map { flatToFrame.apply(it.x, it.y) }.also { spent.tipsMs += tipStart.elapsedNow().inWholeMilliseconds }
+            darts.sortedByDescending { it.score }.map { flatToFrame.apply(it.x * size, it.y * size) }
         }
     }
 

@@ -15,8 +15,6 @@ import com.opendarts.vision.TrackerState
 import com.opendarts.vision.ml.BoardView
 import com.opendarts.vision.ml.DartNet
 import com.opendarts.vision.ml.MlDartTracker
-import com.opendarts.vision.ml.TipNet
-import com.opendarts.vision.ml.TipRefiner
 import com.opendarts.vision.ml.RememberedDart
 import com.opendarts.vision.ml.TwoPassDetector
 import java.util.concurrent.Executors
@@ -61,7 +59,6 @@ class ScoringCamera(
     private val onStatus: (CameraStatus) -> Unit,
     private val capture: DebugCapture? = null,
     private val net: DartNet? = null,
-    private val tipNet: TipNet? = null,
     private val collector: TrainingCollector? = null,
     private val zoomPass: Boolean = true,
     private val farPass: Boolean = true,
@@ -69,7 +66,7 @@ class ScoringCamera(
     private val modelName: String = "",
 ) {
     @Volatile private var lastTiming: String? = null
-    private val detector2 = net?.let { TwoPassDetector(it, tips = tipNet?.let(::TipRefiner), zoomPass = zoomPass, farPass = farPass) }
+    private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
     private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
     @Volatile private var mlActive = net != null
     @Volatile private var released = false
@@ -278,7 +275,7 @@ class ScoringCamera(
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
-            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}), tips ${spent.tipsMs}; skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
@@ -360,7 +357,6 @@ class ScoringCamera(
         released = true
         detector.shutdown()
         (net as? AutoCloseable)?.close()
-        (tipNet as? AutoCloseable)?.close()
         capture?.release()
         collector?.release()
     }

@@ -64,7 +64,6 @@ import com.opendarts.ui.camera.Guide
 import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.TfliteDartNet
-import com.opendarts.ui.camera.TfliteTipNet
 import com.opendarts.ui.camera.DetectionOptions
 import com.opendarts.ui.camera.TrainingCollector
 import com.opendarts.ui.common.CameraGuide
@@ -121,7 +120,6 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             onStatus = { status = it },
             capture = DebugCapture(context),
             net = TfliteDartNet.loadOrNull(context, model),
-            tipNet = TfliteTipNet.loadOrNull(context),
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             modelName = model,
