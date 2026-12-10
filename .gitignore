@@ -9,3 +9,6 @@ __pycache__/
 
 app/google-services.json
 *.jks
+
+my_photos_*/
+my_photos_*.zip
