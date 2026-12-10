@@ -20,15 +20,29 @@ from export_tflite import Deployable, load, to_onnx
 
 
 class Normalised(torch.nn.Module):
-    def __init__(self, inner, size):
-        super().__init__()
-        self.inner = inner
-        self.size = float(size)
+    """[1, 4 + classes, candidates] with x, y as a share of the picture (0..1) and rows 2, 3 copies of them (the app reads only the
+    centre). The head's own decode (exp, scatter, broadcast) does not survive int8 quantisation, so only the cheap part is kept:
+    (offset + grid cell) * stride. Scores are objectness times class score, already 0..1."""
 
-    def forward(self, rgb):
-        out = self.inner(rgb)  # [1, 4 + classes, candidates]
-        # junk candidates decode to huge widths; clamped, the one int8 output scale stays fine enough for the scores
-        return torch.cat([(out[:, :4] / self.size).clamp(0.0, 1.0), out[:, 4:]], dim=1)
+    def __init__(self, inner, size, strides):
+        super().__init__()
+        self.size = float(size)
+        grids, steps = [], []
+        for stride in strides:
+            n = int(size // stride)
+            ys, xs = torch.meshgrid(torch.arange(n), torch.arange(n), indexing="ij")
+            grids.append(torch.stack((xs.reshape(-1), ys.reshape(-1)), dim=0).float())  # [2, n*n]
+            steps.append(torch.full((1, n * n), float(stride)))
+        self.register_buffer("grid", torch.cat(grids, dim=1)[None])  # [1, 2, candidates]
+        self.register_buffer("stride", torch.cat(steps, dim=1)[None])  # [1, 1, candidates]
+        self.inner = inner
+
+    def forward(self, rgb):  # [1, 3, H, W], 0..255 as the camera gives it (the int8 input is then simply pixel - 128)
+        bgr = torch.cat([rgb[:, 2:3], rgb[:, 1:2], rgb[:, 0:1]], dim=1)  # YOLOX wants BGR 0..255
+        raw = self.inner(bgr)  # [1, candidates, 5 + classes], x and y as offsets in cells
+        scores = raw[..., 4:5] * raw[..., 5:]
+        xy = (raw[..., :2].permute(0, 2, 1) + self.grid) * self.stride / self.size
+        return torch.cat([xy, xy, scores.permute(0, 2, 1)], dim=1)
 
 
 def calibration(folder, size, count, path):
@@ -40,7 +54,7 @@ def calibration(folder, size, count, path):
     for f in files[::step][:count]:
         img = cv2.imread(f)
         img = cv2.resize(img, (size, size))
-        pictures.append(cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0)
+        pictures.append(cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32))  # 0..255, as the model takes it
     np.save(path, np.stack(pictures))
     print("calibration pictures:", len(pictures), flush=True)
 
@@ -56,11 +70,12 @@ def main():
     args = parser.parse_args()
 
     exp, wrapper = load(args.exp, args.ckpt)
+    wrapper.net.head.decode_in_inference = False
     size = exp.test_size[0]
     shutil.rmtree(args.work, ignore_errors=True)
     os.makedirs(args.work)
     onnx_path = os.path.join(args.work, "dartnet.onnx")
-    to_onnx(Normalised(wrapper, size).eval(), exp.test_size, onnx_path)
+    to_onnx(Normalised(wrapper.net, size, wrapper.net.head.strides).eval(), exp.test_size, onnx_path)
     npy = os.path.join(args.work, "calib.npy")
     calibration(args.calib, size, args.count, npy)
     np.save(os.path.join(args.work, "calibration_image_sample_data_20x128x128x3_float32.npy"), np.random.rand(20, 128, 128, 3).astype(np.float32))

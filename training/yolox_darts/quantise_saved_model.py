@@ -8,7 +8,7 @@ import numpy as np
 import tensorflow as tf
 
 saved, calib_path, out = sys.argv[1:4]
-pictures = np.load(calib_path)  # [N, 640, 640, 3] float32, 0..1
+pictures = np.load(calib_path)  # [N, 640, 640, 3] float32, 0..255
 
 
 def representative():

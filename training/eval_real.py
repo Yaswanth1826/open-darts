@@ -58,10 +58,10 @@ class Net:
         x = rgb640.astype(np.float32)[None] / 255.0
         if self.inp["shape"][-1] != 3:  # channels-first model
             x = np.transpose(x, (0, 3, 1, 2))
-        if self.inp["dtype"] != np.float32:  # a fully quantised model takes integers: real = scale * (q - zero)
+        if self.inp["dtype"] != np.float32:  # a fully quantised model takes pixels 0..255: q = pixel / scale + zero
             scale, zero = self.inp["quantization"]
             info = np.iinfo(self.inp["dtype"])
-            x = np.clip(np.round(x / scale + zero), info.min, info.max).astype(self.inp["dtype"])
+            x = np.clip(np.round(x * 255.0 / scale + zero), info.min, info.max).astype(self.inp["dtype"])
         self.it.set_tensor(self.inp["index"], x)
         self.it.invoke()
         out = self.it.get_tensor(self.out["index"])[0]
