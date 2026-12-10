@@ -71,7 +71,17 @@ class Net:
         if out.shape[0] > out.shape[1]:  # [candidates, 4 + classes]
             out = out.T
         boxes, scores = out[:4].T, out[4:].T
-        if boxes.max() > 2:
+        if self.out["dtype"] != np.float32:  # quantised model: x, y are cell offsets / 8, the grid is added here
+            grid, step = [], []
+            for stride in (8, 16, 32):
+                n = SIZE // stride
+                ys, xs = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+                grid.append(np.stack((xs.ravel(), ys.ravel()), 1))
+                step.append(np.full(n * n, stride))
+            grid, step = np.concatenate(grid), np.concatenate(step)[:, None]
+            xy = (boxes[:, :2] * 8 + grid) * step / SIZE
+            boxes = np.concatenate([xy, xy], 1)
+        if boxes.max() > 2 and self.out["dtype"] == np.float32:
             boxes = boxes / SIZE
         cls, conf = scores.argmax(1), scores.max(1)
         keep = conf >= min_score

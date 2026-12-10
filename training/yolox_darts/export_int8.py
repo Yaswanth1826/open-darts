@@ -41,7 +41,7 @@ class Normalised(torch.nn.Module):
         bgr = torch.cat([rgb[:, 2:3], rgb[:, 1:2], rgb[:, 0:1]], dim=1)  # YOLOX wants BGR 0..255
         raw = self.inner(bgr)  # [1, candidates, 5 + classes], x and y as offsets in cells
         scores = raw[..., 4:5] * raw[..., 5:]
-        xy = (raw[..., :2].permute(0, 2, 1) + self.grid) * self.stride / self.size
+        xy = (raw[..., :2].permute(0, 2, 1) / 8.0).clamp(-0.5, 0.5)  # cell offsets, small so int8 keeps them fine; the reader adds grid and stride
         return torch.cat([xy, xy, scores.permute(0, 2, 1)], dim=1)
 
 
