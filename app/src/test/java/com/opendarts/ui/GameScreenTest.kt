@@ -137,6 +137,21 @@ class GameScreenTest {
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun theResultScreenShowsTheWinnerAndOffersRematch() {
+        val session = GameSession().also { it.start(GameSetup(input = InputMode.MANUAL, x01 = com.opendarts.game.x01.X01Config(startingScore = 40))) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.runOnIdle { session.throwDart(com.opendarts.game.model.DartHit(20, com.opendarts.game.model.Multiplier.DOUBLE)) }
+        rule.waitForIdle()
+        shot("game-over")
+        rule.onNodeWithText("Player 1 wins!").assertExists()
+        rule.onNodeWithText("Share result").assertExists()
+        rule.onNodeWithText("Rematch").assertExists()
+        rule.onNodeWithText("Review game").performClick()
+        rule.waitForIdle()
+        check(rule.onAllNodesWithText("Rematch").fetchSemanticsNodes().isEmpty()) { "result screen did not close" }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
     fun tappingThePlayerHandsOverAndTheMenuOpensFromTheCard() {
         val session = GameSession().also { it.start(GameSetup(playerNames = listOf("Ann", "Bo"), input = InputMode.MANUAL)) }
         rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }

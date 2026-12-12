@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -63,8 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opendarts.game.engine.DartGame
 import com.opendarts.game.x01.X01Game
-import com.opendarts.game.x01.X01Summary
-import com.opendarts.game.x01.summaries
 import com.opendarts.session.Callout
 import com.opendarts.session.CalloutKind
 import com.opendarts.session.GameSession
@@ -141,21 +138,9 @@ fun GameScreen(session: GameSession, onExit: () -> Unit, onCalibrate: () -> Unit
         Box(Modifier.fillMaxSize()) {
             if (session.setup.input == InputMode.CAMERA) CameraGame(session, game, onExit, onCalibrate) else ManualGame(session, game, onExit)
             session.callout?.let { CalloutFlash(it, onDone = { session.clearCallout(it.id) }) }
-        }
-
-        if (game.isFinished && !session.dismissedResult) {
-            val names = game.winners.orEmpty().joinToString(" & ") { game.players[it].name }
-            AlertDialog(
-                onDismissRequest = { session.dismissedResult = true },
-                title = { Text(if (game.winners.orEmpty().size > 1) "Draw: $names" else "$names wins!") },
-                text = {
-                    if (game is X01Game) MatchStats(game.summaries()) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        game.players.indices.forEach { i -> Text(summaryLine(game, i), fontSize = 15.sp) }
-                    }
-                },
-                confirmButton = { Button(onClick = { session.rematch() }) { Text("Rematch") } },
-                dismissButton = { Row { TextButton(onClick = { session.dismissedResult = true }) { Text("Review") }; TextButton(onClick = onExit) { Text("Menu") } } },
-            )
+            if (game.isFinished && !session.dismissedResult) {
+                GameOverScreen(session, game, onReview = { session.dismissedResult = true }, onExit = onExit)
+            }
         }
     }
 }
@@ -231,27 +216,6 @@ private fun Confetti(id: Int) {
             val w = 9.dp.toPx() * piece.size
             rotate(piece.spin * t, androidx.compose.ui.geometry.Offset(x, y)) {
                 drawRect(piece.colour.copy(alpha = alpha), androidx.compose.ui.geometry.Offset(x - w / 2, y - w / 4), androidx.compose.ui.geometry.Size(w, w / 2))
-            }
-        }
-    }
-}
-
-@Composable
-private fun MatchStats(rows: List<X01Summary>) {
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        rows.forEach { r ->
-            Column {
-                val result = buildString {
-                    if (r.sets > 0) append("${r.sets} sets \u00B7 ")
-                    if (r.legs > 0 || r.sets > 0) append("${r.legs} legs \u00B7 ")
-                }
-                Text(if (r.won) "${r.name}  \u2605" else r.name, fontFamily = Display, fontSize = 18.sp)
-                Text("${result}Avg ${"%.1f".format(r.average)} \u00B7 Best visit ${r.highestVisit} \u00B7 ${r.darts} darts", fontSize = 13.sp)
-                Text(
-                    "100+ ${r.hundredPlus} \u00B7 140+ ${r.oneFortyPlus} \u00B7 180s ${r.oneEighties}" +
-                        (r.checkoutPercent?.let { " \u00B7 Checkout $it%" } ?: ""),
-                    fontSize = 13.sp,
-                )
             }
         }
     }
