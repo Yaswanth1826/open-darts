@@ -10,7 +10,7 @@ class WarpMapTest {
         val w = 200
         val h = 150
         val rgb = ByteArray(w * h * 3)
-        for (y in 0 until h) for (x in 0 until w) for (c in 0 until 3) rgb[(y * w + x) * 3 + c] = ((x * 3 + y * 5 + c * 40) % 256).toByte()
+        for (y in 0 until h) for (x in 0 until w) for (c in 0 until 3) rgb[(y * w + x) * 3 + c] = (x / 2 + y * 3 / 5 + c * 30).toByte()
         return ColorFrame(w, h, rgb)
     }
 

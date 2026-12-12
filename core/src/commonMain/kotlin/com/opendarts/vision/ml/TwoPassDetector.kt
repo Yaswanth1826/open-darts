@@ -156,6 +156,7 @@ class TwoPassDetector(
 
     private var warpMap: WarpMap? = null
     private var warpCorners: List<Point> = emptyList()
+    private var warpFlat: Homography? = null
     private var warpBuffer: ByteArray? = null
 
     /** The flattening of a board that has not moved is worked out once; corners within [WARP_REUSE_PX] of the last ones reuse it. */
@@ -167,14 +168,18 @@ class TwoPassDetector(
             return old
         }
         spent.mapsBuilt++
+        warpFlat = flatToFrame
         return WarpMap(flatToFrame, size, frame.width, frame.height).also { warpMap = it; warpCorners = corners }
     }
 
     private fun flattened(frame: ColorFrame, corners: List<Point>): FrameDetections? {
-        val flatToFrame = runCatching { Homography.fromFourPoints(flatCorners, corners) }.getOrNull() ?: return null
+        val fresh = runCatching { Homography.fromFourPoints(flatCorners, corners) }.getOrNull() ?: return null
         val size = net.inputSize
         val warpStart = TimeSource.Monotonic.markNow()
-        val flat = frame.warp(warpMapFor(frame, corners, flatToFrame, size), warpBuffer).also { warpBuffer = it.rgb }
+        val map = warpMapFor(frame, corners, fresh, size)
+        // A reused map is read back through the homography it was made with, so the flat picture and the way back always match.
+        val flatToFrame = warpFlat ?: fresh
+        val flat = frame.warp(map, warpBuffer).also { warpBuffer = it.rgb }
         spent.warpMs += warpStart.elapsedNow().inWholeMilliseconds
         val found = runNet(flat)
         val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
@@ -252,7 +257,7 @@ class TwoPassDetector(
         const val FAR_DUPLICATE_MM = 12.0
         const val FAR_EVERY_LOOKS = 8
         const val MAX_REUSED_LOOKS = 10
-        const val WARP_REUSE_PX = 0.5
+        const val WARP_REUSE_PX = 1.0
         val ZOOMS = listOf(2.0, 3.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0

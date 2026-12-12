@@ -142,14 +142,42 @@ class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val s
 
     init {
         val m = matrix
+        val nodes = outSize / NODE_STEP + 2
+        val nodeX = DoubleArray(nodes * nodes)
+        val nodeY = DoubleArray(nodes * nodes)
+        var smooth = true
+        var sign = 0.0
+        for (ny in 0 until nodes) for (nx in 0 until nodes) {
+            val x = nx * NODE_STEP + 0.5
+            val y = ny * NODE_STEP + 0.5
+            val w = m[6] * x + m[7] * y + m[8]
+            if (!w.isFinite() || w == 0.0 || (sign != 0.0 && (w > 0) != (sign > 0))) smooth = false
+            sign = w
+            nodeX[ny * nodes + nx] = (m[0] * x + m[1] * y + m[2]) / w - 0.5
+            nodeY[ny * nodes + nx] = (m[3] * x + m[4] * y + m[5]) / w - 0.5
+        }
         var i = 0
         for (oy in 0 until outSize) {
             val y = oy + 0.5
+            val ny = oy / NODE_STEP
+            val fy = (oy - ny * NODE_STEP).toDouble() / NODE_STEP
             for (ox in 0 until outSize) {
-                val x = ox + 0.5
-                val w = m[6] * x + m[7] * y + m[8]
-                val sx = (m[0] * x + m[1] * y + m[2]) / w - 0.5
-                val sy = (m[3] * x + m[4] * y + m[5]) / w - 0.5
+                val sx: Double
+                val sy: Double
+                if (smooth) {
+                    // The flattening is a smooth map, so between nodes 8 pixels apart a straight blend is exact to a few thousandths of a pixel.
+                    val nx = ox / NODE_STEP
+                    val fx = (ox - nx * NODE_STEP).toDouble() / NODE_STEP
+                    val a = ny * nodes + nx
+                    val b = a + nodes
+                    sx = (nodeX[a] * (1 - fx) + nodeX[a + 1] * fx) * (1 - fy) + (nodeX[b] * (1 - fx) + nodeX[b + 1] * fx) * fy
+                    sy = (nodeY[a] * (1 - fx) + nodeY[a + 1] * fx) * (1 - fy) + (nodeY[b] * (1 - fx) + nodeY[b + 1] * fx) * fy
+                } else {
+                    val x = ox + 0.5
+                    val w = m[6] * x + m[7] * y + m[8]
+                    sx = (m[0] * x + m[1] * y + m[2]) / w - 0.5
+                    sy = (m[3] * x + m[4] * y + m[5]) / w - 0.5
+                }
                 val ix = floor(sx).toInt()
                 val iy = floor(sy).toInt()
                 if (sx.isFinite() && sy.isFinite() && ix >= 0 && iy >= 0 && ix + 1 < srcWidth && iy + 1 < srcHeight) {
@@ -160,5 +188,9 @@ class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val s
                 i++
             }
         }
+    }
+
+    private companion object {
+        const val NODE_STEP = 8
     }
 }
