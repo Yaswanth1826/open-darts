@@ -110,6 +110,32 @@ interface MatchHistory {
     fun add(record: MatchRecord)
     fun remove(id: Long)
     fun clear()
+
+    /** Removes everything a player did: their entry in every game, and the games that had no other person in them. */
+    fun deletePlayer(name: String) = replaceAll(all().withoutPlayer(name))
+
+    /** Gives a player's past games a new name; if the new name already exists the two sets of figures merge. */
+    fun renamePlayer(from: String, to: String) = replaceAll(all().renamed(from, to))
+
+    private fun replaceAll(records: List<MatchRecord>) {
+        clear()
+        records.asReversed().forEach { add(it) }
+    }
+}
+
+fun List<MatchRecord>.withoutPlayer(name: String): List<MatchRecord> = mapNotNull { r ->
+    val rest = r.players.filter { it.bot || it.name.trim() != name.trim() }
+    when {
+        rest.size == r.players.size -> r
+        rest.none { !it.bot } -> null
+        else -> r.copy(players = rest)
+    }
+}
+
+fun List<MatchRecord>.renamed(from: String, to: String): List<MatchRecord> {
+    val target = to.trim()
+    if (target.isEmpty()) return this
+    return map { r -> r.copy(players = r.players.map { if (!it.bot && it.name.trim() == from.trim()) it.copy(name = target) else it }) }
 }
 
 /** A [MatchRecord] as one line of text; every field is URL-encoded, so the separators can never appear inside one. */

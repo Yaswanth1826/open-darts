@@ -19,6 +19,31 @@ class HistoryTest {
 
     private val setup = GameSetup(playerNames = listOf("Ann & Bo", "C|y,;"), x01 = X01Config(40, InOut.STRAIGHT, InOut.DOUBLE), input = InputMode.MANUAL)
 
+    private fun record(id: Long, vararg names: String) = MatchRecord(id, GameKind.X01, "501", InputMode.CAMERA, 3, names.mapIndexed { i, n -> MatchPlayer(n, i == 0, darts = 3, points = 60) })
+
+    @Test
+    fun deletingAPlayerRemovesTheirFiguresAndTheGamesWithNobodyElse() {
+        val book = Memory()
+        listOf(record(1, "Ann"), record(2, "Ann", "Bo"), record(3, "Bo")).forEach(book::add)
+        book.deletePlayer("Ann")
+        assertEquals(listOf(3L, 2L), book.records.map { it.id })
+        assertEquals(listOf("Bo"), book.records.flatMap { r -> r.players.map { it.name } }.distinct())
+        assertEquals(listOf("Bo"), book.all().playerStats().map { it.name })
+    }
+
+    @Test
+    fun renamingAPlayerKeepsTheirGamesAndMergesWithAnExistingName() {
+        val book = Memory()
+        listOf(record(1, "Ann"), record(2, "Ann", "Cy"), record(3, "Bo")).forEach(book::add)
+        book.renamePlayer("Ann", "Anna")
+        assertEquals(setOf("Anna", "Bo", "Cy"), book.all().playerStats().map { it.name }.toSet())
+        assertEquals(2, book.all().playerStats().first { it.name == "Anna" }.games)
+        book.renamePlayer("Anna", "Bo")
+        assertEquals(setOf("Bo", "Cy"), book.all().playerStats().map { it.name }.toSet())
+        assertEquals(3, book.all().playerStats().first { it.name == "Bo" }.games)
+        assertEquals(listOf(3L, 2L, 1L), book.records.map { it.id })
+    }
+
     private fun finished(book: Memory): GameSession {
         val s = GameSession().also { it.history = book; it.start(setup) }
         s.throwDart(DartHit.single(20)); s.throwDart(DartHit.single(1)); s.throwDart(DartHit.single(1))

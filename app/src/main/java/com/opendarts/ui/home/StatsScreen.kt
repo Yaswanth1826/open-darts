@@ -3,13 +3,20 @@ package com.opendarts.ui.home
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,12 +33,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opendarts.session.GameKind
 import com.opendarts.session.HistoryStore
+import com.opendarts.session.InputMode
 import com.opendarts.session.MatchHistory
 import com.opendarts.session.MatchRecord
 import com.opendarts.session.PlayerStats
 import com.opendarts.session.PlayerStore
 import com.opendarts.session.playerStats
 import com.opendarts.ui.common.Avatar
+import com.opendarts.ui.common.OptionChip
 import com.opendarts.ui.common.OutlineButton
 import com.opendarts.ui.common.SectionLabel
 import com.opendarts.ui.common.TopBar
@@ -43,31 +52,47 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** How many games the list shows at first, and how many more each "Show more" adds. */
+private const val PAGE = 10
+
 /** The Stats tab: every player's figures over all finished games, and the list of those games. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgrade: () -> Unit = {}) {
     val context = LocalContext.current
     val book = remember { history ?: HistoryStore(context) }
-    val roster = remember { PlayerStore(context).load().names }
+    val players = remember { PlayerStore(context) }
+    var roster by remember { mutableStateOf(players.load()) }
     var records by remember { mutableStateOf(book.all()) }
     var open by remember { mutableStateOf<MatchRecord?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var manage by remember { mutableStateOf<PlayerStats?>(null) }
+    var only by remember { mutableStateOf<String?>(null) }
+    var shown by remember { mutableStateOf(PAGE) }
     val stats = remember(records) { records.playerStats() }
+    val listed = remember(records, only) { if (only == null) records else records.filter { r -> r.players.any { !it.bot && it.name.trim() == only } } }
     Column(Modifier.fillMaxSize()) {
         TopBar("Stats", null)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (records.isEmpty()) {
                 Column(Modifier.fillMaxWidth().panel(18.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("No finished games yet", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
-                    Text("Play a game to the end and its result and every player's figures appear here.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
+                    Text("No games yet", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
+                    Text("Play a game and its result and every player's figures appear here.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
                 }
             } else {
+                Overview(records)
                 SectionLabel("Players")
-                stats.forEach { PlayerCard(it, roster.indexOf(it.name).coerceAtLeast(0)) }
+                stats.forEach { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
                 AdvancedPanel(records, stats.map { it.name }, premium, onUpgrade)
                 SectionLabel("Recent games", Modifier.padding(top = 6.dp))
-                records.take(50).forEach { MatchRow(it) { open = it } }
-                OutlineButton("Clear history", { confirmClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), height = 48.dp)
+                if (stats.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OptionChip("Everyone", only == null, { only = null; shown = PAGE })
+                    stats.forEach { s -> OptionChip(s.name, only == s.name, { only = s.name; shown = PAGE }) }
+                }
+                listed.take(shown).forEach { MatchRow(it) { open = it } }
+                if (listed.size > shown) OutlineButton("Show more (${listed.size - shown} older)", { shown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                else if (shown > PAGE) OutlineButton("Show less", { shown = PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                OutlineButton("Clear all history", { confirmClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), height = 48.dp)
             }
         }
     }
@@ -80,21 +105,75 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
             dismissButton = { TextButton(onClick = { book.remove(record.id); records = book.all(); open = null }) { Text("Delete") } },
         )
     }
+    manage?.let { s ->
+        ManagePlayer(
+            s.name,
+            onRename = { to ->
+                book.renamePlayer(s.name, to)
+                val slot = roster.names.indexOfFirst { it.trim() == s.name }
+                if (slot >= 0) { roster = roster.copy(names = roster.names.toMutableList().also { it[slot] = to.trim() }); players.save(roster) }
+                records = book.all(); only = null; manage = null
+            },
+            onDelete = { book.deletePlayer(s.name); records = book.all(); only = null; manage = null },
+            onDismiss = { manage = null },
+        )
+    }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear history?") },
-            text = { Text("All finished games and the figures built from them are removed. This cannot be undone.") },
+            text = { Text("All games and the figures built from them are removed. This cannot be undone.") },
             confirmButton = { TextButton(onClick = { book.clear(); records = book.all(); confirmClear = false }) { Text("Clear") } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
     }
 }
 
+@Composable
+private fun ManagePlayer(name: String, onRename: (String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(name) }
+    var confirm by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (confirm) Text("Every game and figure of $name is removed from the stats. Other players' figures stay. This cannot be undone.")
+                else {
+                    Text("Rename keeps all past games. If the new name already has stats, the two are merged.")
+                    OutlinedTextField(text, { text = it.take(20) }, singleLine = true, label = { Text("Name") })
+                }
+            }
+        },
+        confirmButton = {
+            if (confirm) TextButton(onClick = onDelete) { Text("Delete stats") }
+            else TextButton(onClick = { onRename(text) }, enabled = text.isNotBlank() && text.trim() != name) { Text("Rename") }
+        },
+        dismissButton = {
+            Row {
+                if (!confirm) TextButton(onClick = { confirm = true }) { Text("Delete stats") }
+                TextButton(onClick = { if (confirm) confirm = false else onDismiss() }) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+/** A short headline over the stats: how much has been played and how much of it the camera scored. */
+@Composable
+private fun Overview(records: List<MatchRecord>) {
+    val camera = records.count { it.input == InputMode.CAMERA }
+    val darts = records.sumOf { r -> r.players.sumOf { it.darts } }
+    Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Figure("Games", records.size.toString(), Modifier.weight(1f))
+        Figure("Camera scored", camera.toString(), Modifier.weight(1f))
+        Figure("X01 darts", darts.toString(), Modifier.weight(1f))
+    }
+}
+
 private fun dateOf(record: MatchRecord): String = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(record.id))
 
 @Composable
-private fun PlayerCard(s: PlayerStats, colourIndex: Int) {
+private fun PlayerCard(s: PlayerStats, colourIndex: Int, onManage: () -> Unit) {
     Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Avatar(s.name, colourIndex, 40.dp)
@@ -106,6 +185,7 @@ private fun PlayerCard(s: PlayerStats, colourIndex: Int) {
                 Text("%.1f".format(Locale.US, s.average), color = Pal.Lime, fontFamily = Display, fontSize = 26.sp)
                 Text("X01 AVERAGE", color = Pal.Muted, fontFamily = Body, fontSize = 10.sp, letterSpacing = 1.sp)
             }
+            IconButton(onManage) { Icon(Icons.Default.MoreVert, "Manage ${s.name}", tint = Pal.Muted) }
         }
         if (s.x01Games > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Figure("Best", s.bestVisit.toString(), Modifier.weight(1f))
@@ -134,7 +214,7 @@ private fun MatchRow(record: MatchRecord, onClick: () -> Unit) {
             Text(result, color = Pal.Lime, fontFamily = Body, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(record.title, color = Pal.Text, fontFamily = Display, fontSize = 15.sp, maxLines = 1)
+            Text(record.title + if (record.input == InputMode.CAMERA) " \u00B7 camera" else "", color = Pal.Text, fontFamily = Display, fontSize = 15.sp, maxLines = 1)
             Text(dateOf(record), color = Pal.Muted, fontFamily = Body, fontSize = 12.sp, maxLines = 1)
         }
     }
