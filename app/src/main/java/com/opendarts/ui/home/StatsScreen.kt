@@ -5,10 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -80,15 +84,15 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
                     Text("Play a game and its result and every player's figures appear here.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
                 }
             } else {
-                Overview(records)
-                SectionLabel("Players")
-                stats.forEach { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
-                AdvancedPanel(records, stats.map { it.name }, premium, onUpgrade)
-                SectionLabel("Recent games", Modifier.padding(top = 6.dp))
+                CameraHero(listed, only)
                 if (stats.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip("Everyone", only == null, { only = null; shown = PAGE })
                     stats.forEach { s -> OptionChip(s.name, only == s.name, { only = s.name; shown = PAGE }) }
                 }
+                SectionLabel("Players")
+                stats.filter { only == null || it.name == only }.forEach { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
+                AdvancedPanel(records, stats.map { it.name }.filter { only == null || it == only }, premium, onUpgrade)
+                SectionLabel("Recent games", Modifier.padding(top = 6.dp))
                 listed.take(shown).forEach { MatchRow(it) { open = it } }
                 if (listed.size > shown) OutlineButton("Show more (${listed.size - shown} older)", { shown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
                 else if (shown > PAGE) OutlineButton("Show less", { shown = PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
@@ -158,15 +162,43 @@ private fun ManagePlayer(name: String, onRename: (String) -> Unit, onDelete: () 
     )
 }
 
-/** A short headline over the stats: how much has been played and how much of it the camera scored. */
+/** The headline over the stats: how much the camera scored, and the X01 average of the last games as bars. [who] limits it to one player. */
 @Composable
-private fun Overview(records: List<MatchRecord>) {
-    val camera = records.count { it.input == InputMode.CAMERA }
-    val darts = records.sumOf { r -> r.players.sumOf { it.darts } }
-    Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Figure("Games", records.size.toString(), Modifier.weight(1f))
-        Figure("Camera scored", camera.toString(), Modifier.weight(1f))
-        Figure("X01 darts", darts.toString(), Modifier.weight(1f))
+private fun CameraHero(records: List<MatchRecord>, who: String?) {
+    fun humans(r: MatchRecord) = r.players.filter { !it.bot && (who == null || it.name.trim() == who) }
+    val camera = records.filter { it.input == InputMode.CAMERA }
+    val cameraDarts = camera.sumOf { r -> humans(r).sumOf { if (it.detail.shots.isNotEmpty()) it.detail.shots.length else it.darts } }
+    val share = if (records.isEmpty()) 0 else Math.round(camera.size * 100.0 / records.size).toInt()
+    val bars = records.filter { it.kind == GameKind.X01 }.mapNotNull { r ->
+        val p = humans(r).filter { it.darts > 0 }
+        if (p.isEmpty()) null else p.sumOf { it.points } * 3.0 / p.sumOf { it.darts }
+    }.take(10).reversed()
+    Column(Modifier.fillMaxWidth().panel(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Text("Camera scored", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
+                Text("Darts the camera found for you", color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
+            }
+            Text("$share% of games", color = Pal.Lime, fontFamily = Display, fontSize = 13.sp)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Figure("Games", records.size.toString(), Modifier.weight(1f))
+            Figure("By camera", camera.size.toString(), Modifier.weight(1f))
+            Figure("Camera darts", cameraDarts.toString(), Modifier.weight(1f))
+        }
+        if (bars.size >= 2) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("X01 average, last ${bars.size} games", color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
+                Text("latest %.1f".format(Locale.US, bars.last()), color = Pal.Lime, fontFamily = Body, fontSize = 12.sp)
+            }
+            val high = bars.max().coerceAtLeast(1.0)
+            Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                bars.forEachIndexed { i, v ->
+                    val colour = if (i == bars.lastIndex) Pal.Lime else Pal.Lime.copy(alpha = 0.35f)
+                    Box(Modifier.weight(1f).fillMaxHeight((v / high).toFloat().coerceIn(0.08f, 1f)).panel(3.dp, colour = colour, edge = colour))
+                }
+            }
+        }
     }
 }
 
@@ -208,14 +240,17 @@ private fun Figure(label: String, value: String, modifier: Modifier = Modifier) 
 @Composable
 private fun MatchRow(record: MatchRecord, onClick: () -> Unit) {
     val result = if (!record.finished) "Unfinished" else if (record.winners.isEmpty()) "No winner" else record.winners.joinToString(" & ") { it.name } + " won"
-    Row(Modifier.fillMaxWidth().panel(16.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().panel(16.dp).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.widthIn(min = 56.dp, max = 96.dp).panel(10.dp, colour = Pal.Raised, edge = Pal.Raised).padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(record.title, color = Pal.Lime, fontFamily = Display, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+        }
         Column(Modifier.weight(1f)) {
-            Text(record.players.joinToString(" vs ") { it.name }, color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(result, color = Pal.Lime, fontFamily = Body, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(result, color = Pal.Text, fontFamily = Display, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(record.players.joinToString(" vs ") { it.name }, color = Pal.Muted, fontFamily = Body, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(record.title + if (record.input == InputMode.CAMERA) " \u00B7 camera" else "", color = Pal.Text, fontFamily = Display, fontSize = 15.sp, maxLines = 1)
             Text(dateOf(record), color = Pal.Muted, fontFamily = Body, fontSize = 12.sp, maxLines = 1)
+            Text(if (record.input == InputMode.CAMERA) "CAMERA" else "KEYPAD", color = if (record.input == InputMode.CAMERA) Pal.Lime else Pal.Muted, fontFamily = Body, fontSize = 10.sp, letterSpacing = 1.sp)
         }
     }
 }
