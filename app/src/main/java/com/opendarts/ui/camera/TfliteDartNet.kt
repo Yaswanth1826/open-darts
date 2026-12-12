@@ -22,14 +22,20 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
     private var gpu: Delegate? = null
     private var gpuTried = false
+    /** The plain processor interpreter kept next to the AI chip one, to check that the chip computes the same thing. */
+    private var reference: Interpreter? = null
+    private var nnapiWrong = false
+    private var darkChecks = 0
+    private var checkNote = "unchecked"
     private val quantised = interpreter.getInputTensor(0).dataType() != DataType.FLOAT32
     /** Quantised models are meant for the phone's AI chip (through NNAPI), so they go there on the first look. */
     private val wantAccelerator = wantGpu || quantised
 
     /** What the network is really running on, for the test log: the GPU may have been asked for and refused. */
     val backend: String get() = when {
-        gpu is NnApiDelegate -> "nnapi"
+        gpu is NnApiDelegate -> "nnapi($checkNote)"
         gpu != null -> "gpu"
+        nnapiWrong -> "cpu$threads(nnapi wrong: $checkNote)"
         wantAccelerator && gpuTried -> "cpu$threads(${if (quantised) "nnapi" else "gpu"} refused)"
         wantAccelerator -> "cpu$threads(${if (quantised) "nnapi" else "gpu"} pending)"
         else -> "cpu$threads"
@@ -42,6 +48,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     private val elementBytes = if (quantised) 1 else 4
     private val input = ByteBuffer.allocateDirect(inputSize * inputSize * 3 * elementBytes).order(ByteOrder.nativeOrder())
     private val output = ByteBuffer.allocateDirect(outputShape.fold(1) { a, b -> a * b } * elementBytes).order(ByteOrder.nativeOrder())
+    private val referenceOutput = ByteBuffer.allocateDirect(output.capacity()).order(ByteOrder.nativeOrder())
     private val inputQuant = interpreter.getInputTensor(0).quantizationParams()
     private val outputQuant = interpreter.getOutputTensor(0).quantizationParams()
     /** A quantised model takes pixels 0..255 as integers: q = pixel / scale + zero. */
@@ -88,7 +95,9 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         output.rewind()
         val dims = outputShape.filter { it > 1 }
         if (quantised) {
-            return YoloDecoder.decode(dequantise(dims[1]), dims[0], dims[1], inputSize, scoreThreshold = YoloDecoder.WEAK_SCORE, suppressDistance = YoloDecoder.TIP_SEPARATION)
+            val found = decodeQuantised(output, dims)
+            if (gpu is NnApiDelegate && darkChecks < DART_CHECKS) return verified(found, dims)
+            return found
         }
         val result = FloatArray(output.capacity() / 4)
         output.asFloatBuffer().get(result)
@@ -99,11 +108,48 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
      * The int8 model keeps x and y as small cell offsets (divided by 8) so they stay precise; this turns every value back into a real
      * number and x, y into a share of the picture using the grid of the three strides. Layout [4 + classes, candidates].
      */
-    private fun dequantise(candidates: Int): FloatArray {
+    private fun decodeQuantised(buffer: ByteBuffer, dims: List<Int>): List<Detection> =
+        YoloDecoder.decode(dequantise(buffer, dims[1]), dims[0], dims[1], inputSize, scoreThreshold = YoloDecoder.WEAK_SCORE, suppressDistance = YoloDecoder.TIP_SEPARATION)
+
+    /**
+     * The AI chip's drivers can compute int8 networks slightly differently (the board was found but no dart on one phone), so until
+     * the chip has agreed with the plain processor on a few looks that show darts, both run and the chip is dropped if they disagree.
+     */
+    private fun verified(chip: List<Detection>, dims: List<Int>): List<Detection> {
+        val ref = reference ?: return chip
+        val cpu = try {
+            input.rewind()
+            referenceOutput.rewind()
+            ref.run(input, referenceOutput)
+            referenceOutput.rewind()
+            decodeQuantised(referenceOutput, dims)
+        } catch (e: Throwable) {
+            return chip
+        }
+        val sure = { d: Detection -> d.score >= SURE }
+        val darts = chip.count { it.cls == 0 && sure(it) } + cpu.count { it.cls == 0 && sure(it) }
+        val agree = covers(cpu, chip) && covers(chip, cpu)
+        if (!agree) {
+            checkNote = "chip ${chip.count { it.cls == 0 && sure(it) }} darts, cpu ${cpu.count { it.cls == 0 && sure(it) }}, marks ${chip.count { it.cls > 0 && sure(it) }}/${cpu.count { it.cls > 0 && sure(it) }}"
+            nnapiWrong = true
+            useProcessor()
+            return cpu
+        }
+        if (darts > 0) darkChecks++
+        checkNote = "agrees on $darkChecks/$DART_CHECKS dart looks"
+        return chip
+    }
+
+    /** Every sure mark in [of] has a mark of the same kind in [by] at nearly the same place. */
+    private fun covers(of: List<Detection>, by: List<Detection>): Boolean = of.all { d ->
+        d.score < SURE || by.any { it.cls == d.cls && it.score >= UNSURE && Math.hypot(it.x - d.x, it.y - d.y) <= NEAR }
+    }
+
+    private fun dequantise(buffer: ByteBuffer, candidates: Int): FloatArray {
         val out = FloatArray(outputShape.filter { it > 1 }[0] * candidates)
         val scale = outputQuant.scale
         val zero = outputQuant.zeroPoint
-        for (i in out.indices) out[i] = (output.get(i) - zero) * scale
+        for (i in out.indices) out[i] = (buffer.get(i) - zero) * scale
         var k = 0
         for (stride in STRIDES) {
             val n = inputSize / stride
@@ -127,7 +173,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         try {
             val onGpu = Interpreter(model, Interpreter.Options().addDelegate(delegate))
             onGpu.run(input, output)
-            interpreter.close()
+            reference = interpreter
             interpreter = onGpu
             gpu = delegate
             input.rewind()
@@ -143,7 +189,8 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         runCatching { interpreter.close() }
         runCatching { (gpu as? AutoCloseable)?.close() }
         gpu = null
-        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
+        interpreter = reference ?: Interpreter(model, Interpreter.Options().setNumThreads(threads))
+        reference = null
     }
 
     /** Waits for a running look to finish, so the interpreter is never freed while it is in use. */
@@ -152,10 +199,15 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         if (closed) return
         closed = true
         interpreter.close()
+        runCatching { reference?.close() }
         runCatching { (gpu as? AutoCloseable)?.close() }
     }
 
     companion object {
+        private const val DART_CHECKS = 3
+        private const val SURE = 0.5f
+        private const val UNSURE = 0.25f
+        private const val NEAR = 0.012
         const val ASSET = "dartnet.tflite"
         private val LUT = FloatArray(256) { it / 255f }
         private val STRIDES = intArrayOf(8, 16, 32)
