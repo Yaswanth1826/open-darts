@@ -48,19 +48,22 @@ val GameKind.minPlayers: Int get() = if (this == GameKind.KILLER) 2 else 1
 
 enum class InputMode { MANUAL, CAMERA }
 
-/** The four home-screen tiles. */
-enum class Category(val title: String) { X01("X01"), CRICKET("Cricket"), PRACTICE("Practice"), PARTY("Party") }
+/** The three arenas of the Play tab, grouped by what the player wants out of the session. */
+enum class Category(val title: String, val tagline: String) {
+    DUEL("Duel", "Head to head. Win the leg."),
+    LAB("Skill Lab", "Solo drills that sharpen your game."),
+    CROWD("Crowd", "Party games for the whole room."),
+}
 
 val GameKind.category: Category
     get() = when (this) {
-        GameKind.X01 -> Category.X01
-        GameKind.CRICKET -> Category.CRICKET
-        GameKind.AROUND_THE_CLOCK, GameKind.COUNT_UP, GameKind.JDC_CHALLENGE, GameKind.BOBS_27, GameKind.CHECKOUT_PRACTICE, GameKind.ONE_TWENTY_ONE, GameKind.WEAK_SPOTS -> Category.PRACTICE
-        GameKind.SHANGHAI, GameKind.BASEBALL, GameKind.HALVE_IT, GameKind.KILLER -> Category.PARTY
+        GameKind.X01, GameKind.CRICKET -> Category.DUEL
+        GameKind.AROUND_THE_CLOCK, GameKind.COUNT_UP, GameKind.JDC_CHALLENGE, GameKind.BOBS_27, GameKind.CHECKOUT_PRACTICE, GameKind.ONE_TWENTY_ONE, GameKind.WEAK_SPOTS -> Category.LAB
+        GameKind.SHANGHAI, GameKind.BASEBALL, GameKind.HALVE_IT, GameKind.KILLER -> Category.CROWD
     }
 
 /** Games where who throws first matters, so a bull-off is offered. */
-val GameKind.hasBullOff: Boolean get() = category != Category.PRACTICE
+val GameKind.hasBullOff: Boolean get() = category != Category.LAB
 
 val Category.kinds: List<GameKind> get() = GameKind.entries.filter { it.category == this }
 

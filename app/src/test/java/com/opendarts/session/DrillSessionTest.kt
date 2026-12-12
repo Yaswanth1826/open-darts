@@ -71,7 +71,7 @@ class DrillSessionTest {
     }
 
     @Test fun theDrillIsAPracticeGameWithoutABot() {
-        assertEquals(Category.PRACTICE, GameKind.WEAK_SPOTS.category)
+        assertEquals(Category.LAB, GameKind.WEAK_SPOTS.category)
         assertFalse(GameKind.WEAK_SPOTS.canHaveBot)
         assertTrue(GameSetup(kind = GameKind.WEAK_SPOTS).buildGame() is TargetDrillGame)
     }

@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Adjust
 import androidx.compose.material.icons.filled.Celebration
-import androidx.compose.material.icons.filled.Grid3x3
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
@@ -37,7 +38,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.opendarts.session.Category
 import com.opendarts.session.GameKind
+import com.opendarts.session.kinds
 import com.opendarts.ui.common.DartIcon
 import com.opendarts.ui.common.SectionLabel
 import com.opendarts.ui.common.SetupTipsDialog
@@ -63,12 +66,11 @@ fun PlayScreen(onMode: (GameKind) -> Unit, onQuick: () -> Unit, onResume: (() ->
         }
     }
     val modes: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionLabel("Game modes")
-            ModeRow("X01", "301, 501, 701 or your own score. Count down to zero.", Icons.Default.Adjust, Pal.Lime) { onMode(GameKind.X01) }
-            ModeRow("Cricket", "Close 15 to 20 and the bull. Standard, cut-throat or no-score.", Icons.Default.Grid3x3, Pal.Sky) { onMode(GameKind.CRICKET) }
-            ModeRow("Practice", "Bob's 27, checkout practice, Around the Clock, Count Up and more.", Icons.Default.Timer, Pal.Amber) { onMode(GameKind.AROUND_THE_CLOCK) }
-            ModeRow("Party", "Shanghai, Killer, Halve It and Baseball.", Icons.Default.Celebration, Pal.Violet) { onMode(GameKind.SHANGHAI) }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionLabel("Choose your arena")
+            Arena(Category.DUEL, Icons.Default.Adjust, Pal.Lime, onMode)
+            Arena(Category.LAB, Icons.Default.Timer, Pal.Amber, onMode)
+            Arena(Category.CROWD, Icons.Default.Celebration, Pal.Violet, onMode)
             TipsRow { tips = true }
         }
     }
@@ -116,22 +118,27 @@ private fun QuickCard(onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModeRow(title: String, note: String, icon: ImageVector, accent: Color, onClick: (() -> Unit)?) {
-    val enabled = onClick != null
-    Row(
-        Modifier.fillMaxWidth().panel(20.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = if (enabled) 0.16f else 0.08f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = accent.copy(alpha = if (enabled) 1f else 0.5f))
+private fun Arena(category: Category, icon: ImageVector, accent: Color, onMode: (GameKind) -> Unit) {
+    Column(Modifier.fillMaxWidth().panel(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = accent)
+            }
+            Column {
+                Text(category.title, color = Pal.Text, fontFamily = Display, fontSize = 19.sp)
+                Text(category.tagline, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, lineHeight = 17.sp)
+            }
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Pal.Text.copy(alpha = if (enabled) 1f else 0.5f), fontFamily = Display, fontSize = 19.sp)
-            Text(note, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, lineHeight = 17.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            category.kinds.forEach { kind ->
+                Text(
+                    kind.title, color = accent, fontFamily = Body, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.12f)).clickable { onMode(kind) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
         }
-        if (enabled) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Pal.Muted)
-        else Text("SOON", color = Pal.Muted, fontFamily = Display, fontSize = 11.sp, letterSpacing = 1.5.sp)
     }
 }
 
