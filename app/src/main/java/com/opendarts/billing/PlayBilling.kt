@@ -16,11 +16,11 @@ import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 
 /** Google Play subscription for the camera. Every purchase is handed to [account], which has the server check it. */
-class PlayBilling(context: Context, private val account: RemoteEntitlements) {
+class PlayBilling(private val context: Context, private val account: RemoteEntitlements, private val activityProvider: () -> Activity?) : Subscriptions {
     /** The plans Play offers with their prices (with currency). Empty while unknown or when the product is not set up. */
-    var plans by mutableStateOf<List<Plan>>(emptyList())
+    override var plans by mutableStateOf<List<Plan>>(emptyList())
         private set
-    var message by mutableStateOf<String?>(null)
+    override var message by mutableStateOf<String?>(null)
 
     private var details: ProductDetails? = null
 
@@ -32,13 +32,13 @@ class PlayBilling(context: Context, private val account: RemoteEntitlements) {
     }.getOrNull()
 
     /** Connects to Play, loads the price and restores a purchase made earlier (new phone, reinstall). */
-    fun connect() {
+    override fun connect() {
         val billing = client ?: return
-        if (billing.isReady) { loadPrice(); restore(); return }
+        if (billing.isReady) { loadPrice(); restore(false); return }
         runCatching {
             billing.startConnection(object : BillingClientStateListener {
                 override fun onBillingSetupFinished(result: BillingResult) {
-                    if (result.responseCode == BillingClient.BillingResponseCode.OK) { loadPrice(); restore() }
+                    if (result.responseCode == BillingClient.BillingResponseCode.OK) { loadPrice(); restore(false) }
                 }
 
                 override fun onBillingServiceDisconnected() {}
@@ -61,7 +61,8 @@ class PlayBilling(context: Context, private val account: RemoteEntitlements) {
         }
     }
 
-    fun purchase(activity: Activity, plan: Plan) {
+    override fun purchase(plan: Plan) {
+        val activity = activityProvider() ?: return
         val product = details
         val owner = account.accountHash()
         if (client == null || product == null || owner == null) { message = "Subscriptions are not available right now."; return }
@@ -74,13 +75,18 @@ class PlayBilling(context: Context, private val account: RemoteEntitlements) {
     }
 
     /** Looks for a subscription the Google account already has and gives it to the server. */
-    fun restore(manual: Boolean = false) {
+    override fun restore(manual: Boolean) {
         val billing = client ?: return
         if (!billing.isReady || !account.signedIn) return
         billing.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()) { _, list ->
             if (manual && list.none { it.purchaseState == Purchase.PurchaseState.PURCHASED }) message = "No subscription found for this Google account."
             handle(list)
         }
+    }
+
+    override fun manage() {
+        val uri = android.net.Uri.parse("https://play.google.com/store/account/subscriptions?sku=$PRODUCT&package=${context.packageName}")
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     private fun handle(purchases: List<Purchase>) {

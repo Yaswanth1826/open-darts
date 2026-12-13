@@ -10,4 +10,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "OpenDarts"
-include(":app", ":core")
+include(":app", ":core", ":shared")
+

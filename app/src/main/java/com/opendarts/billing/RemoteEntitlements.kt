@@ -34,12 +34,12 @@ import java.util.UUID
  * starts is reported to the server, so clearing the app's data cannot bring free games back.
  * Debug builds count as subscribed so testing is never blocked, unless [simulateFreePlan] is on.
  */
-class RemoteEntitlements(context: Context) : EntitlementProvider {
+class RemoteEntitlements(context: Context, private val activityProvider: () -> Activity?) : AccountService {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("opendarts_access", Context.MODE_PRIVATE)
     private val testPrefs = app.getSharedPreferences("opendarts_plan", Context.MODE_PRIVATE)
 
-    val isDebugBuild = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    override val isDebugBuild = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private val auth: FirebaseAuth? = runCatching {
         val firebase = FirebaseApp.getApps(app).firstOrNull() ?: FirebaseApp.initializeApp(app)
@@ -51,19 +51,19 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         .takeIf { it != 0 }?.let(app::getString)
 
     /** False in builds made without the Firebase configuration: there is no account to sign in to. */
-    val available: Boolean get() = auth != null && webClientId != null
+    override val available: Boolean get() = auth != null && webClientId != null
 
     private var revision by mutableIntStateOf(0)
-    var busy by mutableStateOf(false)
+    override var busy by mutableStateOf(false)
         private set
-    var message by mutableStateOf<String?>(null)
+    override var message by mutableStateOf<String?>(null)
 
-    var simulateFreePlan: Boolean
+    override var simulateFreePlan: Boolean
         get() = testPrefs.getBoolean("simulate_free", false)
         set(value) { testPrefs.edit().putBoolean("simulate_free", value).apply(); revision++ }
 
-    val email: String? get() { revision; return auth?.currentUser?.email }
-    val signedIn: Boolean get() { revision; return auth?.currentUser != null }
+    override val email: String? get() { revision; return auth?.currentUser?.email }
+    override val signedIn: Boolean get() { revision; return auth?.currentUser != null }
 
     /** Hash of the account id, attached to purchases so the server can tell whose purchase it is. */
     fun accountHash(): String? = auth?.currentUser?.uid?.let(::sha256)
@@ -84,7 +84,7 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
     }
 
     /** Asks the server for the current plan (after reporting any games started while offline). Safe to call any time. */
-    fun refresh() {
+    override fun refresh() {
         val user = auth?.currentUser ?: return
         claimed {
             flush { call("getAccess", device()) { store(user.uid, it) } }
@@ -148,7 +148,8 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         }
     }
 
-    fun signIn(activity: Activity) {
+    override fun signIn() {
+        val activity = activityProvider() ?: return
         val clientId = webClientId ?: return
         val firebase = auth ?: return
         busy = true; message = null
@@ -180,10 +181,12 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         )
     }
 
-    fun signOut(activity: Activity) {
+    override fun signOut() {
+        val activity = activityProvider()
         auth?.signOut()
         forgetSession()
         revision++
+        if (activity == null) return
         CredentialManager.create(activity).clearCredentialStateAsync(
             ClearCredentialStateRequest(), null, ContextCompat.getMainExecutor(activity),
             object : CredentialManagerCallback<Void?, ClearCredentialException> {
@@ -194,20 +197,20 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
     }
 
     /** Deletes the account and its server data. The device's free-game count stays, so deleting is no way to get a new trial. */
-    fun deleteAccount(activity: Activity) {
+    override fun deleteAccount() {
         busy = true; message = null
         call("deleteAccount", device(), onFail = { busy = false; message = "Could not delete the account. Try again when you are online." }) {
             busy = false
-            signOut(activity)
+            signOut()
             message = "Your account was deleted."
         }
     }
 
     /** The signed-in account's id, or null. Used to keep a backup cursor per account. */
-    val uid: String? get() { revision; return auth?.currentUser?.uid }
+    override val uid: String? get() { revision; return auth?.currentUser?.uid }
 
     /** Calls a server function for the signed-in account (after making this device the active session). Does nothing when signed out. */
-    fun api(name: String, data: Map<String, Any>, onFail: (Exception) -> Unit, onOk: (Map<*, *>) -> Unit) {
+    override fun api(name: String, data: Map<String, Any>, onFail: (Exception) -> Unit, onOk: (Map<*, *>) -> Unit) {
         if (auth?.currentUser == null) return onFail(IllegalStateException("signed-out"))
         claimed(onFail) { call(name, data + device(), onFail, onOk) }
     }

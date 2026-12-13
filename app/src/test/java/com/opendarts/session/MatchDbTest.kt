@@ -75,7 +75,7 @@ class MatchDbTest {
         context.deleteDatabase("matches.db")
         val old = (1L..350L).joinToString("\n") { HistoryCodec.encode(record(it)) }
         context.getSharedPreferences("history", Context.MODE_PRIVATE).edit().putString("records", old).commit()
-        val store = HistoryStore(context)
+        val store = HistoryStore(com.opendarts.platform.AndroidPlatform.of(context))
         assertEquals(350, store.all().size)
         assertNull(context.getSharedPreferences("history", Context.MODE_PRIVATE).getString("records", null))
         store.remove(350)

@@ -1,4 +1,4 @@
-﻿package com.opendarts.ui
+package com.opendarts.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -29,6 +29,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class CameraGuideTest {
+    private fun store() = com.opendarts.platform.AndroidPlatform.of(rule.activity).store(CameraGuide.FILE)
+
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun shot(name: String) {
@@ -57,8 +59,8 @@ class CameraGuideTest {
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
     fun theGuideOpensByItselfOnlyUntilItWasSeen() {
-        assertFalse(CameraGuide.seen(rule.activity))
-        CameraGuide.markSeen(rule.activity)
-        assertTrue(CameraGuide.seen(rule.activity))
+        assertFalse(CameraGuide.seen(store()))
+        CameraGuide.markSeen(store())
+        assertTrue(CameraGuide.seen(store()))
     }
 }

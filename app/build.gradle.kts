@@ -62,7 +62,8 @@ if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google
 
 dependencies {
     implementation(project(":core"))
-    val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
+    implementation(project(":shared"))
+    val composeBom = platform("androidx.compose:compose-bom:2025.10.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation("androidx.core:core-ktx:1.15.0")

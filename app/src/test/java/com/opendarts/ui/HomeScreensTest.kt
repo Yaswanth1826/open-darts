@@ -37,8 +37,16 @@ class HomeScreensTest {
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @androidx.compose.runtime.Composable
+    private fun TestApp() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val account = androidx.compose.runtime.remember { com.opendarts.billing.RemoteEntitlements(context) { null } }
+        val billing = androidx.compose.runtime.remember { com.opendarts.billing.PlayBilling(context, account) { null } }
+        OpenDartsApp(account, billing)
+    }
+
     private fun seedHistory() {
-        val store = HistoryStore(ApplicationProvider.getApplicationContext())
+        val store = HistoryStore(com.opendarts.platform.AndroidPlatform.of(ApplicationProvider.getApplicationContext()))
         store.clear()
         val now = System.currentTimeMillis()
         store.add(MatchRecord(now - 90_000_000, GameKind.X01, "501", InputMode.CAMERA, 11, listOf(
@@ -54,7 +62,7 @@ class HomeScreensTest {
 
     private fun tour(prefix: String) {
         seedHistory()
-        rule.setContent { OpenDartsTheme { OpenDartsApp() } }
+        rule.setContent { OpenDartsTheme { TestApp() } }
         rule.waitForIdle()
         shot("$prefix-play")
         rule.onNodeWithText("Stats").performClick()
@@ -75,7 +83,7 @@ class HomeScreensTest {
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
     fun everyCategoryHasItsGames() {
-        rule.setContent { OpenDartsTheme { OpenDartsApp() } }
+        rule.setContent { OpenDartsTheme { TestApp() } }
         rule.waitForIdle()
         rule.onNodeWithText("Shanghai").performClick()
         rule.waitForIdle()
@@ -95,7 +103,7 @@ class HomeScreensTest {
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
     fun theBotCanBePickedInTheSetup() {
-        rule.setContent { OpenDartsTheme { OpenDartsApp() } }
+        rule.setContent { OpenDartsTheme { TestApp() } }
         rule.waitForIdle()
         rule.onNodeWithText("X01").performClick()
         rule.waitForIdle()
@@ -106,7 +114,7 @@ class HomeScreensTest {
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
     fun aNewGameOpensWithABullOffWhichSetsWhoThrowsFirst() {
-        rule.setContent { OpenDartsTheme { OpenDartsApp() } }
+        rule.setContent { OpenDartsTheme { TestApp() } }
         rule.waitForIdle()
         rule.onNodeWithText("X01").performClick()
         rule.waitForIdle()
