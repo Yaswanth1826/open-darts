@@ -21,7 +21,9 @@ import com.opendarts.session.GameKind
 import com.opendarts.session.GameSession
 import com.opendarts.session.GameSetup
 import com.opendarts.session.GameStore
+import com.opendarts.session.HistoryCore
 import com.opendarts.session.HistoryStore
+import com.opendarts.session.MatchSync
 import com.opendarts.session.InputMode
 import com.opendarts.ui.camera.CalibrationScreen
 import com.opendarts.ui.common.PaywallDialog
@@ -43,6 +45,9 @@ fun OpenDartsApp() {
     }
     val history = remember { HistoryStore(context.applicationContext) }
     session.history = history
+    val sync = remember { MatchSync(context.applicationContext, entitlements, HistoryCore.of(context)) }
+    // Back up and bring in games when the app opens and whenever the account changes.
+    LaunchedEffect(entitlements.signedIn) { if (entitlements.signedIn) sync.sync() }
     LaunchedEffect(session) { session.attach(GameStore(context.applicationContext)) }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var tab by rememberSaveable { mutableStateOf(Tab.PLAY) }
@@ -68,8 +73,8 @@ fun OpenDartsApp() {
                             "${session.setup.title} \u00B7 ${g.players.joinToString(" vs ") { it.name }} \u00B7 round ${g.round}"
                         } ?: "",
                     )
-                    Tab.STATS -> StatsScreen(history, premium = entitlements.access().premium, onUpgrade = { session.paywallFeature = "advanced stats"; session.paywall = true })
-                    Tab.SETTINGS -> SettingsScreen(entitlements, billing)
+                    Tab.STATS -> StatsScreen(history, premium = entitlements.access().premium, onUpgrade = { session.paywallFeature = "advanced stats"; session.paywall = true }, sync = sync, onSettings = { tab = Tab.SETTINGS })
+                    Tab.SETTINGS -> SettingsScreen(entitlements, billing, sync)
                 }
             }
             Page.NEW -> NewGameScreen(session, onStart = { page = Page.GAME }, onBack = { page = Page.HOME })

@@ -117,7 +117,8 @@ interface MatchHistory {
     /** Gives a player's past games a new name; if the new name already exists the two sets of figures merge. */
     fun renamePlayer(from: String, to: String) = replaceAll(all().renamed(from, to))
 
-    private fun replaceAll(records: List<MatchRecord>) {
+    /** Makes [records] (newest first) the whole history. */
+    fun replaceAll(records: List<MatchRecord>) {
         clear()
         records.asReversed().forEach { add(it) }
     }
@@ -161,23 +162,17 @@ object HistoryCodec {
     }.getOrNull()
 }
 
-/** Keeps the finished games in the app's preferences, one line each, the newest [MAX] only. */
+/** The finished games, kept in the app's database (see [HistoryCore]) with no limit on how many. */
 class HistoryStore(context: Context) : MatchHistory {
-    private val prefs = context.getSharedPreferences("history", Context.MODE_PRIVATE)
+    private val core = HistoryCore.of(context)
 
-    private fun read(): List<MatchRecord> = prefs.getString("records", null).orEmpty().lines().mapNotNull { HistoryCodec.decode(it) }
+    override fun all() = core.records
 
-    private fun write(records: List<MatchRecord>) {
-        prefs.edit().putString("records", records.take(MAX).joinToString("\n") { HistoryCodec.encode(it) }).apply()
-    }
+    override fun add(record: MatchRecord) = core.add(record)
 
-    override fun all() = read()
+    override fun remove(id: Long) = core.remove(id)
 
-    override fun add(record: MatchRecord) = write(listOf(record) + read().filter { it.id != record.id })
+    override fun clear() = core.clear()
 
-    override fun remove(id: Long) = write(read().filter { it.id != id })
-
-    override fun clear() = write(emptyList())
-
-    companion object { const val MAX = 300 }
+    override fun replaceAll(records: List<MatchRecord>) = core.replaceAll(records)
 }

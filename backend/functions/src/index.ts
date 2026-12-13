@@ -6,6 +6,7 @@ import { defineBoolean, defineString } from "firebase-functions/params";
 import { setGlobalOptions } from "firebase-functions/v2";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { onMessagePublished } from "firebase-functions/v2/pubsub";
+import { MAX_MATCHES_PER_USER, MAX_PAGE, parseBatch, parseCursor, shouldReplace } from "./matches";
 import { accessOf, emptyUser, judgeSubscription, PlaySubscription, sessionAllowed, startCameraGame as decideStart, UserState, validSessionId } from "./access";
 
 initializeApp();
@@ -125,11 +126,49 @@ export const playNotification = onMessagePublished("play-rtdn", async (event) =>
   if (uid) await refresh(uid, token);
 });
 
+const matchesOf = (uid: string) => db.collection(`users/${uid}/matches`);
+
+/** Stores finished games from the app. A game already stored is only replaced by a newer change to it. */
+export const syncMatches = onCall(async (request) => {
+  const uid = uidOf(request);
+  assertSession(await readUser(uid), request);
+  let batch;
+  try { batch = parseBatch(request.data?.matches); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
+  const col = matchesOf(uid);
+  if ((await col.count().get()).data().count >= MAX_MATCHES_PER_USER) throw new HttpsError("resource-exhausted", "too-many-games");
+  const base = Date.now() * 1000;
+  const accepted = await db.runTransaction(async (tx) => {
+    const refs = batch.map((m) => col.doc(String(m.id)));
+    const stored = await tx.getAll(...refs);
+    const kept: number[] = [];
+    batch.forEach((m, i) => {
+      if (shouldReplace(stored[i].data() as { updated?: number } | undefined, m)) {
+        tx.set(refs[i], { payload: m.payload, updated: m.updated, deleted: m.deleted, syncedAt: base + i });
+      }
+      kept.push(m.id);
+    });
+    return kept;
+  });
+  return { ok: true, accepted };
+});
+
+/** Hands back every game stored after [cursor], oldest change first, a page at a time. */
+export const fetchMatches = onCall(async (request) => {
+  const uid = uidOf(request);
+  assertSession(await readUser(uid), request);
+  const snap = await matchesOf(uid).where("syncedAt", ">", parseCursor(request.data?.cursor)).orderBy("syncedAt").limit(MAX_PAGE).get();
+  const matches = snap.docs.map((d) => {
+    const v = d.data();
+    return { id: Number(d.id), payload: v.payload as string, updated: v.updated as number, deleted: v.deleted === true, syncedAt: v.syncedAt as number };
+  });
+  return { matches, cursor: matches.length ? matches[matches.length - 1].syncedAt : parseCursor(request.data?.cursor), more: snap.size === MAX_PAGE };
+});
 // Play policy: the app must let people delete their account. The per-device free-game counter is kept on purpose,
 // so deleting and re-creating an account does not hand out new free games.
 export const deleteAccount = onCall(async (request) => {
   const uid = uidOf(request);
   assertSession(await readUser(uid), request);
+  await db.recursiveDelete(matchesOf(uid));
   const links = await db.collection("purchases").where("uid", "==", uid).get();
   await Promise.all(links.docs.map((d) => d.ref.delete()));
   await db.collection("users").doc(uid).delete();

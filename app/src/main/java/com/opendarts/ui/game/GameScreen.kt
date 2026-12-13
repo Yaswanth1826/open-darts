@@ -202,7 +202,7 @@ private fun Confetti(id: Int) {
     LaunchedEffect(id) { time.animateTo(1f, androidx.compose.animation.core.tween(1700, easing = androidx.compose.animation.core.LinearEasing)) }
     val pieces = remember(id) {
         val random = kotlin.random.Random(id)
-        val colours = listOf(Pal.Lime, Pal.Amber, Pal.Sky, Pal.Coral, Color.White)
+        val colours = listOf(Pal.Lime, Pal.Amber, Pal.Sky, Pal.Coral, Pal.Text)
         List(54) { Piece(random.nextFloat() * 6.2832f, 0.25f + random.nextFloat() * 0.55f, random.nextFloat() * 720f - 360f, colours[random.nextInt(colours.size)], 0.6f + random.nextFloat() * 0.8f) }
     }
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {

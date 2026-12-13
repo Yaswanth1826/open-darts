@@ -43,6 +43,10 @@ import com.opendarts.ui.common.panel
 import com.opendarts.ui.theme.Body
 import com.opendarts.ui.theme.Display
 import com.opendarts.ui.theme.Pal
+import com.opendarts.session.MatchSync
+import com.opendarts.ui.theme.ThemeMode
+import com.opendarts.ui.theme.ThemeSetting
+import com.opendarts.ui.theme.setThemeMode
 
 @Composable
 private fun PassSwitch(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -59,9 +63,10 @@ private fun PassSwitch(title: String, hint: String, checked: Boolean, onChange: 
 }
 
 @Composable
-fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
+fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync: MatchSync? = null) {
     val context = LocalContext.current
     var sound by remember { mutableStateOf(SoundSetting.isOn(context)) }
+    var themeMode by remember { mutableStateOf(ThemeSetting.mode(context)) }
     var speed by remember { mutableStateOf(SoundSetting.speed(context)) }
     var requirement by remember { mutableStateOf(SoundSetting.fullCaller(context)) }
     var simulate by remember { mutableStateOf(entitlements.simulateFreePlan) }
@@ -79,6 +84,10 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionLabel("Account")
             AccountSection(entitlements, billing, onDelete = { confirmDelete = true })
+            if (sync != null) {
+                SectionLabel("Stats backup", Modifier.padding(top = 12.dp))
+                BackupChip(sync, onSignIn = {})
+            }
             if (entitlements.isDebugBuild) {
                 SectionLabel("Test tools (test builds only)", Modifier.padding(top = 12.dp))
                 Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -94,6 +103,11 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling) {
                 Row(Modifier.fillMaxWidth().panel(18.dp).clickable { entitlements.refresh() }.padding(horizontal = 16.dp, vertical = 16.dp)) {
                     Text("Test: refresh plan from the server", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
                 }
+            }
+            SectionLabel("Appearance", Modifier.padding(top = 12.dp))
+            Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Theme", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+                Segmented(ThemeMode.entries, themeMode, { it.label }, { themeMode = it; setThemeMode(context, it) })
             }
             SectionLabel("Game", Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

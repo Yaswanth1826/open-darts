@@ -16,7 +16,7 @@
 
   <h2>The short version</h2>
   <ul>
-    <li>Games played with the keypad, your player names and your match history stay on your phone. They need no account and are never uploaded.</li>
+    <li>Your match history and player names stay on your phone. If you sign in, a copy of your finished games (who played, scores, where your darts landed) is also saved to your account so you can restore it on a new phone. Without an account nothing is uploaded.</li>
     <li>The camera is used to find darts on your board. The pictures are processed on your phone and are never uploaded or stored.</li>
     <li>An account (Google sign-in) is needed only for camera scoring. It is used to count your free camera games and to check your subscription.</li>
   </ul>
@@ -30,6 +30,7 @@
     <tr><td>A device identifier (Android ID). It is converted to a one-way hash on our server and the original is not kept</td><td>To stop the free trial being reset by deleting and re-creating accounts on the same phone.</td></tr>
     <tr><td>An anonymous random session ID, stored on your phone and on our server</td><td>To allow an account to be used on one device at a time: signing in on a new device signs the previous one out.</td></tr>
     <tr><td>A Google Play Integrity / Firebase App Check token, issued by Google, which tells us whether the request comes from the genuine app on a genuine device</td><td>To protect the service against fraud and abuse, such as modified copies of the app and automated free-trial farming. We receive only the pass or fail result.</td></tr>
+    <tr><td>Your finished games, only while you are signed in: player names, scores, game type and where your darts landed</td><td>To back up your stats and restore them on a new phone. Only you can read them; they are deleted with your account.</td></tr>
   </table>
   <p>We do not collect your location, contacts, camera images, microphone audio or advertising identifiers. The app contains no ads and no advertising or analytics tools.</p>
 
@@ -45,11 +46,11 @@
   <h2>Your choices and rights</h2>
   <ul>
     <li><strong>Delete your account:</strong> in the app, go to Settings, then the Account card, then "Delete my account". You can also ask us by email; see <a href="delete-account">how to delete your account</a>.</li>
-    <li><strong>Use the app without an account:</strong> all keypad games and your history work without signing in.</li>
+    <li><strong>Use the app without an account:</strong> all keypad games and your history work without signing in; the history then stays on your phone only.</li>
     <li><strong>Access or correct your data:</strong> email us and we will send you what we hold about your account.</li>
     <li>Depending on where you live, you may have further rights, such as to object or complain to your data-protection authority.</li>
   </ul>
-  <p>Games and history on your phone are removed by clearing the app's storage or uninstalling the app. Deleting your account does not delete them.</p>
+  <p>Games and history on your phone are removed by clearing the app's storage or uninstalling the app. Deleting your account deletes the backup copy of your games, but not the copy on your phone.</p>
 
   <h2>Children</h2>
   <p>The app is not directed at children under 13, and we do not knowingly collect their data.</p>

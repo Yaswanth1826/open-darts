@@ -95,10 +95,10 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
      * Only one sign-in may use an account at a time. This device makes itself that one (the server then signs the others out)
      * before anything else is asked of the server; if that cannot be reached yet, nothing else is sent.
      */
-    private fun claimed(then: () -> Unit) {
+    private fun claimed(onFail: (Exception) -> Unit = {}, then: () -> Unit) {
         if (prefs.getBoolean(CLAIMED, false) && prefs.getString(SESSION, null) != null) return then()
         val id = prefs.getString(SESSION, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(SESSION, it).apply() }
-        call("claimSession", device()) {
+        call("claimSession", device(), onFail) {
             prefs.edit().putBoolean(CLAIMED, true).apply()
             then()
         }
@@ -201,6 +201,15 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
             signOut(activity)
             message = "Your account was deleted."
         }
+    }
+
+    /** The signed-in account's id, or null. Used to keep a backup cursor per account. */
+    val uid: String? get() { revision; return auth?.currentUser?.uid }
+
+    /** Calls a server function for the signed-in account (after making this device the active session). Does nothing when signed out. */
+    fun api(name: String, data: Map<String, Any>, onFail: (Exception) -> Unit, onOk: (Map<*, *>) -> Unit) {
+        if (auth?.currentUser == null) return onFail(IllegalStateException("signed-out"))
+        claimed(onFail) { call(name, data + device(), onFail, onOk) }
     }
 
     private fun device(): Map<String, Any> {

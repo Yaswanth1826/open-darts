@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +41,10 @@ import com.opendarts.session.HistoryStore
 import com.opendarts.session.InputMode
 import com.opendarts.session.MatchHistory
 import com.opendarts.session.MatchRecord
+import com.opendarts.session.MatchSync
+import com.opendarts.session.StatsKind
+import com.opendarts.session.StatsPeriod
+import com.opendarts.session.filtered
 import com.opendarts.session.PlayerStats
 import com.opendarts.session.PlayerStore
 import com.opendarts.session.playerStats
@@ -62,19 +67,24 @@ private const val PAGE = 10
 /** The Stats tab: every player's figures over all finished games, and the list of those games. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgrade: () -> Unit = {}) {
+fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgrade: () -> Unit = {}, sync: MatchSync? = null, onSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val book = remember { history ?: HistoryStore(context) }
     val players = remember { PlayerStore(context) }
     var roster by remember { mutableStateOf(players.load()) }
-    var records by remember { mutableStateOf(book.all()) }
+    var tick by remember { mutableIntStateOf(0) }
+    val records = tick.let { book.all() }
+    var kind by remember { mutableStateOf(StatsKind.ALL) }
+    var period by remember { mutableStateOf(StatsPeriod.ALL) }
     var open by remember { mutableStateOf<MatchRecord?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var manage by remember { mutableStateOf<PlayerStats?>(null) }
     var only by remember { mutableStateOf<String?>(null) }
     var shown by remember { mutableStateOf(PAGE) }
-    val stats = remember(records) { records.playerStats() }
-    val listed = remember(records, only) { if (only == null) records else records.filter { r -> r.players.any { !it.bot && it.name.trim() == only } } }
+    val view = remember(records, kind, period) { records.filtered(kind, period) }
+    val stats = remember(view) { view.playerStats() }
+    val everyone = remember(records) { records.playerStats() }
+    val listed = remember(view, only) { if (only == null) view else view.filter { r -> r.players.any { !it.bot && it.name.trim() == only } } }
     Column(Modifier.fillMaxSize()) {
         TopBar("Stats", null)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -84,18 +94,34 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
                     Text("Play a game and its result and every player's figures appear here.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
                 }
             } else {
-                CameraHero(listed, only)
-                if (stats.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (sync != null) BackupChip(sync, onSettings)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatsKind.entries.forEach { k -> OptionChip(k.label, kind == k, { kind = k; shown = PAGE }) }
+                    StatsPeriod.entries.forEach { p -> OptionChip(p.label, period == p, { period = p; shown = PAGE }) }
+                }
+                if (everyone.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OptionChip("Everyone", only == null, { only = null; shown = PAGE })
-                    stats.forEach { s -> OptionChip(s.name, only == s.name, { only = s.name; shown = PAGE }) }
+                    everyone.forEach { s -> OptionChip(s.name, only == s.name, { only = s.name; shown = PAGE }) }
+                }
+                if (view.isEmpty()) {
+                    Column(Modifier.fillMaxWidth().panel(18.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("No games here", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
+                        Text("None of your games match these filters. Try All or All time.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
+                    }
+                } else {
+                CameraHero(listed, only)
+                if (kind != StatsKind.OTHER) {
+                    SectionLabel("X01", Modifier.padding(top = 6.dp))
+                    X01Deep(view, only, premium, onUpgrade)
                 }
                 SectionLabel("Players")
                 stats.filter { only == null || it.name == only }.forEach { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
-                AdvancedPanel(records, stats.map { it.name }.filter { only == null || it == only }, premium, onUpgrade)
+                AdvancedPanel(view, stats.map { it.name }.filter { only == null || it == only }, premium, onUpgrade)
                 SectionLabel("Recent games", Modifier.padding(top = 6.dp))
                 listed.take(shown).forEach { MatchRow(it) { open = it } }
                 if (listed.size > shown) OutlineButton("Show more (${listed.size - shown} older)", { shown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
                 else if (shown > PAGE) OutlineButton("Show less", { shown = PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                }
                 OutlineButton("Clear all history", { confirmClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), height = 48.dp)
             }
         }
@@ -106,7 +132,7 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
             title = { Text("${record.title} \u00B7 ${dateOf(record)}") },
             text = { MatchDetail(record) },
             confirmButton = { TextButton(onClick = { open = null }) { Text("Close") } },
-            dismissButton = { TextButton(onClick = { book.remove(record.id); records = book.all(); open = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { book.remove(record.id); tick++; open = null }) { Text("Delete") } },
         )
     }
     manage?.let { s ->
@@ -116,9 +142,9 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
                 book.renamePlayer(s.name, to)
                 val slot = roster.names.indexOfFirst { it.trim() == s.name }
                 if (slot >= 0) { roster = roster.copy(names = roster.names.toMutableList().also { it[slot] = to.trim() }); players.save(roster) }
-                records = book.all(); only = null; manage = null
+                tick++; only = null; manage = null
             },
-            onDelete = { book.deletePlayer(s.name); records = book.all(); only = null; manage = null },
+            onDelete = { book.deletePlayer(s.name); tick++; only = null; manage = null },
             onDismiss = { manage = null },
         )
     }
@@ -127,7 +153,7 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear history?") },
             text = { Text("All games and the figures built from them are removed. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { book.clear(); records = book.all(); confirmClear = false }) { Text("Clear") } },
+            confirmButton = { TextButton(onClick = { book.clear(); tick++; confirmClear = false }) { Text("Clear") } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
     }

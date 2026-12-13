@@ -154,7 +154,7 @@ private fun Heatmap(heat: Map<DartHit, Int>, modifier: Modifier) {
     val singleMax = heat.filterKeys { it.multiplier == Multiplier.SINGLE && it.base != 0 }.values.maxOrNull() ?: 1
     val trebleMax = heat.filterKeys { it.isTreble }.values.maxOrNull() ?: 1
     val doubleMax = heat.filterKeys { it.isDouble }.values.maxOrNull() ?: 1
-    fun colour(count: Int, max: Int) = lerp(Color(0xFF222A35), Pal.Lime, if (count == 0) 0f else (0.12f + 0.88f * sqrt(count.toFloat() / max)))
+    fun colour(count: Int, max: Int) = lerp(Pal.Raised, Pal.Lime, if (count == 0) 0f else (0.12f + 0.88f * sqrt(count.toFloat() / max)))
     Canvas(modifier) {
         val mm = size.minDimension / 2f / (BoardGeometry.DOUBLE_OUTER_RADIUS.toFloat() + 2f)
         val centre = Offset(size.width / 2f, size.height / 2f)
