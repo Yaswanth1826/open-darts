@@ -1,0 +1,112 @@
+name: Build Open Darts iOS (unsigned ipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model_url:
+        description: 'URL of a zip holding DartNet.mlpackage at its top level (overrides the DARTNET_MODEL_URL repository variable)'
+        required: false
+        default: ''
+  push:
+    branches: [ios-kmp]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The Gradle build still configures the Android targets, so it needs an SDK.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+
+      - name: Install Android SDK platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Kotlin/Native
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts', 'shared/build.gradle.kts') }}
+          restore-keys: konan-${{ runner.os }}-
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      # models/DartNet.mlpackage is git-ignored. Supply it as a zip (DartNet.mlpackage at its top level) through the
+      # DARTNET_MODEL_URL repository variable or the model_url dispatch input. Without it the app still builds, but has no dart detector.
+      - name: Fetch the Core ML model
+        env:
+          MODEL_URL: ${{ inputs.model_url || vars.DARTNET_MODEL_URL }}
+        run: |
+          if [ -d models/DartNet.mlpackage ]; then
+            echo "models/DartNet.mlpackage is already present."
+          elif [ -n "$MODEL_URL" ]; then
+            mkdir -p models
+            curl -fL --retry 5 --retry-all-errors --retry-delay 5 -o models/DartNet.zip "$MODEL_URL"
+            unzip -q models/DartNet.zip -d models
+            rm models/DartNet.zip
+            test -d models/DartNet.mlpackage
+          else
+            echo "::warning::No DARTNET_MODEL_URL variable or model_url input: building WITHOUT the DartNet model, so camera scoring has no detector."
+          fi
+
+      - name: Generate the Xcode project
+        working-directory: iosApp
+        run: xcodegen generate
+
+      # The pre-build script phase runs ./gradlew :shared:embedAndSignAppleFrameworkForXcode.
+      - name: Build unsigned Release for iPhone
+        run: |
+          chmod +x gradlew
+          mkdir -p build
+          set -o pipefail
+          xcodebuild -project iosApp/OpenDarts.xcodeproj -scheme OpenDarts \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build/xcodebuild.log
+
+      - name: Package OpenDarts.ipa
+        run: |
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/OpenDarts.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry OpenDarts.ipa Payload
+
+      - name: Upload ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-darts-ios-ipa
+          path: build/ipa/OpenDarts.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7

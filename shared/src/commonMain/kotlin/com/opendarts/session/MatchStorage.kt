@@ -43,17 +43,22 @@ interface MatchStorage {
 }
 
 /**
- * Games kept in memory only. STUB: the iOS app uses it until a real store exists, so games are lost when the app closes.
+ * Games kept in memory, starting from [initial]. [onChange] is told after every change, so a platform can save the games
+ * (see [persistentMatchStorage]); without it the games are lost when the app closes.
  */
 @OptIn(ExperimentalAtomicApi::class)
-class InMemoryMatchStorage : MatchStorage {
-    private val rows = AtomicReference<Map<Long, StoredMatch>>(emptyMap())
+class InMemoryMatchStorage(initial: Collection<StoredMatch> = emptyList(), private val onChange: () -> Unit = {}) : MatchStorage {
+    private val rows = AtomicReference<Map<Long, StoredMatch>>(initial.associateBy { it.id })
+
+    /** Every row, deleted ones included, for saving. */
+    fun snapshot(): List<StoredMatch> = rows.load().values.toList()
 
     private fun update(change: (Map<Long, StoredMatch>) -> Map<Long, StoredMatch>) {
         while (true) {
             val before = rows.load()
-            if (rows.compareAndSet(before, change(before))) return
+            if (rows.compareAndSet(before, change(before))) break
         }
+        onChange()
     }
 
     override fun live() = rows.load().values.filter { !it.deleted }.sortedByDescending { it.id }

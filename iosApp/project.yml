@@ -1,0 +1,44 @@
+name: OpenDarts
+options:
+  bundleIdPrefix: com.opendarts
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  OpenDarts:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: OpenDarts
+        excludes:
+          - Info.plist
+      - path: ../NOTICE.txt
+        buildPhase: resources
+      # Supplied by CI (see .github/workflows/ios.yml); the app builds without it, but then has no detector.
+      - path: ../models/DartNet.mlpackage
+        optional: true
+        buildPhase: sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opendarts
+        PRODUCT_NAME: OpenDarts
+        INFOPLIST_FILE: OpenDarts/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        COREML_CODEGEN_LANGUAGE: None
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ENABLE_BITCODE: NO
+        FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS: "-framework Shared -framework Metal -framework MetalKit -framework CoreGraphics -framework CoreText -framework QuartzCore -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreML -lsqlite3 -lc++"
+    preBuildScripts:
+      - name: Build Shared.framework (Kotlin)
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/.."
+          sh ./gradlew :shared:embedAndSignAppleFrameworkForXcode

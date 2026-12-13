@@ -13,7 +13,10 @@ import com.opendarts.ui.theme.OpenDartsTheme
 fun MainViewController(account: AccountService = OfflineAccount, billing: Subscriptions = NoSubscriptions) =
     ComposeUIViewController { OpenDartsTheme { OpenDartsApp(account, billing) } }
 
-/** STUB until sign-in exists on iOS: no account, so the keypad games work and the camera stays locked. */
+/** What Swift calls: default arguments are not visible from Objective-C, so this has none. */
+fun makeMainViewController() = MainViewController()
+
+/** STUB until sign-in exists on iOS: no account. */
 object OfflineAccount : AccountService {
     override val available = false
     override val signedIn = false
@@ -23,7 +26,8 @@ object OfflineAccount : AccountService {
     override val isDebugBuild = false
     override var simulateFreePlan = false
     override val uid: String? = null
-    override fun access() = Access(premium = false, freeLeft = 0, signedIn = false)
+    // The sideloaded test build has no billing or sign-in, so the camera is simply unlocked to be testable.
+    override fun access() = Access(premium = true, freeLeft = 0, signedIn = true)
     override fun useFreeGame() {}
     override fun refresh() {}
     override fun signIn() {}
