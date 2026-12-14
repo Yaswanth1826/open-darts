@@ -16,6 +16,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -76,11 +77,14 @@ jobs:
 
       # The pre-build script phase runs ./gradlew :shared:embedAndSignAppleFrameworkForXcode.
       - name: Build unsigned Release for iPhone
+        timeout-minutes: 40
         run: |
           chmod +x gradlew
           mkdir -p build
           set -o pipefail
-          xcodebuild -project iosApp/OpenDarts.xcodeproj -scheme OpenDarts \
+          # Run 4 hung for 2h in the Swift compile; sample swift-frontend if it runs long, to see where.
+          ( sleep 1500; pgrep -fl swift-frontend > build/swift-procs.txt; for p in $(pgrep swift-frontend | head -2); do sample "$p" 5 -file "build/swift-sample-$p.txt" || true; done ) &
+          xcodebuild SWIFT_COMPILATION_MODE=singlefile SWIFT_OPTIMIZATION_LEVEL=-Onone -project iosApp/OpenDarts.xcodeproj -scheme OpenDarts \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -112,6 +116,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
-          path: build/xcodebuild.log
+          path: |
+            build/xcodebuild.log
+            build/swift-*.txt
           if-no-files-found: ignore
           retention-days: 7
