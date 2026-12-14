@@ -132,16 +132,20 @@ final class CoreMLDartModel: NSObject, IosDetectorModel {
 
     /// IEEE half float to float, including the tiny and the special values.
     private static func half(_ bits: UInt16) -> Float {
-        let sign = UInt32(bits & 0x8000) << 16
-        let exponent = Int((bits >> 10) & 0x1F)
-        let mantissa = UInt32(bits & 0x3FF)
+        let wide: UInt32 = UInt32(bits)
+        let sign: UInt32 = (wide & 0x8000) << 16
+        let exponent: UInt32 = (wide >> 10) & 0x1F
+        let mantissa: UInt32 = wide & 0x3FF
         if exponent == 0 {
-            let magnitude = Float(mantissa) / 1024.0 / 16384.0
+            let scale: Float = 1.0 / 16777216.0
+            let magnitude: Float = Float(mantissa) * scale
             return sign == 0 ? magnitude : -magnitude
         }
+        let shifted: UInt32 = mantissa << 13
         if exponent == 31 {
-            return Float(bitPattern: sign | 0x7F80_0000 | (mantissa << 13))
+            return Float(bitPattern: sign | 0x7F80_0000 | shifted)
         }
-        return Float(bitPattern: sign | (UInt32(exponent + 112) << 23) | (mantissa << 13))
+        let rebiased: UInt32 = (exponent + 112) << 23
+        return Float(bitPattern: sign | rebiased | shifted)
     }
 }

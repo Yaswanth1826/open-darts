@@ -76,6 +76,22 @@ jobs:
         run: xcodegen generate
 
       # The pre-build script phase runs ./gradlew :shared:embedAndSignAppleFrameworkForXcode.
+      - name: Type-check Swift sources (fast diagnosis)
+        timeout-minutes: 8
+        run: |
+          chmod +x gradlew
+          mkdir -p build
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-daemon -q
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          ls shared/build/bin/iosArm64/releaseFramework
+          swiftc -typecheck -sdk "$SDK" -target arm64-apple-ios16.0 \
+            -F shared/build/bin/iosArm64/releaseFramework \
+            -Xfrontend -warn-long-expression-type-checking=200 \
+            -Xfrontend -warn-long-function-bodies=300 \
+            -Xfrontend -debug-time-function-bodies \
+            iosApp/OpenDarts/*.swift 2>&1 | tee build/swift-typecheck.log | sort -rn | head -40
+          test ${PIPESTATUS[0]} -eq 0
+
       - name: Build unsigned Release for iPhone
         timeout-minutes: 40
         run: |
@@ -83,7 +99,7 @@ jobs:
           mkdir -p build
           set -o pipefail
           # Run 4 hung for 2h in the Swift compile; sample swift-frontend if it runs long, to see where.
-          ( sleep 1500; pgrep -fl swift-frontend > build/swift-procs.txt; for p in $(pgrep swift-frontend | head -2); do sample "$p" 5 -file "build/swift-sample-$p.txt" || true; done ) &
+          ( sleep 600; ps aux | grep -E "swift|xcodebuild" | grep -v grep | cut -c1-200; for p in $(pgrep swift-frontend | head -1); do sample "$p" 3 -file "build/swift-sample-$p.txt" || true; head -60 "build/swift-sample-$p.txt"; done ) &
           xcodebuild SWIFT_COMPILATION_MODE=singlefile SWIFT_OPTIMIZATION_LEVEL=-Onone -project iosApp/OpenDarts.xcodeproj -scheme OpenDarts \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build/ios \

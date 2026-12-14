@@ -180,16 +180,26 @@ final class BridgeFrame: NSObject, IosCameraFrame {
     private func sample(channels: Int) -> Data {
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return Data() }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
-        let columns = (0..<outWidth).map { $0 * sourceWidth / outWidth * 4 }
+        var columns = [Int]()
+        columns.reserveCapacity(outWidth)
+        for x in 0..<outWidth {
+            let sourceX: Int = x * sourceWidth / outWidth
+            columns.append(sourceX * 4)
+        }
         var result = [UInt8](repeating: 0, count: outWidth * outHeight * channels)
         result.withUnsafeMutableBufferPointer { out in
             var o = 0
             for y in 0..<outHeight {
-                let row = base.advanced(by: (y * sourceHeight / outHeight) * stride).assumingMemoryBound(to: UInt8.self)
+                let sourceY: Int = y * sourceHeight / outHeight
+                let rowOffset: Int = sourceY * stride
+                let row = base.advanced(by: rowOffset).assumingMemoryBound(to: UInt8.self)
                 for offset in columns {
-                    let b = Int(row[offset]), g = Int(row[offset + 1]), r = Int(row[offset + 2])
+                    let b: Int = Int(row[offset])
+                    let g: Int = Int(row[offset + 1])
+                    let r: Int = Int(row[offset + 2])
                     if channels == 1 {
-                        out[o] = UInt8((77 * r + 150 * g + 29 * b) >> 8)
+                        let weighted: Int = 77 * r + 150 * g + 29 * b
+                        out[o] = UInt8(weighted >> 8)
                     } else {
                         out[o] = UInt8(r)
                         out[o + 1] = UInt8(g)
