@@ -410,6 +410,16 @@ class GameSession : ViewModel() {
             changed()
             return
         }
+        if (fromCamera && spot != null && !byBot) {
+            val old = lastTurnSpots.firstOrNull { System.currentTimeMillis() - lastTurnAt < STALE_MS && hypot(it.x - spot.x, it.y - spot.y) <= STALE_MM }
+            if (old != null) {
+                // The camera lost a dart that was still in the board while the others came out and now sees it again: it belongs to the player who already threw it.
+                onForget?.invoke(spot)
+                message = "A dart from ${previousName(g)}'s turn is still in the board \u2013 not counted"
+                changed()
+                return
+            }
+        }
         val thrower = g.currentPlayer.name
         val outcome = g.throwDart(hit)
         turnEndedEarly = (outcome == Outcome.BUST || outcome == Outcome.LEG_WON || outcome == Outcome.SET_WON) && g.turnHits.size < g.dartsPerTurn
@@ -430,6 +440,12 @@ class GameSession : ViewModel() {
     }
 
     private fun nextName(g: DartGame<*>): String = g.players[(g.currentPlayerIndex + 1) % g.players.size].name
+
+    private fun previousName(g: DartGame<*>): String = g.players[(g.currentPlayerIndex - 1).mod(g.players.size)].name
+
+    /** Where the darts of the visit that just ended sat in the board, and when it ended. */
+    private var lastTurnSpots: List<Point> = emptyList()
+    private var lastTurnAt = 0L
 
     fun undo() {
         val g = game ?: return
@@ -593,6 +609,13 @@ class GameSession : ViewModel() {
             if (it.winner != null) bullOffStart(forget = false)
             return
         }
-        if (!g.isFinished && g.turnHits.isNotEmpty()) nextPlayer()
+        if (!g.isFinished && g.turnHits.isNotEmpty()) {
+            lastTurnSpots = (0 until g.turnHits.size).mapNotNull { trace.spotOf(it) }
+            lastTurnAt = System.currentTimeMillis()
+            nextPlayer()
+        }
     }
 }
+
+private const val STALE_MS = 20_000L
+private const val STALE_MM = 7.0

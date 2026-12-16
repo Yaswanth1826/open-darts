@@ -97,10 +97,18 @@ class GameSessionTest {
         val s = bustedPlayerAtTwoDarts()
         s.cameraDartsRemoved()
         s.dartsPulled()
-        s.throwDart(s5, fromCamera = true, spot = spotA)
+        s.throwDart(s5, fromCamera = true, spot = Point(60.0, -80.0))
         val g = s.game!!
         assertEquals(1, g.currentPlayerIndex)
         assertEquals(listOf(s5), g.turnHits)
+    }
+
+    @Test
+    fun aDartLeftInTheBoardThatTheCameraSeesAgainAfterTheHandOverIsNotTheNextPlayers() {
+        val s = bustedPlayerAtTwoDarts()
+        s.dartsPulled()
+        s.throwDart(s5, fromCamera = true, spot = spotA)
+        assertEquals(emptyList<DartHit>(), s.game!!.turnHits)
     }
 
     @Test
