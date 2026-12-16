@@ -617,5 +617,5 @@ class GameSession : ViewModel() {
     }
 }
 
-private const val STALE_MS = 20_000L
-private const val STALE_MM = 7.0
+private const val STALE_MS = 5_000L
+private const val STALE_MM = 4.0
