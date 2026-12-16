@@ -75,11 +75,16 @@ data class BullOffState(
     /** The players agreed that [player], one of those tied, was closer. */
     fun closer(player: Int): BullOffState = if (tied && player in leaders) copy(picked = player) else this
 
-    /** Takes back the latest dart. */
+    /** Takes back the latest dart. The bot's dart goes with it when it came after, so a mistyped dart can be fixed without the bot throwing again for a better score. */
     fun undone(): BullOffState = when {
         picked != null -> copy(picked = null)
         tosses.isEmpty() -> this
-        else -> copy(tosses = tosses - tosses.keys.last())
+        else -> {
+            var left = tosses
+            while (left.isNotEmpty() && left.keys.last() == bot) left = left - left.keys.last()
+            if (left.isNotEmpty()) left = left - left.keys.last()
+            copy(tosses = left)
+        }
     }
 
     /** The camera saw the dart that landed at ([fromX], [fromY]) get nudged to [to]; it replaces that player's toss. */

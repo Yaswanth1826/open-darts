@@ -272,6 +272,8 @@ fun roundLabel(session: GameSession, game: DartGame<*>): String {
     return "${session.setup.title.uppercase()}  \u00B7  R${game.round}$leg"
 }
 
+private enum class RestartKind { LEG, MATCH }
+
 /**
  * The menu of a game in play. There is no bar for it: the game screens carry a small menu button on the camera or the score card,
  * which opens this sheet. It starts with the four things used most (scoreboard, undo, camera or keypad, sound), then [extra] entries
@@ -290,6 +292,7 @@ fun GameMenu(
     var board by remember { mutableStateOf(false) }
     var confirmQuit by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var confirmRestart by remember { mutableStateOf<RestartKind?>(null) }
     val camera = session.setup.input == InputMode.CAMERA
     val announcer = LocalAnnouncer.current
     if (open) {
@@ -309,6 +312,8 @@ fun GameMenu(
                 Spacer(Modifier.height(6.dp))
                 extra(onClose)
                 if (game.players.size > 1 && !game.isFinished) MenuItem("Remove a player") { onClose(); removing = true }
+                if (session.canRestartLeg && game.canUndo) MenuItem("Restart leg") { onClose(); confirmRestart = RestartKind.LEG }
+                if (game.canUndo) MenuItem(if (session.canRestartLeg) "Restart match" else "Restart game") { onClose(); confirmRestart = RestartKind.MATCH }
                 MenuItem("Quit game", ink = Pal.Coral) { onClose(); if (game.canUndo && !game.isFinished) confirmQuit = true else onExit() }
             }
         }
@@ -326,6 +331,17 @@ fun GameMenu(
             },
             confirmButton = {},
             dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+        )
+    }
+    confirmRestart?.let { kind ->
+        val match = kind == RestartKind.MATCH
+        val noun = if (session.canRestartLeg) "match" else "game"
+        AlertDialog(
+            onDismissRequest = { confirmRestart = null },
+            title = { Text(if (match) "Restart the $noun?" else "Restart this leg?") },
+            text = { Text(if (match) "Every dart so far is dropped, from the scores and from your stats." else "The darts of this leg are dropped, from the scores and from your stats. Earlier legs stay.") },
+            confirmButton = { TextButton(onClick = { confirmRestart = null; if (match) session.restartMatch() else session.restartLeg() }) { Text(if (match) "Restart $noun" else "Restart leg") } },
+            dismissButton = { TextButton(onClick = { confirmRestart = null }) { Text("Keep playing") } },
         )
     }
     if (confirmQuit) {

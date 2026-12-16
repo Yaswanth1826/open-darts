@@ -94,6 +94,13 @@ class BullOffTest {
         assertNull(back.winner)
     }
 
+    @Test fun takingBackAfterTheBotThrewAlsoTakesBackThePlayersDartSoTheBotCannotReroll() {
+        val s = BullOffState(2, bot = 1).thrown(0, ring(DartHit.MISS)).thrown(1, at(5.0, 0.0))
+        val back = s.undone()
+        assertEquals(0, back.next)
+        assertTrue(back.tosses.isEmpty())
+    }
+
     @Test fun aNudgedDartReplacesThatPlayersToss() {
         val s = BullOffState(2).thrown(0, at(5.0, 0.0)).thrown(1, at(9.0, 0.0))
         val moved = s.moved(9.0, 0.0, at(2.0, 0.0))

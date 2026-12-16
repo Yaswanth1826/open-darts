@@ -69,7 +69,7 @@ fun PlayScreen(onMode: (GameKind) -> Unit, onQuick: () -> Unit, onResume: (() ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionLabel("Choose your arena")
             Arena(Category.DUEL, Icons.Default.Adjust, Pal.Lime, onMode)
-            Arena(Category.LAB, Icons.Default.Timer, Pal.Amber, onMode)
+            Arena(Category.LAB, Icons.Default.Timer, Pal.Sky, onMode)
             Arena(Category.CROWD, Icons.Default.Celebration, Pal.Violet, onMode)
             TipsRow { tips = true }
         }
@@ -105,16 +105,19 @@ private fun ResumeCard(detail: String, onClick: () -> Unit) {
 
 @Composable
 private fun QuickCard(onClick: () -> Unit) {
+    // The pale lime of the dark theme is too bright for white text on a light screen, so the card turns deep green there.
+    val fill = if (Pal.isDark) listOf(Color(0xFFC6F24E), Color(0xFF7FDB8A)) else listOf(Color(0xFF2F6B00), Color(0xFF4E9A18))
+    val ink = if (Pal.isDark) Pal.OnLime else Color.White
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFFC6F24E), Color(0xFF7FDB8A)))).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 20.dp),
+            .background(Brush.linearGradient(fill)).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Quick game", color = Pal.OnLime, fontFamily = Display, fontSize = 26.sp)
-            Text("501 scored by the camera", color = Pal.OnLime.copy(alpha = 0.75f), fontFamily = Body, fontSize = 15.sp)
+            Text("Quick game", color = ink, fontFamily = Display, fontSize = 26.sp)
+            Text("501 scored by the camera", color = ink.copy(alpha = 0.85f), fontFamily = Body, fontSize = 15.sp)
         }
-        DartIcon(Pal.OnLime, width = 84.dp, steel = Pal.OnLime.copy(alpha = 0.55f))
+        DartIcon(ink, width = 84.dp, steel = ink.copy(alpha = 0.55f))
     }
 }
 

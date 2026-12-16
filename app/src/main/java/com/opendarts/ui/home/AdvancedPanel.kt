@@ -51,9 +51,9 @@ import com.opendarts.ui.theme.Pal
 import java.util.Locale
 import kotlin.math.sqrt
 
-/** The premium part of the Stats tab: a heatmap, finishing per double, the first nine darts and the trend. Locked for free players. */
+/** The premium part of the Stats tab: a heatmap, finishing per double, the first nine darts and the trend, for one [player]. Locked for free players. */
 @Composable
-fun AdvancedPanel(records: List<MatchRecord>, players: List<String>, premium: Boolean, onUpgrade: () -> Unit) {
+fun AdvancedPanel(records: List<MatchRecord>, player: String?, premium: Boolean, onUpgrade: () -> Unit) {
     SectionLabel("Advanced stats", Modifier.padding(top = 6.dp))
     if (!premium) {
         Column(Modifier.fillMaxWidth().panel(18.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -64,20 +64,17 @@ fun AdvancedPanel(records: List<MatchRecord>, players: List<String>, premium: Bo
         }
         return
     }
-    val withDarts = remember(records, players) { players.mapNotNull { name -> records.advancedStats(name) } }
-    if (withDarts.isEmpty()) {
+    val stats = remember(records, player) { player?.let { records.advancedStats(it) } }
+    if (stats == null) {
         Column(Modifier.fillMaxWidth().panel(18.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Nothing to show yet", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
-            Text("These figures are built from the darts of games you finish from now on.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
+            Text(if (player == null) "Choose a player" else "Nothing to show yet", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
+            Text(
+                if (player == null) "Pick a player at the top to see the board heatmap, finishing per double and the trend."
+                else "These figures are built from the darts of games you finish from now on.",
+                color = Pal.Muted, fontFamily = Body, fontSize = 14.sp,
+            )
         }
-        return
-    }
-    var picked by remember { mutableStateOf(withDarts.first().name) }
-    val stats = withDarts.firstOrNull { it.name == picked } ?: withDarts.first()
-    if (withDarts.size > 1) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        withDarts.forEach { OptionChip(it.name, it.name == stats.name, { picked = it.name }, Modifier.widthIn(max = 180.dp)) }
-    }
-    AdvancedCard(stats)
+    } else AdvancedCard(stats)
     val context = LocalContext.current
     OutlineButton("Export all games as CSV", {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Open Darts games").putExtra(Intent.EXTRA_TEXT, records.toCsv())

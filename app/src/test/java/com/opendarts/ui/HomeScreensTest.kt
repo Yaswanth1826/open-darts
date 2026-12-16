@@ -132,28 +132,28 @@ class HomeScreensTest {
         val records = (1..6).map { n ->
             MatchRecord(n * 1000L, GameKind.X01, "501", InputMode.CAMERA, 11, listOf(MatchPlayer("Player 1", true, darts = 60, points = 380 + n * 25, detail = com.opendarts.session.ShotDetail(shots, "16-9-3.8-5-2.20-4-2", 120 + n * 10, 18))))
         }
-        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) { com.opendarts.ui.home.AdvancedPanel(records, listOf("Player 1"), true) {} } } }
+        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) { com.opendarts.ui.home.AdvancedPanel(records, "Player 1", true) {} } } }
         rule.waitForIdle()
         shot("advanced-stats")
     }
 
     @Test @Config(qualifiers = "w360dp-h1500dp-port-xxhdpi")
-    fun theAdvancedStatsShowEveryPlayerEvenWithLongNames() {
+    fun theAdvancedStatsShowTheChosenPlayerWithALongName() {
         val random = kotlin.random.Random(3)
         val shots = List(60) { com.opendarts.game.bot.DartBot.land(com.opendarts.game.model.DartHit.treble(20), 60, random) }.joinToString("") { com.opendarts.session.ShotCodes.encode(it).toString() }
         val names = listOf("Player 1", "Player 2", "Bartholomew Montgomery-Smythe", "Player 4", "Player 5")
         val records = names.mapIndexed { n, name ->
             MatchRecord((n + 1) * 1000L, GameKind.X01, "501", InputMode.CAMERA, 11, listOf(MatchPlayer(name, true, darts = 60, points = 400, detail = com.opendarts.session.ShotDetail(shots, "16-9-3.8-5-2.20-4-2", 120, 18))))
         }
-        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) { com.opendarts.ui.home.AdvancedPanel(records, names, true) {} } } }
+        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) { com.opendarts.ui.home.AdvancedPanel(records, "Bartholomew Montgomery-Smythe", true) {} } } }
         rule.waitForIdle()
         shot("advanced-stats-many-players")
-        for (name in listOf("Player 1", "Player 2", "Player 4", "Player 5")) rule.onNodeWithText(name).assertExists()
+        rule.onNodeWithText("Advanced stats", ignoreCase = true).assertExists()
     }
 
     @Test @Config(qualifiers = "w360dp-h400dp-port-xxhdpi")
     fun theAdvancedStatsAreLockedForFreePlayers() {
-        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) { com.opendarts.ui.home.AdvancedPanel(emptyList(), listOf("Player 1"), false) {} } } }
+        rule.setContent { OpenDartsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(16.dp)) { com.opendarts.ui.home.AdvancedPanel(emptyList(), "Player 1", false) {} } } }
         rule.waitForIdle()
         shot("advanced-stats-locked")
     }

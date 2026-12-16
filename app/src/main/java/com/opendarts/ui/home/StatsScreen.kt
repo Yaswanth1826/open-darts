@@ -1,6 +1,19 @@
 package com.opendarts.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.draw.clip
+import com.opendarts.ui.common.Segmented
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -64,6 +77,83 @@ import java.util.Locale
 /** How many games the list shows at first, and how many more each "Show more" adds. */
 private const val PAGE = 10
 
+/** How many players the leaderboard shows before "Show more". */
+private const val LEADERS = 5
+
+private enum class StatsTab(val label: String) { OVERVIEW("Overview"), PLAYERS("Players"), GAMES("Games") }
+
+@Composable
+private fun <T> FilterPill(current: String, options: List<T>, label: (T) -> String, onPick: (T) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        PillButton(current, { open = true }, Modifier.fillMaxWidth())
+        DropdownMenu(open, { open = false }) {
+            options.forEach { o -> DropdownMenuItem(text = { Text(label(o), fontFamily = Body) }, onClick = { onPick(o); open = false }) }
+        }
+    }
+}
+
+@Composable
+private fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, highlighted: Boolean = false) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.heightIn(min = 44.dp).clip(shape).background(if (highlighted) Pal.Lime else Pal.Raised)
+            .border(BorderStroke(1.dp, if (highlighted) Pal.Lime else Pal.Line), shape).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(text, color = if (highlighted) Pal.OnLime else Pal.Text, fontFamily = Body, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Icon(Icons.Default.ArrowDropDown, null, tint = if (highlighted) Pal.OnLime else Pal.Muted)
+    }
+}
+
+@Composable
+private fun LeaderRow(rank: Int, s: PlayerStats, colourIndex: Int, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().panel(16.dp).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("$rank", color = if (selected) Pal.Lime else Pal.Muted, fontFamily = Display, fontSize = 16.sp, modifier = Modifier.width(22.dp), textAlign = TextAlign.Center)
+        Avatar(s.name, colourIndex, 36.dp)
+        Column(Modifier.weight(1f)) {
+            Text(s.name, color = Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${s.games} ${if (s.games == 1) "game" else "games"} \u00B7 ${s.wins} won", color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
+        }
+        if (s.x01Games > 0) Text("%.1f".format(Locale.US, s.average), color = Pal.Lime, fontFamily = Display, fontSize = 20.sp)
+    }
+}
+
+/** A searchable, scrolling list, so any number of players fits on one small control. */
+@Composable
+private fun PlayerPicker(players: List<PlayerStats>, selected: String?, rosterNames: List<String>, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val shownPlayers = remember(players, query) { players.filter { it.name.contains(query.trim(), ignoreCase = true) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+        title = { Text("Player", fontFamily = Display) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (players.size > 6) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search") }, modifier = Modifier.fillMaxWidth())
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    if (query.isBlank()) item { PickerRow("Everyone", "", 0, selected == null) { onPick(null) } }
+                    items(shownPlayers, key = { it.name }) { s ->
+                        PickerRow(s.name, "${s.games} ${if (s.games == 1) "game" else "games"}", rosterNames.indexOf(s.name).coerceAtLeast(0), selected == s.name) { onPick(s.name) }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun PickerRow(name: String, detail: String, colourIndex: Int, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Avatar(name, colourIndex, 32.dp)
+        Text(name, color = if (selected) Pal.Lime else Pal.Text, fontFamily = Display, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (detail.isNotEmpty()) Text(detail, color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
+    }
+}
+
 /** The Stats tab: every player's figures over all finished games, and the list of those games. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,11 +170,16 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
     var confirmClear by remember { mutableStateOf(false) }
     var manage by remember { mutableStateOf<PlayerStats?>(null) }
     var only by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(StatsTab.OVERVIEW) }
     var shown by remember { mutableStateOf(PAGE) }
+    var picking by remember { mutableStateOf(false) }
+    var listShown by remember { mutableStateOf(LEADERS) }
     val view = remember(records, kind, period) { records.filtered(kind, period) }
     val stats = remember(view) { view.playerStats() }
     val everyone = remember(records) { records.playerStats() }
     val listed = remember(view, only) { if (only == null) view else view.filter { r -> r.players.any { !it.bot && it.name.trim() == only } } }
+    // With a single player there is nobody to choose between, so their board and doubles are shown straight away.
+    val focus = only ?: everyone.singleOrNull()?.name
     Column(Modifier.fillMaxSize()) {
         TopBar("Stats", null)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -95,37 +190,48 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
                 }
             } else {
                 if (sync != null) BackupChip(sync, onSettings)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatsKind.entries.forEach { k -> OptionChip(k.label, kind == k, { kind = k; shown = PAGE }) }
-                    StatsPeriod.entries.forEach { p -> OptionChip(p.label, period == p, { period = p; shown = PAGE }) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterPill(kind.label, StatsKind.entries, { it.label }, { kind = it; shown = PAGE; listShown = LEADERS }, Modifier.weight(1f))
+                    FilterPill(period.label, StatsPeriod.entries, { it.label }, { period = it; shown = PAGE; listShown = LEADERS }, Modifier.weight(1f))
+                    if (everyone.size > 1) PillButton(only ?: "Everyone", { picking = true }, Modifier.weight(1.3f), highlighted = only != null)
                 }
-                if (everyone.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionChip("Everyone", only == null, { only = null; shown = PAGE })
-                    everyone.forEach { s -> OptionChip(s.name, only == s.name, { only = s.name; shown = PAGE }) }
-                }
+                Segmented(StatsTab.entries, tab, { it.label }, { tab = it })
                 if (view.isEmpty()) {
                     Column(Modifier.fillMaxWidth().panel(18.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("No games here", color = Pal.Text, fontFamily = Display, fontSize = 18.sp)
                         Text("None of your games match these filters. Try All or All time.", color = Pal.Muted, fontFamily = Body, fontSize = 14.sp)
                     }
-                } else {
-                CameraHero(listed, only)
-                if (kind != StatsKind.OTHER) {
-                    SectionLabel("X01", Modifier.padding(top = 6.dp))
-                    X01Deep(view, only, premium, onUpgrade)
-                }
-                SectionLabel("Players")
-                stats.filter { only == null || it.name == only }.forEach { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
-                AdvancedPanel(view, stats.map { it.name }.filter { only == null || it == only }, premium, onUpgrade)
-                SectionLabel("Recent games", Modifier.padding(top = 6.dp))
-                listed.take(shown).forEach { MatchRow(it) { open = it } }
-                if (listed.size > shown) OutlineButton("Show more (${listed.size - shown} older)", { shown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
-                else if (shown > PAGE) OutlineButton("Show less", { shown = PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                } else when (tab) {
+                    StatsTab.OVERVIEW -> {
+                        stats.firstOrNull { it.name == focus }?.let { s -> PlayerCard(s, roster.names.indexOf(s.name).coerceAtLeast(0)) { manage = s } }
+                        CameraHero(listed, only)
+                        if (kind != StatsKind.OTHER) {
+                            SectionLabel("X01", Modifier.padding(top = 6.dp))
+                            X01Deep(view, only, premium, onUpgrade)
+                        }
+                        AdvancedPanel(view, focus, premium, onUpgrade)
+                    }
+                    StatsTab.PLAYERS -> {
+                        val ranked = remember(stats) { stats.sortedWith(compareByDescending<PlayerStats> { it.x01Games > 0 && it.darts >= 30 }.thenByDescending { it.average }.thenByDescending { it.games }) }
+                        SectionLabel(if (ranked.size > 1) "${ranked.size} players \u00B7 by X01 average" else "Player")
+                        ranked.take(listShown).forEachIndexed { rank, s ->
+                            LeaderRow(rank + 1, s, roster.names.indexOf(s.name).coerceAtLeast(0), only == s.name) { only = s.name; tab = StatsTab.OVERVIEW }
+                        }
+                        if (ranked.size > listShown) OutlineButton("Show more (${ranked.size - listShown} more)", { listShown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                        else if (listShown > LEADERS) OutlineButton("Show less", { listShown = LEADERS }, Modifier.fillMaxWidth(), height = 48.dp)
+                    }
+                    StatsTab.GAMES -> {
+                        SectionLabel("${listed.size} ${if (listed.size == 1) "game" else "games"}" + (only?.let { " \u00B7 $it" } ?: ""))
+                        listed.take(shown).forEach { MatchRow(it) { open = it } }
+                        if (listed.size > shown) OutlineButton("Show more (${listed.size - shown} older)", { shown += PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                        else if (shown > PAGE) OutlineButton("Show less", { shown = PAGE }, Modifier.fillMaxWidth(), height = 48.dp)
+                    }
                 }
                 OutlineButton("Clear all history", { confirmClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), height = 48.dp)
             }
         }
     }
+    if (picking) PlayerPicker(everyone, only, roster.names, onPick = { only = it; shown = PAGE; picking = false }, onDismiss = { picking = false })
     open?.let { record ->
         AlertDialog(
             onDismissRequest = { open = null },

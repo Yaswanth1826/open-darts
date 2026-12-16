@@ -18,6 +18,8 @@ import com.opendarts.game.engine.Outcome
 import com.opendarts.game.engine.Toss
 import com.opendarts.game.engine.VisitCall
 import com.opendarts.game.model.DartHit
+import com.opendarts.game.x01.X01Game
+import com.opendarts.game.x01.X01State
 import com.opendarts.geometry.Point
 import com.opendarts.vision.ml.RememberedDart
 import kotlin.math.hypot
@@ -263,7 +265,8 @@ class GameSession : ViewModel() {
     private fun bullOffDart(hit: DartHit, spot: Point?) {
         val s = bullOff ?: return
         val player = s.next ?: return
-        if (player == s.bot || bullOffWait) return
+        if (player == s.bot) return
+        if (bullOffWait) { message = "Take the dart out of the board before ${game?.players?.getOrNull(player)?.name ?: "the next player"} throws"; return }
         bullOff = s.thrown(player, Toss(hit, spot?.x, spot?.y))
         bullOffWait = true
     }
@@ -282,8 +285,9 @@ class GameSession : ViewModel() {
     /** Takes back the latest dart; the camera is told to ignore it, so the player takes it out of the board and throws again. */
     fun bullOffUndo() {
         val s = bullOff ?: return
-        if (s.picked == null) s.tosses.values.lastOrNull()?.let { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
-        bullOff = s.undone()
+        val back = s.undone()
+        if (s.picked == null) s.tosses.filter { (who, _) -> who !in back.tosses && who != s.bot }.values.forEach { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
+        bullOff = back
         bullOffWait = false
     }
 
@@ -291,7 +295,7 @@ class GameSession : ViewModel() {
     fun bullOffDartOut() {
         val s = bullOff ?: return
         if (!bullOffWait) return
-        s.tosses.values.lastOrNull()?.let { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
+        s.tosses.entries.lastOrNull { it.key != s.bot }?.value?.let { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
         bullOffWait = false
         if (s.winner != null) bullOffStart(forget = false)
     }
@@ -300,11 +304,65 @@ class GameSession : ViewModel() {
     fun bullOffStart(forget: Boolean) {
         val s = bullOff ?: return
         val first = s.winner ?: return
-        if (forget) s.tosses.values.forEach { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
+        if (forget) s.tosses.filterKeys { it != s.bot }.values.forEach { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
         begin(setup.startingWith(first))
     }
 
     fun rematch() { start(setup) }
+
+    /** The camera must not count the darts of the turn on screen once the game goes back, so they are forgotten while they are still in the board. */
+    private fun forgetTurnDarts(g: DartGame<*>) {
+        for (i in 0 until g.turnHits.size) trace.spotOf(i)?.let { onForget?.invoke(it) }
+    }
+
+    /** Whether the game has legs to restart one by one. */
+    val canRestartLeg: Boolean get() = (game as? X01Game)?.config?.let { it.legsToWin > 1 || it.setsToWin > 1 } == true
+
+    /** Starts the same game again from the first dart. What was played is dropped from the stats, as if it never happened. */
+    fun restartMatch() {
+        val g = game ?: return
+        if (bullOff != null) return
+        forgetTurnDarts(g)
+        if (recorded) history?.remove(gameId)
+        begin(setup)
+        message = "Match restarted \u2013 ${game!!.currentPlayer.name} to throw"
+    }
+
+    /** Throws away the leg in play (and any darts of it) and starts it again with the same player first; earlier legs stay. */
+    fun restartLeg() {
+        val g = game ?: return
+        if (bullOff != null || !canRestartLeg) return
+        val keep = log.actions.take(legStart()).toMutableList()
+        val fresh = setup.buildGame()
+        GameLog(keep).replay(fresh)
+        if ((fresh.gameState as? X01State)?.legPending == true) { fresh.endTurn(); keep += GameAction.NextTurn }
+        forgetTurnDarts(g)
+        game = fresh
+        log.clear()
+        keep.forEach(log::add)
+        turnEndedEarly = false
+        callout = null
+        cameraMemory = null
+        trace.sync(0)
+        dismissedResult = false
+        message = "Leg restarted \u2013 ${fresh.currentPlayer.name} to throw"
+        changed()
+    }
+
+    /** How many actions of the log came before the leg in play: the point in the replay where the legs played last went up. */
+    private fun legStart(): Int {
+        val replay = setup.buildGame()
+        val starts = mutableListOf(0)
+        var level = 0
+        log.actions.forEachIndexed { i, action ->
+            GameLog(listOf(action)).replay(replay)
+            val now = (replay.gameState as? X01State)?.legsPlayed ?: 0
+            // A leg ends when play moves on: with the next turn, or with the first dart of the next leg, which already belongs to the new one.
+            while (now > level) { level++; starts += if (action is GameAction.Throw) i else i + 1 }
+            while (now < level) { level--; starts.removeAt(starts.lastIndex) }
+        }
+        return starts[level]
+    }
 
     /** Switches between camera and keypad scoring in the middle of a game; the camera may be refused. */
     fun switchInput(mode: InputMode) {
@@ -346,8 +404,9 @@ class GameSession : ViewModel() {
                 advance()
             }
         }
-        if (fromCamera && turnEndedEarly && g.turnOver) {
-            message = "${g.currentPlayer.name}: dart seen after the visit ended is not counted"
+        if (fromCamera && g.turnOver) {
+            // Only taking the darts out of the board (or NEXT) hands over; a dart seen before that is a repeat reading or a stray mark, not the next player's.
+            message = if (turnEndedEarly) "${g.currentPlayer.name}: dart seen after the visit ended is not counted" else "Extra dart on the board is not counted \u2013 take the darts out for ${nextName(g)}"
             changed()
             return
         }
@@ -369,6 +428,8 @@ class GameSession : ViewModel() {
         changed()
         scored(g, hit, outcome)
     }
+
+    private fun nextName(g: DartGame<*>): String = g.players[(g.currentPlayerIndex + 1) % g.players.size].name
 
     fun undo() {
         val g = game ?: return
