@@ -54,7 +54,21 @@ data class BullOffState(
     val round: Int = 1,
     /** Chosen by the players after a tie they could not separate. */
     val picked: Int? = null,
+    /** Players who dropped out in an earlier round of a tie-break, closest first. */
+    val eliminated: List<Int> = emptyList(),
 ) {
+    private fun ranked(of: Collection<Int>): List<Int> {
+        val shots = of.filter { it in tosses }
+        val exact = shots.all { tosses[it]!!.distance != null }
+        return shots.sortedWith(compareBy({ if (exact) tosses[it]!!.distance!! else -BullOff.rank(tosses[it]!!.hit).toDouble() }, { it }))
+    }
+
+    /** Everyone in throwing order once it is settled: the winner, then the others from closest to furthest, so the order carries on through the legs. */
+    val order: List<Int> get() {
+        val first = winner ?: return emptyList()
+        return listOf(first) + ranked(contenders - first) + eliminated
+    }
+
     /** The player who throws next, or null once everyone has thrown. */
     val next: Int? get() = if (picked != null) null else contenders.firstOrNull { it !in tosses }
 
@@ -70,7 +84,7 @@ data class BullOffState(
     fun thrown(player: Int, toss: Toss): BullOffState = if (player != next) this else copy(tosses = tosses + (player to toss))
 
     /** The tied players throw again. */
-    fun again(): BullOffState = if (!tied) this else copy(contenders = leaders, tosses = emptyMap(), round = round + 1)
+    fun again(): BullOffState = if (!tied) this else copy(eliminated = ranked(contenders - leaders.toSet()) + eliminated, contenders = leaders, tosses = emptyMap(), round = round + 1)
 
     /** The players agreed that [player], one of those tied, was closer. */
     fun closer(player: Int): BullOffState = if (tied && player in leaders) copy(picked = player) else this

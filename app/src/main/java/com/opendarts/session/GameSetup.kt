@@ -94,6 +94,16 @@ data class GameSetup(
     val players: List<Player>
         get() = playerNames.mapIndexed { i, name -> Player(i, name.trim().ifBlank { "Player ${i + 1}" }, if (i == botIndex) botLevel else 0) }
 
+    /** The same game with the players seated in [order] (indices into [playerNames], first thrower first), which is how a bull-off ranks them. */
+    fun inOrder(order: List<Int>): GameSetup {
+        val n = playerNames.size
+        if (order.size != n || order.toSet().size != n || order.any { it !in 0 until n } || order == (0 until n).toList()) return this
+        return copy(
+            playerNames = order.map { playerNames[it] },
+            botSeat = if (botIndex >= 0) order.indexOf(botIndex) else -1,
+        )
+    }
+
     /** The same game with player [first] throwing first and the others following in their order. */
     fun startingWith(first: Int): GameSetup {
         val n = playerNames.size

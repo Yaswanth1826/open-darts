@@ -43,11 +43,11 @@ import kotlinx.coroutines.delay
 
 /**
  * Decides who throws first with the keypad: everyone throws one dart at the bull and enters what it hit (the bot throws for itself).
- * On a tie the tied players throw again, or the players say who was closer. [onWinner] gets the index of the player to throw first.
+ * On a tie the tied players throw again, or the players say who was closer. [onWinner] gets everyone in their new throwing order, closest first.
  * With the camera the same bull-off runs on the game screen instead ([BullOffPanel]) and measures the distance from the bull.
  */
 @Composable
-fun BullOffScreen(names: List<String>, botIndex: Int, botAverage: Int, onWinner: (Int) -> Unit, onBack: () -> Unit) {
+fun BullOffScreen(names: List<String>, botIndex: Int, botAverage: Int, onWinner: (List<Int>) -> Unit, onBack: () -> Unit) {
     var state by remember { mutableStateOf(BullOffState(names.size, botIndex)) }
     val next = state.next
     LaunchedEffect(next, state.round) {
@@ -71,7 +71,7 @@ fun BullOffScreen(names: List<String>, botIndex: Int, botAverage: Int, onWinner:
                 BullOffControls(
                     names, state, handEntry = true, hint = null, waiting = false, onOut = {},
                     onToss = { state = state.thrown(state.next ?: return@BullOffControls, it) },
-                    onAgain = { state = state.again() }, onCloser = { state = state.closer(it) }, onUndo = { state = state.undone() }, onStart = onWinner,
+                    onAgain = { state = state.again() }, onCloser = { state = state.closer(it) }, onUndo = { state = state.undone() }, onStart = { onWinner(state.order) },
                 )
             }
         }
@@ -128,7 +128,7 @@ private fun BullOffRows(names: List<String>, state: BullOffState, compact: Boole
 @Composable
 private fun BullOffControls(
     names: List<String>, state: BullOffState, handEntry: Boolean, hint: String?, waiting: Boolean, onOut: () -> Unit,
-    onToss: (Toss) -> Unit, onAgain: () -> Unit, onCloser: (Int) -> Unit, onUndo: () -> Unit, onStart: (Int) -> Unit,
+    onToss: (Toss) -> Unit, onAgain: () -> Unit, onCloser: (Int) -> Unit, onUndo: () -> Unit, onStart: () -> Unit,
 ) {
     val winner = state.winner
     val next = state.next
@@ -136,7 +136,7 @@ private fun BullOffControls(
         winner != null -> {
             Text("${names[winner]} throws first", color = Pal.Text, fontFamily = Display, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             if (hint != null && waiting) Text(hint, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            PrimaryButton("Start game", { onStart(winner) }, Modifier.fillMaxWidth(), height = 48.dp)
+            PrimaryButton("Start game", onStart, Modifier.fillMaxWidth(), height = 48.dp)
         }
         state.tied -> {
             Text("Tied. Throw again, or choose who was closer.", color = Pal.Text, fontFamily = Body, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

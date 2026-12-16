@@ -303,9 +303,9 @@ class GameSession : ViewModel() {
     /** Starts the game with the bull-off winner throwing first. [forget] when the darts are still in the board, so the camera does not count them. */
     fun bullOffStart(forget: Boolean) {
         val s = bullOff ?: return
-        val first = s.winner ?: return
+        if (s.winner == null) return
         if (forget) s.tosses.filterKeys { it != s.bot }.values.forEach { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
-        begin(setup.startingWith(first))
+        begin(setup.inOrder(s.order))
     }
 
     fun rematch() { start(setup) }

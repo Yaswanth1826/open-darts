@@ -115,7 +115,7 @@ fun NewGameScreen(session: GameSession, onStart: () -> Unit, onBack: () -> Unit)
     val pending = bullOff
     if (pending != null) BullOffScreen(
         pending.playerNames, pending.botIndex, pending.botLevel,
-        onWinner = { first -> bullOff = null; if (session.start(pending.startingWith(first))) onStart() },
+        onWinner = { order -> bullOff = null; if (session.start(pending.inOrder(order))) onStart() },
         onBack = { bullOff = null },
     ) else ScreenBox {
         Column(Modifier.fillMaxSize()) {

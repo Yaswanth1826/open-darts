@@ -31,14 +31,14 @@ class BullOffScreenTest {
 
     private fun tap(label: String) = rule.onAllNodesWithText(label).onLast().performClick()
 
-    private fun show(vararg names: String, onWinner: (Int) -> Unit = {}) {
+    private fun show(vararg names: String, onWinner: (List<Int>) -> Unit = {}) {
         rule.setContent { OpenDartsTheme { BullOffScreen(names.toList(), -1, 0, onWinner, {}) } }
         rule.waitForIdle()
     }
 
     @Test fun theClosestDartStartsTheGame() {
         var winner = -1
-        show("Ann", "Bo", onWinner = { winner = it })
+        show("Ann", "Bo", onWinner = { winner = it.first() })
         shot("bulloff-start")
         tap("25")
         rule.waitForIdle()
@@ -52,7 +52,7 @@ class BullOffScreenTest {
 
     @Test fun aTieIsThrownAgainByTheTiedPlayersOnly() {
         var winner = -1
-        show("Ann", "Bo", "Cy", onWinner = { winner = it })
+        show("Ann", "Bo", "Cy", onWinner = { winner = it.first() })
         tap("25"); rule.waitForIdle()
         tap("25"); rule.waitForIdle()
         tap("Miss"); rule.waitForIdle()
@@ -69,7 +69,7 @@ class BullOffScreenTest {
 
     @Test fun thePlayersCanSayWhoWasCloser() {
         var winner = -1
-        show("Ann", "Bo", onWinner = { winner = it })
+        show("Ann", "Bo", onWinner = { winner = it.first() })
         tap("Miss"); rule.waitForIdle()
         tap("Miss"); rule.waitForIdle()
         rule.onNodeWithText("Bo was closer").performClick(); rule.waitForIdle()

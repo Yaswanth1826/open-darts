@@ -94,6 +94,19 @@ class BullOffTest {
         assertNull(back.winner)
     }
 
+    @Test fun everyoneIsOrderedByHowCloseTheyWereAndATieBreakKeepsTheEarlierRanking() {
+        fun at(d: Double) = Toss(DartHit.single(20), d, 0.0)
+        var s = BullOffState(5)
+        listOf(30.0, 5.0, 12.0, 1.0, 40.0).forEachIndexed { i, d -> s = s.thrown(i, at(d)) }
+        assertEquals(listOf(3, 1, 2, 0, 4), s.order)
+
+        var t = BullOffState(4)
+        listOf(9.0, 9.0, 50.0, 20.0).forEachIndexed { i, d -> t = t.thrown(i, at(d)) }
+        t = t.again()
+        t = t.thrown(0, at(4.0)).thrown(1, at(2.0))
+        assertEquals(listOf(1, 0, 3, 2), t.order)
+    }
+
     @Test fun takingBackAfterTheBotThrewAlsoTakesBackThePlayersDartSoTheBotCannotReroll() {
         val s = BullOffState(2, bot = 1).thrown(0, ring(DartHit.MISS)).thrown(1, at(5.0, 0.0))
         val back = s.undone()
