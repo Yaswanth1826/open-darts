@@ -82,6 +82,41 @@ def deepdarts_frames(folder, size=800):
     return frames
 
 
+def dartscribe_frames(folder, splits=("train",)):
+    """Frames from the dartscribe photos in a yolo_darts folder (whole-frame pictures and their YOLO labels, 640 px): real
+    side views taken throw by throw. The name is ds_<board>_<time>_<throw 0..3>_<device>_whole.jpg; throw 0 is the empty
+    board and throw n shows darts 1..n. Class 1..4 are the corners, class 0 the dart tips."""
+    pattern = re.compile(r"ds_(\w+?)_(\d{4}-\d\d-\d\dT[\d-]+)_(\d+)_(.+?)_whole\.jpg$")
+    groups = {}
+    for split in splits:
+        images = os.path.join(folder, "yolo_darts", "images", split)
+        if not os.path.isdir(images):
+            continue
+        for name in sorted(os.listdir(images)):
+            m = pattern.match(name)
+            label = os.path.join(folder, "yolo_darts", "labels", split, name[:-4] + ".txt")
+            if not m or not os.path.exists(label):
+                continue
+            corners, darts = {}, []
+            for line in open(label):
+                cls, x, y = line.split()[:3]
+                point = [float(x) * 640, float(y) * 640]
+                if cls == "0":
+                    darts.append(point)
+                else:
+                    corners[int(cls)] = point
+            if len(corners) < 4:
+                continue
+            groups.setdefault(m.group(1, 2, 4), []).append((int(m.group(3)), os.path.join(images, name), [corners[c] for c in (1, 2, 3, 4)], darts))
+    frames = []
+    for k, (_, throws) in enumerate(sorted(groups.items())):
+        for n, photo, corners, darts in sorted(throws, key=lambda t: t[0]):
+            frames.append({"photo": os.path.relpath(photo), "t": k * 1e5 + n * 5.0, "corners": corners, "darts": darts,
+                           "reviewed": True, "split": "train"})
+    frames.sort(key=lambda f: f["t"])
+    return frames
+
+
 def sessions(frames):
     out, current = [], []
     for f in frames:
@@ -157,10 +192,17 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--deepdarts", help="folder with labels.pkl and cropped_images/800 (the DeepDarts dataset); adds its throw-by-throw pairs to train")
     parser.add_argument("--deepdarts-pairs", type=int, default=6000, help="keep this many DeepDarts pairs (random), so your own photos are not drowned")
+    parser.add_argument("--dartscribe", help="folder holding yolo_darts/ (images and labels, from yolo_darts.tar) with the dartscribe photos; adds their real side-view throw pairs to train")
+    parser.add_argument("--dartscribe-pairs", type=int, default=6000, help="keep this many dartscribe pairs (random)")
     args = parser.parse_args()
     frames = load_frames(args.folders)
     print(len(frames), "labelled frames,", sum(f["reviewed"] for f in frames), "reviewed")
     samples = build(frames, args.seed)
+    if args.dartscribe:
+        extra = build(dartscribe_frames(args.dartscribe), args.seed)
+        random.Random(args.seed).shuffle(extra)
+        print("dartscribe:", len(extra), "pairs, keeping", min(len(extra), args.dartscribe_pairs))
+        samples += extra[:args.dartscribe_pairs]
     if args.deepdarts:
         extra = build(deepdarts_frames(args.deepdarts), args.seed)
         random.Random(args.seed).shuffle(extra)
