@@ -25,6 +25,8 @@ STAMP = re.compile(r"(\d{8})-(\d{6})-(\d{3})")
 SAME_DART_MM = 12.0  # a dart found within this of a dart in the other photo is the same dart
 MAX_GAP_S = 60.0
 SESSION_GAP_S = 60.0
+DEEPDARTS_TEST = {"d1": ["d1_03_03_2020", "d1_03_19_2020", "d1_03_23_2020", "d1_03_27_2020", "d1_03_28_2020", "d1_03_30_2020", "d1_03_31_2020"],
+                  "d2": ["d2_03_03_2020", "d2_02_10_2021", "d2_02_03_2021_2"]}  # kept out, as prepare_deepdarts.py does
 
 
 def stamp(name):
@@ -55,6 +57,27 @@ def load_frames(folders):
                 frames.append({"photo": os.path.relpath(photo), "t": t, "corners": label["corners"],
                                "darts": label.get("darts", []), "reviewed": bool(label.get("reviewed")),
                                "split": "val" if "holdout" in root.lower() else "train"})
+    frames.sort(key=lambda f: f["t"])
+    return frames
+
+
+def deepdarts_frames(folder, size=800):
+    """Frames from the DeepDarts dataset (labels.pkl + cropped_images/<size>/...): throw by throw, board already square-on.
+    The first four points of `xy` are the corners (same order as ours), the rest the darts, as shares of the picture."""
+    import pandas as pd
+    labels = pd.read_pickle(os.path.join(folder, "labels.pkl"))
+    frames = []
+    for k, (name, rows) in enumerate(sorted(labels.groupby("img_folder"))):
+        if name in DEEPDARTS_TEST.get(name[:2], []):
+            continue
+        number = lambda r: int(re.sub(r"\D", "", r) or 0)
+        for i, row in enumerate(sorted(rows.itertuples(), key=lambda r: number(r.img_name))):
+            photo = os.path.join(folder, "cropped_images", str(size), name, row.img_name)
+            xy = np.array(row.xy, float) * size
+            if len(xy) < 4 or not os.path.exists(photo):
+                continue
+            frames.append({"photo": os.path.relpath(photo), "t": k * 1e5 + i * 5.0, "corners": xy[:4].tolist(), "darts": xy[4:].tolist(),
+                           "reviewed": True, "split": "train", "synthetic": True})
     frames.sort(key=lambda f: f["t"])
     return frames
 
@@ -90,7 +113,7 @@ def make_sample(after, before, kind):
             new.append(i)
     removed = sum(1 for p in old if not len(now) or np.hypot(*(now - p).T).min() > SAME_DART_MM)
     return {
-        "split": after["split"], "kind": kind,
+        "split": after["split"], "kind": kind, "synthetic": bool(after.get("synthetic")),
         "after": {k: after[k] for k in ("photo", "corners", "darts")},
         "before": {k: before[k] for k in ("photo", "corners", "darts")},
         "new": new, "new_scores": [sections.score_of(*now[i]) for i in new],
@@ -132,10 +155,17 @@ def main():
     parser.add_argument("folders", nargs="+", help="folders with photos and .labels.json files (a folder named Holdout becomes the val split)")
     parser.add_argument("--out", default="../models/pairs")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--deepdarts", help="folder with labels.pkl and cropped_images/800 (the DeepDarts dataset); adds its throw-by-throw pairs to train")
+    parser.add_argument("--deepdarts-pairs", type=int, default=6000, help="keep this many DeepDarts pairs (random), so your own photos are not drowned")
     args = parser.parse_args()
     frames = load_frames(args.folders)
     print(len(frames), "labelled frames,", sum(f["reviewed"] for f in frames), "reviewed")
     samples = build(frames, args.seed)
+    if args.deepdarts:
+        extra = build(deepdarts_frames(args.deepdarts), args.seed)
+        random.Random(args.seed).shuffle(extra)
+        print("DeepDarts:", len(extra), "pairs, keeping", min(len(extra), args.deepdarts_pairs))
+        samples += extra[:args.deepdarts_pairs]
     os.makedirs(args.out, exist_ok=True)
     for split in ("train", "val"):
         with open(os.path.join(args.out, split + ".jsonl"), "w") as f:

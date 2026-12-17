@@ -13,6 +13,7 @@ import torch
 from torch.utils.data import Dataset
 
 import sections
+from oblique import oblique
 
 IGNORE = -100
 
@@ -51,13 +52,35 @@ def photometric(img, rng, gain, bias):
     return np.clip(img, 0, 1)
 
 
+def random_pose(rng):
+    """A phone beside the board, as prepare_deepdarts.side_view draws it."""
+    yaw = rng.uniform(5, 65) * rng.choice([-1, 1])
+    return {"frame": (960, 720) if rng.rand() < 0.5 else (720, 960), "yaw": yaw, "pitch": rng.uniform(-15, 20), "roll": rng.uniform(-5, 5),
+            "share": min(rng.uniform(0.4, 0.8) * (1.0 + 0.4 * abs(yaw) / 65), 0.9),
+            "shift": (rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08)), "border": tuple(int(v) for v in rng.randint(20, 160, 3))}
+
+
+def side_view(photo, corners, darts, pose):
+    """A square-on DeepDarts picture as seen by a phone in `pose`: (frame, corners, darts) in frame pixels, or None if a corner is cut off."""
+    size = photo.shape[1]
+    frame, h = oblique(photo, pose["yaw"], pose["pitch"], pose["roll"], frame=pose["frame"], board_share=pose["share"], shift=pose["shift"], border=pose["border"])
+    move = lambda pts: cv2.perspectiveTransform(np.float64(pts)[None] / size, h)[0] if len(pts) else np.zeros((0, 2))
+    corners, darts = move(corners), move(darts)
+    fw, fh = pose["frame"]
+    margin = 12
+    if (corners < margin).any() or (corners[:, 0] > fw - margin).any() or (corners[:, 1] > fh - margin).any():
+        return None
+    return frame, corners.astype(np.float32), darts
+
+
 class PairDataset(Dataset):
-    def __init__(self, manifest, root=".", size=384, train=True, jitter_mm=2.0, seed=0, limit=None):
+    def __init__(self, manifest, root=".", size=384, train=True, jitter_mm=2.0, seed=0, limit=None, oblique_rate=0.8, moved_rate=0.3):
         self.samples = [json.loads(line) for line in open(manifest)]
         if limit:
             step = max(1, len(self.samples) // limit)
             self.samples = self.samples[::step][:limit]
         self.root, self.size, self.train, self.jitter_mm, self.seed = root, size, train, jitter_mm, seed
+        self.oblique_rate, self.moved_rate = oblique_rate, moved_rate  # DeepDarts pictures: share seen from the side, share where the camera moved between the two
         self.out = size // 2
 
     def __len__(self):
@@ -69,27 +92,36 @@ class PairDataset(Dataset):
             raise FileNotFoundError(path)
         return img
 
+    def side(self, side, pose):
+        photo, corners, darts = self.read(side["photo"]), np.float32(side["corners"]), np.float64(side["darts"]).reshape(-1, 2)
+        if pose is not None:
+            seen = side_view(photo, corners, darts, pose)
+            if seen is not None:
+                return seen
+        return photo, corners, darts
+
     def __getitem__(self, index):
         s = self.samples[index]
         rng = np.random.RandomState(None if self.train else self.seed * 100003 + index)
         size, out = self.size, self.out
         gain = rng.uniform(0.75, 1.25) if self.train else 1.0
         bias = rng.uniform(-0.08, 0.08) if self.train else 0.0
+        pose_before = pose_after = None
+        if s.get("synthetic") and rng.rand() < self.oblique_rate:
+            pose_after = random_pose(rng)
+            pose_before = random_pose(rng) if rng.rand() < self.moved_rate and s["kind"] != "same" else pose_after
         views, tips_view = [], None
-        for key in ("before", "after"):
-            side = s[key]
-            if key == "before" and s["kind"] == "same":
-                side = s["after"]
-            true = np.float32(side["corners"])
+        for key, pose in (("before", pose_before), ("after", pose_after)):
+            side = s["after"] if key == "before" and s["kind"] == "same" else s[key]
+            photo, true, darts = self.side(side, pose)
             est = drifted(true, size, self.jitter_mm, rng) if self.jitter_mm > 0 else true
-            photo = self.read(side["photo"])
             view, h = sections.flatten(photo, est, size)
             view = cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
             views.append(photometric(view, rng, gain, bias) if self.train else view.astype(np.float32) / 255.0)
             if key == "after":
                 classes = sections.section_map(est, true, size, out)
-                tips_view = sections.to_view(side["darts"], h)
-                true_mm = sections.to_mm(side["darts"], true, size)
+                tips_view = sections.to_view(darts, h)
+                true_mm = sections.to_mm(darts, true, size)
         ring, sector = ring_and_sector(classes)
         cells = tips_view * out / size
         new = [cells[i] for i in s["new"]]
