@@ -126,6 +126,11 @@ class PairDataset(Dataset):
         cells = tips_view * out / size
         new = [cells[i] for i in s["new"]]
         heat = np.stack([gaussian_heat(new, out), gaussian_heat(list(cells), out)])
+        offset = np.zeros((2, out, out), np.float32)  # where the tip is inside its cell, set on the tip cell only
+        for cx, cy in new:
+            if 0 <= int(cx) < out and 0 <= int(cy) < out:
+                offset[:, int(cy), int(cx)] = (cx - int(cx) - 0.5, cy - int(cy) - 0.5)
+        heat = np.concatenate([heat, offset])
         x = np.concatenate(views, -1).transpose(2, 0, 1)
         meta = {"index": index, "kind": s["kind"], "new": [list(map(float, cells[i])) for i in s["new"]],
                 "new_truth": [sections.score_of(*true_mm[i]) for i in s["new"]],

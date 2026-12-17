@@ -1,11 +1,12 @@
 """SectionNet: reads the board sections and finds the new darts from a before/after pair of flattened boards.
 
 Input   [N, 6, S, S]  before RGB then after RGB, both flattened (sections.flatten), pixels 0..1.
-Output  [N, 29, S/2, S/2] logits:
+Output  [N, 31, S/2, S/2] logits:
             0..6   ring   (off board, double bull, single bull, inner single, treble, outer single, double)
             7..26  sector (the 20 numbers, clockwise from the 20 at the top; only meaningful in the four rings)
             27     new dart tip heat (the dart that is in "after" and not in "before")
             28     dart tip heat for every dart in "after"
+            29, 30 sub-cell tip offset (x, y), read at a tip cell
 The score of a dart is the ring and sector read at its tip; no millimetre geometry is involved.
 
 Plain convolutions, concat, nearest upsample and depth-to-space only, so it converts to TFLite and runs on the GPU delegate.
@@ -16,9 +17,10 @@ import torch.nn.functional as F
 
 RING_CLASSES = 7
 SECTOR_CLASSES = 20
-OUT_CHANNELS = RING_CLASSES + SECTOR_CLASSES + 2
+OUT_CHANNELS = RING_CLASSES + SECTOR_CLASSES + 4
 NEW_HEAT = RING_CLASSES + SECTOR_CLASSES
 ANY_HEAT = NEW_HEAT + 1
+OFFSET = ANY_HEAT + 1  # two channels: where the tip is inside its cell, in cells from the cell centre (about -0.5..0.5)
 WIDTHS = (24, 32, 64, 96, 128, 160)
 
 
@@ -43,7 +45,7 @@ class SectionNet(nn.Module):
         self.dec1 = block(w[2] + w[1], 32)
         self.head = nn.Conv2d(32, OUT_CHANNELS * 4, 1)
         self.shuffle = nn.PixelShuffle(2)  # 1/4 resolution -> 1/2
-        nn.init.constant_(self.head.bias[NEW_HEAT * 4:], -4.6)  # tips are rare: start the heat at about 1%
+        nn.init.constant_(self.head.bias[NEW_HEAT * 4:OFFSET * 4], -4.6)  # tips are rare: start the heat at about 1%
 
     def forward(self, x):
         n, _, h, w = x.shape
@@ -73,12 +75,27 @@ def decode(out, heat_threshold=0.5):
     peaks = (heat == F.max_pool2d(heat[:, None], 3, 1, 1)[:, 0]) & (heat >= heat_threshold)
     ring = out[:, :RING_CLASSES].argmax(1)
     sector = out[:, RING_CLASSES:NEW_HEAT].argmax(1)
+    refine = out.shape[1] > OFFSET + 1
     found = []
     for i in range(out.shape[0]):
         ys, xs = torch.nonzero(peaks[i], as_tuple=True)
-        found.append([(float(x) + 0.5, float(y) + 0.5, float(heat[i, y, x]), int(ring[i, y, x]), int(sector[i, y, x]))
+        found.append([(float(x) + 0.5 + (float(out[i, OFFSET, y, x].clamp(-0.75, 0.75)) if refine else 0.0),
+                       float(y) + 0.5 + (float(out[i, OFFSET + 1, y, x].clamp(-0.75, 0.75)) if refine else 0.0),
+                       float(heat[i, y, x]), int(ring[i, y, x]), int(sector[i, y, x]))
                       for x, y in zip(xs, ys)])
     return found
+
+
+def load_weights(net, state):
+    """Load a state dict; an older checkpoint without the offset channels keeps its rows and the new ones start fresh."""
+    own = net.state_dict()
+    state = dict(state)
+    for key, value in state.items():
+        if key in own and own[key].shape != value.shape:
+            merged = own[key].clone()
+            merged[:value.shape[0]] = value
+            state[key] = merged
+    net.load_state_dict(state)
 
 
 def parameter_count(model):

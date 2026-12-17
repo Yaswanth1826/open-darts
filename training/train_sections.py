@@ -21,20 +21,25 @@ from torch.utils.data import DataLoader
 
 import sections
 from section_data import IGNORE, PairDataset, collate
-from section_model import ANY_HEAT, NEW_HEAT, RING_CLASSES, SectionNet, decode, parameter_count
+from section_model import ANY_HEAT, NEW_HEAT, OFFSET, RING_CLASSES, SectionNet, decode, load_weights, parameter_count
 
 RING_WEIGHT = [0.3, 2.0, 2.0, 1.0, 2.0, 1.0, 2.0]
 MATCH_MM = 12.0
 
 
-def focal_heat(logits, target):
+def focal_heat(logits, target, pos_weight=None):
     """CenterNet focal loss on heat maps; target is 1 exactly at a tip and a gaussian around it."""
     logits = logits.float()
     pos = (target >= 1.0).float()
     neg_weight = (1 - target) ** 4
-    loss = -(pos * (1 - torch.sigmoid(logits)) ** 2 * F.logsigmoid(logits)
-             + (1 - pos) * neg_weight * torch.sigmoid(logits) ** 2 * F.logsigmoid(-logits))
+    pos_term = pos * (1 - torch.sigmoid(logits)) ** 2 * F.logsigmoid(logits)
+    if pos_weight is not None:
+        pos_term = pos_term * pos_weight
+    loss = -(pos_term + (1 - pos) * neg_weight * torch.sigmoid(logits) ** 2 * F.logsigmoid(-logits))
     return loss.sum() / pos.sum().clamp(min=1.0)
+
+
+HARD_RINGS = (1, 2, 6)  # double bull, single bull, double: rare and small, so a tip there counts more
 
 
 def loss_fn(out, ring, sector, heat, ring_w):
@@ -43,8 +48,11 @@ def loss_fn(out, ring, sector, heat, ring_w):
     l_ring = (F.cross_entropy(out[:, :RING_CLASSES], ring, weight=ring_w, reduction="none") * near_dart).mean()
     valid = (sector != IGNORE).float()
     l_sector = (F.cross_entropy(out[:, RING_CLASSES:NEW_HEAT], sector, ignore_index=IGNORE, reduction="none") * near_dart).sum() / valid.sum().clamp(min=1.0)
-    l_heat = focal_heat(out[:, NEW_HEAT], heat[:, 0]) + 0.5 * focal_heat(out[:, ANY_HEAT], heat[:, 1])
-    return l_ring + l_sector + 2 * l_heat, (l_ring.item(), l_sector.item(), l_heat.item())
+    hard = sum((ring == r).float() for r in HARD_RINGS)
+    l_heat = focal_heat(out[:, NEW_HEAT], heat[:, 0], 1 + 2 * hard) + 0.5 * focal_heat(out[:, ANY_HEAT], heat[:, 1])
+    tip = (heat[:, 0] >= 1.0).float()[:, None]
+    l_offset = (F.smooth_l1_loss(out[:, OFFSET:OFFSET + 2], heat[:, 2:4], reduction="none", beta=0.1) * tip).sum() / tip.sum().clamp(min=1.0)
+    return l_ring + l_sector + 2 * l_heat + l_offset, (l_ring.item(), l_sector.item(), l_heat.item())
 
 
 def read_name(ring, sector):
@@ -59,7 +67,7 @@ def evaluate(net, loader, device, size, threshold=0.5):
     out_size = size // 2
     mm_per_cell = 1 / sections.px_per_mm(out_size)
     c = dict(tp=0, fp=0, fn=0, read=0, geom=0, fp_on_empty=0, empty=0, tp_moved=0, n_moved=0)
-    for (x, _, _, _), metas in loader:
+    for (x, *_), metas in loader:
         found = decode(net(x.to(device)).float().cpu(), threshold)
         for peaks, meta in zip(found, metas):
             truth = meta["new"]
@@ -127,7 +135,7 @@ def main():
 
     net = SectionNet().to(device)
     if args.resume:
-        net.load_state_dict(torch.load(args.resume, map_location=device)["model"])
+        load_weights(net, torch.load(args.resume, map_location=device)["model"])
     print("params %.2fM, %d train pairs, %d val pairs, device %s" % (parameter_count(net) / 1e6, len(train), len(val_exact), device), flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.epochs * len(loader), pct_start=0.1)
