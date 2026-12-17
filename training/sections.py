@@ -84,12 +84,15 @@ def flatten(photo, est_corners, size):
     return cv2.warpPerspective(photo, h, (size, size), flags=cv2.INTER_LINEAR, borderValue=(PAD, PAD, PAD)), h
 
 
-def section_map(est_corners, true_corners, size):
-    """Class of every pixel of the view made with est_corners, according to the board at true_corners (size x size, int64)."""
+def section_map(est_corners, true_corners, size, out=None):
+    """Class of every pixel of the view made with est_corners, according to the board at true_corners.
+
+    The result is out x out (default size x size, int64); a smaller `out` samples the view at the centres of coarser cells."""
+    out = out or size
     to_true = to_view_matrix(true_corners, size) @ np.linalg.inv(to_view_matrix(est_corners, size))
-    u, v = np.meshgrid(np.arange(size) + 0.5, np.arange(size) + 0.5)
+    u, v = np.meshgrid((np.arange(out) + 0.5) * size / out, (np.arange(out) + 0.5) * size / out)
     grid = np.stack([u, v], -1).reshape(-1, 1, 2).astype(np.float64)
-    nominal = cv2.perspectiveTransform(grid, to_true).reshape(size, size, 2)
+    nominal = cv2.perspectiveTransform(grid, to_true).reshape(out, out, 2)
     mm = view_to_mm(nominal, size)
     return class_of_mm(mm[..., 0], mm[..., 1])
 
