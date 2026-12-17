@@ -1,0 +1,149 @@
+"""Builds the before/after training pairs for the section model from the labelled photos.
+
+A sample is an "after" photo and a "before" photo from the same session (a few seconds earlier). Both are flattened with
+their own corners, so a camera that moved between them is registered by the flattening. The darts that are in the after
+photo but not in the before photo (by board position, in mm) are the *new* darts. The model learns to find those only,
+which is what keeps pulled darts, the hand and shadows from counting as throws.
+
+    python build_pairs.py ..\\Screenshots\\Training ..\\Screenshots\\Holdout --out ..\\models\\pairs
+
+Photos under a folder named Holdout become the "val" split; everything else is "train" (and never uses val photos as
+reference). Writes train.jsonl and val.jsonl, one sample per line, and prints a summary.
+"""
+import argparse
+import collections
+import json
+import os
+import random
+import re
+
+import numpy as np
+
+import sections
+
+STAMP = re.compile(r"(\d{8})-(\d{6})-(\d{3})")
+SAME_DART_MM = 12.0  # a dart found within this of a dart in the other photo is the same dart
+MAX_GAP_S = 60.0
+SESSION_GAP_S = 60.0
+
+
+def stamp(name):
+    m = STAMP.match(name)
+    if not m:
+        return None
+    d, t, ms = m.groups()
+    secs = int(t[:2]) * 3600 + int(t[2:4]) * 60 + int(t[4:])
+    day = int(d[:4]) * 372 + int(d[4:6]) * 31 + int(d[6:])
+    return day * 86400 + secs + int(ms) / 1000
+
+
+def load_frames(folders):
+    frames = []
+    for folder in folders:
+        for root, _, names in os.walk(folder):
+            for name in names:
+                if not name.endswith(".labels.json"):
+                    continue
+                photo = os.path.join(root, name[:-len(".labels.json")] + ".jpg")
+                t = stamp(name)
+                if t is None or not os.path.exists(photo):
+                    continue
+                with open(os.path.join(root, name)) as f:
+                    label = json.load(f)
+                if label.get("skip") or len(label.get("corners", [])) != 4:
+                    continue
+                frames.append({"photo": os.path.relpath(photo), "t": t, "corners": label["corners"],
+                               "darts": label.get("darts", []), "reviewed": bool(label.get("reviewed")),
+                               "split": "val" if "holdout" in root.lower() else "train"})
+    frames.sort(key=lambda f: f["t"])
+    return frames
+
+
+def sessions(frames):
+    out, current = [], []
+    for f in frames:
+        if current and f["t"] - current[-1]["t"] > SESSION_GAP_S:
+            out.append(current)
+            current = []
+        current.append(f)
+    if current:
+        out.append(current)
+    return out
+
+
+def board_darts(frame, size=384):
+    return sections.to_mm(frame["darts"], frame["corners"], size)
+
+
+def corner_move_px(a, b):
+    return float(np.abs(np.array(a["corners"]) - np.array(b["corners"])).max())
+
+
+def make_sample(after, before, kind):
+    now = board_darts(after)
+    old = board_darts(before) if before is not after else now
+    new, kept = [], 0
+    for i, p in enumerate(now):
+        if len(old) and np.hypot(*(old - p).T).min() <= SAME_DART_MM:
+            kept += 1
+        else:
+            new.append(i)
+    removed = sum(1 for p in old if not len(now) or np.hypot(*(now - p).T).min() > SAME_DART_MM)
+    return {
+        "split": after["split"], "kind": kind,
+        "after": {k: after[k] for k in ("photo", "corners", "darts")},
+        "before": {k: before[k] for k in ("photo", "corners", "darts")},
+        "new": new, "new_scores": [sections.score_of(*now[i]) for i in new],
+        "kept": kept, "removed": removed,
+        "gap_s": round(after["t"] - before["t"], 2), "moved_px": round(corner_move_px(after, before), 1),
+    }
+
+
+def build(frames, seed=0, self_rate=0.1):
+    rng = random.Random(seed)
+    samples = []
+    for run in sessions(frames):
+        for i, after in enumerate(run):
+            usable = lambda b: after["split"] == "val" or b["split"] == "train"
+            back = [run[j] for j in range(max(0, i - 4), i) if after["t"] - run[j]["t"] <= MAX_GAP_S and usable(run[j])]
+            if back:
+                samples.append(make_sample(after, back[-1], "previous"))
+                older = back[:-1]
+                if older:
+                    samples.append(make_sample(after, rng.choice(older), "older"))
+            if after["darts"] and rng.random() < self_rate:
+                samples.append(make_sample(after, after, "same"))
+    return samples
+
+
+def summary(samples):
+    for split in ("train", "val"):
+        rows = [s for s in samples if s["split"] == split]
+        c = collections.Counter()
+        for s in rows:
+            c["new=%d" % min(len(s["new"]), 3)] += 1
+            c["moved>6px"] += s["moved_px"] > 6
+            c["pulled"] += s["removed"] > 0
+        print(split, len(rows), dict(sorted(c.items())))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folders", nargs="+", help="folders with photos and .labels.json files (a folder named Holdout becomes the val split)")
+    parser.add_argument("--out", default="../models/pairs")
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+    frames = load_frames(args.folders)
+    print(len(frames), "labelled frames,", sum(f["reviewed"] for f in frames), "reviewed")
+    samples = build(frames, args.seed)
+    os.makedirs(args.out, exist_ok=True)
+    for split in ("train", "val"):
+        with open(os.path.join(args.out, split + ".jsonl"), "w") as f:
+            for s in samples:
+                if s["split"] == split:
+                    f.write(json.dumps(s) + "\n")
+    summary(samples)
+
+
+if __name__ == "__main__":
+    main()
