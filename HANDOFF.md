@@ -211,3 +211,29 @@ Two-look confirmation (a dart counts only after two consecutive looks): phantoms
 - Hybrid in `core` (the Kotlin port of the rule above) `section_track.py` logic as a Kotlin confirmer. Needs a TFLite export of SectionNet (PyTorch -> ONNX -> onnx2tf, `.venv-export` has everything), latency check on the phone (today about 330 ms per YOLOX look), and a switch in settings, with the old path as the fallback. Behind the `DartNet` interface in `core\...\vision\ml`.
 - Clear licence items (DartScribe attribution, DeepDarts licence) before shipping.
 **Rules for this work:** never commit checkpoints, `models\pairs*`, or Kaggle-only notebook edits; models stay out of app assets until evaluated; commit locally, ask before pushing (the agent shell cannot push, SSH is denied). To keep merges clean, each session edits only its own section of this file.
+
+## Session 2026-12-20 night: STATE AT 23:15 (read this first; supersedes "Nothing of SectionNet is in the app yet")
+**Branch `feature/new-dart-detection`, nothing pushed (owner pushes; ask first; no Co-authored-by trailer). `git branch --show-current` before every commit: another session shares this folder.**
+**Environment:** prepend `C:\Users\YashwanthNimmala\AppData\Local\Programs\Git\cmd` to PATH; `$env:JAVA_HOME='C:\temp\jdk17\extract\jdk-17.0.14+7'`; build `.\gradlew.bat :core:jvmTest :app:testDebugUnitTest :app:assembleDebug -q`; APK `app\build\outputs\apk\debug\app-debug.apk`; files are CRLF so `git -c core.safecrlf=false commit`; no adb, shell cannot push.
+
+**Done in the app (commits on the branch):**
+- SectionNet is in the app as TFLite (`TfliteSectionNet.kt`, `SectionRead.kt`, `ScoringCamera.kt`) with a setting Off / Log only / Hybrid. Log only = YOLOX decides the score, SectionNet is only written to `sectionnet_log*.txt` (Downloads). Model = run-2 epoch 10, input 384.
+- `1dcd074` hybrid number override needs a neighbouring sector; `6522b05` hybrid margin default 0 mm, so the hybrid only replaces a geometric Miss; `9af50ab` BACK works while a bot is throwing (`ScoreCard.kt` NeighbourBar, `GameSession.goBack()`); `483dcae` Stats: "Best out" (biggest finishing visit) per player and per game (`Shots.kt` bestCheckout, `History.kt` codec position 17 optional, `StatsScreen.kt`; old games show "-").
+- Not device-tested by the owner yet: restart leg/match, bull-off order, leftover-dart guard, Stats screen, Best out.
+
+**Findings from real games (Screenshots\Training201226-1 .. -5, logs `C:\Users\YashwanthNimmala\Downloads\sectionnet_log*.txt`, scorer `C:\Users\YashwanthNimmala\.copilot\session-state\5f425740-ac8e-4695-8e4c-34303787d3d6\files\logscore.py`, usage `python logscore.py "<log>" "<since, e.g. 2026-12-20 21:32>"`, matches `fix was=X now=Y` lines to darts):**
+- 102 darts: SectionNet had a read on 58. There YOLOX right 55, SectionNet 47. 10 disagreements, SectionNet won 1. Wrong SectionNet reads often had strength >= 0.8, so a strength gate does not help. The one Miss replacement was also wrong.
+- Session 1 problems = corner drift. Sessions 3-5 corners stable (+-1 px) but session 5 (new board, new camera) is very oblique and the board is cut off at the right edge: SectionNet returns `section=none` on about 45%; YOLOX misses darts, trebles, doubles, bull. At oblique angles 1 px corner error is more than 1 mm, so cal1-cal4 label precision matters a lot.
+- D-14 read as 14 happened when SectionNet overrode a ring decision 0.2 mm from the edge (fixed by margin 0).
+- Advice given to owner: centre the board, fully in frame, less oblique camera.
+- Recommendation if run 3 does not clearly beat YOLOX: make Log only the default and remove the Miss replacement (`SectionRead.hybrid`, `ScoringCamera.sectionMarginMm`, `TfliteSectionNet getFloat(MARGIN,0f)`).
+
+**Owner has now labelled all of today's photos** (Training201226-1 .. -5; check they are in `Screenshots\`, and that cal1-cal4 are fixed on every photo, especially empty boards).
+
+**NEXT (in order):**
+1. **Run 3** (Kaggle `yaswann/darts-sectionnet-training`, kernel 152854597, size 448, 18 epochs, output `section_out3/`) was still RUNNING at 23:13; started 17:05, expected about 22:30-23:00 (may be over because of slow epochs). Check `kaggle-get_notebook_session_status` (user `yaswann`, slug `darts-sectionnet-training`). When complete: download `section_out3/section_best.pt` to `models\sectionnet3\`; evaluate with `$env:PYTHONPATH="training"; python training\eval_sections.py <ckpt> --jitter 0`, `--jitter 3`, `--looks 2` and compare with the run-2 table above.
+2. If run 3 is clearly better: export to TFLite (PyTorch -> ONNX -> onnx2tf in `.venv-export`; input is now 448, so the Kotlin `TfliteSectionNet` input size must change), check latency on phone (warp is 80-240 ms), put in app assets, re-test. Otherwise default to Log only and drop the Miss replacement.
+3. **Retrain with today's photos** (all labelled): rebuild with `training\from_captures.py` (`--boost` accepts file-name prefixes; today's prefixes are 20261220; use `--boost-flat 7`, `--close-repeat 8`), pack with `pack_for_kaggle.py`, new version of dataset `yaswann/darts-r2`, run YOLOX on Kaggle notebook `yaswann/notebook51428baa29` (see the 2026-12-20 section for how). Rebuild SectionNet pairs with `build_pairs.py`/`pack_pairs.py` for the new photos and continue SectionNet from the best checkpoint. Ship only if it matches or beats the old model on Holdout (97.3% int8 baseline) and on the new-angle photos (hold out some of -5 first, not in training). The Holdout has no new-board/new-angle photos, so add some from -4/-5 as a second holdout.
+4. Possibly add corner propagation to `label_photos.py` (one set of corners per session; unverified whether it exists).
+5. Kaggle GPU quota: about 16 h left on 20 Dec before run 3 (about 5.5 h), resets 2026-12-26.
+6. Before any release: DartScribe CC-BY-SA attribution, DeepDarts licence check. Owner must push `main` and `feature/new-dart-detection` himself.
