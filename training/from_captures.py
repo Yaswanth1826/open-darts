@@ -127,7 +127,10 @@ def main():
     parser.add_argument("--close-repeat", type=int, default=0, help="extra flattened copies (each with its own corner jitter) of every photo whose two closest darts are under --close-mm apart; the network rarely sees such pairs and gives the second tip a weak score (use for training, not for the holdout)")
     parser.add_argument("--close-mm", type=float, default=10.0)
     parser.add_argument("--trust-model", action="store_true", help="also use photos that were not checked with label_photos.py")
+    parser.add_argument("--boost", default="", help="comma-separated file-name prefixes (e.g. 20261215,20261218) of photos from a new board/setup that get --boost-flat flattened copies instead of --flat")
+    parser.add_argument("--boost-flat", type=int, default=7)
     args = parser.parse_args()
+    boost = tuple(p for p in args.boost.split(",") if p)
     rng = np.random.RandomState(0)
 
     os.makedirs(os.path.join(args.out, "images"), exist_ok=True)
@@ -153,7 +156,8 @@ def main():
             continue
         corners, darts = meta["corners"], meta["darts"]
         samples = [(f"{stem}_whole", whole_frame(img, corners, darts))]
-        samples += [(f"{stem}_flat{k}", flattened(img, corners, darts, rng, 0.0 if k == 0 else 0.012)) for k in range(args.flat)]
+        flat = args.boost_flat if boost and stem.startswith(boost) else args.flat
+        samples += [(f"{stem}_flat{k}", flattened(img, corners, darts, rng, 0.0 if k == 0 else 0.012)) for k in range(flat)]
         gap = closest_pair_mm(corners, darts)
         if args.close_repeat and gap is not None and gap < args.close_mm:
             samples += [(f"{stem}_close{k}", flattened(img, corners, darts, rng, 0.012)) for k in range(args.close_repeat)]
