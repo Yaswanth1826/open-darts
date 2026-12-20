@@ -63,6 +63,9 @@ import com.opendarts.ui.camera.DebugCapture
 import com.opendarts.ui.camera.Guide
 import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
+import com.opendarts.ui.camera.SectionLog
+import com.opendarts.ui.camera.SectionMode
+import com.opendarts.ui.camera.TfliteSectionNet
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.DetectionOptions
 import com.opendarts.ui.camera.TrainingCollector
@@ -100,7 +103,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var guide by remember { mutableStateOf(Guide()) }
     val models = remember { TfliteDartNet.available(context) }
     var model by remember { mutableStateOf(TfliteDartNet.chosen(context)) }
-    val camera = remember(model) {
+    val sectionPresent = remember { TfliteSectionNet.present(context) }
+    var sectionMode by remember { mutableStateOf(SectionMode.get(context)) }
+    val camera = remember(model, sectionMode) {
         ScoringCamera(
             store,
             onEvent = { event ->
@@ -125,6 +130,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             modelName = model,
             zoomPass = DetectionOptions.zoomPass(context),
             farPass = DetectionOptions.farPass(context),
+            sectionNet = if (sectionPresent && sectionMode != SectionMode.OFF) TfliteSectionNet.loadOrNull(context) else null,
+            sectionMode = sectionMode,
+            sectionMarginMm = SectionMode.margin(context),
+            sectionLog = if (sectionPresent) SectionLog(context)::write else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -218,6 +227,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 TfliteDartNet.choose(context, next)
                 model = next
                 saved = "Detector: ${TfliteDartNet.label(next)}"
+            }
+        }
+        if (sectionPresent) {
+            MenuItem("SectionNet: ${sectionMode.label} (tap to switch)") {
+                dismiss()
+                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
+                val next = SectionMode.next(sectionMode)
+                SectionMode.set(context, next)
+                sectionMode = next
+                saved = "SectionNet: ${next.label}"
             }
         }
         MenuItem("Setup tips") { dismiss(); tips = true }

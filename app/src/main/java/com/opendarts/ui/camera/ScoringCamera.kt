@@ -16,6 +16,9 @@ import com.opendarts.vision.ml.BoardView
 import com.opendarts.vision.ml.DartNet
 import com.opendarts.vision.ml.MlDartTracker
 import com.opendarts.vision.ml.RememberedDart
+import com.opendarts.vision.ml.SectionNet
+import com.opendarts.vision.ml.SectionRead
+import com.opendarts.vision.ml.SectionReader
 import com.opendarts.vision.ml.TwoPassDetector
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,7 +67,13 @@ class ScoringCamera(
     private val farPass: Boolean = true,
     private val debuggable: Boolean = false,
     private val modelName: String = "",
+    /** SectionNet reads each new dart from the before and after pictures; what it does with that is [sectionMode]. [sectionLog] gets one line per dart and per correction. */
+    private val sectionNet: SectionNet? = null,
+    @Volatile var sectionMode: SectionMode = SectionMode.OFF,
+    @Volatile var sectionMarginMm: Double = 3.0,
+    private val sectionLog: ((String) -> Unit)? = null,
 ) {
+    private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
     private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
@@ -105,6 +114,7 @@ class ScoringCamera(
      * both, so the network can learn from exactly the darts it got wrong.
      */
     fun saveCorrection(was: DartHit?, now: DartHit?, seenAt: Point?) {
+        sectionLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"}")
         if (!collecting || !mlActive) return
         val frame = lastColor ?: return
         val corners = lastCorners ?: return
@@ -268,7 +278,9 @@ class ScoringCamera(
         resetRequested.set(false)
         startRequested.set(false)
         while (true) tracker.ignoreAt(ignores.poll() ?: break)
-        val events = tracker.process(colour, now)
+        val beforeFrame = tracker.referenceFrame
+        val beforeFit = tracker.referenceFit
+        val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
         lastCorners = tracker.cornerPixels
         lastDarts = tracker.dartPixels
         remembered = tracker.remembered()
@@ -291,6 +303,23 @@ class ScoringCamera(
             main.post { onEvent(event) }
         }
         if (collecting && ready && !tracker.handInWay && now - lastSample >= SAMPLE_MS) collect(null, colour, tracker)
+    }
+
+    /** Reads a landed dart with SectionNet when it is on; in hybrid mode the picture decides near a wire, otherwise the score is left as it is and only logged. */
+    private fun withSection(event: TrackerEvent, before: com.opendarts.vision.ml.ColorFrame?, beforeFit: Homography?, after: com.opendarts.vision.ml.ColorFrame, tracker: MlDartTracker): TrackerEvent {
+        val reader = sectionReader ?: return event
+        val mode = sectionMode
+        if (mode == SectionMode.OFF || event !is TrackerEvent.DartLanded) return event
+        val afterFit = tracker.boardToPixel
+        if (before == null || beforeFit == null || afterFit == null) { sectionLog?.invoke("dart yolo=${event.hit} section=no-before"); return event }
+        val reading = runCatching { reader.read(before, beforeFit, after, afterFit, event.board) }.getOrNull()
+        val spent = reader.spent
+        val time = "ms=${spent.totalMs} (warp ${spent.warpMs}, net ${spent.netMs}, decode ${spent.decodeMs}) ${(sectionNet as? TfliteSectionNet)?.backend ?: "?"}"
+        if (reading == null) { sectionLog?.invoke("dart yolo=${event.hit} section=none $time"); return event }
+        val wire = SectionRead.wireDistanceMm(event.board)
+        val hybrid = SectionRead.hybrid(event.hit, reading.read, wire, sectionMarginMm)
+        sectionLog?.invoke("dart yolo=${event.hit} section=${reading.read} hybrid=$hybrid mode=${mode.name} wire=${"%.1f".format(wire)}mm margin=${sectionMarginMm}mm strength=${"%.2f".format(reading.strength)} tip=(${"%.1f".format(event.board.x)},${"%.1f".format(event.board.y)}) $time")
+        return if (mode == SectionMode.HYBRID && hybrid != event.hit) event.copy(hit = hybrid) else event
     }
 
     private fun collect(event: TrackerEvent?, colour: com.opendarts.vision.ml.ColorFrame, tracker: MlDartTracker) {
@@ -357,6 +386,7 @@ class ScoringCamera(
         released = true
         detector.shutdown()
         (net as? AutoCloseable)?.close()
+        (sectionNet as? AutoCloseable)?.close()
         capture?.release()
         collector?.release()
     }

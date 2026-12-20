@@ -34,6 +34,9 @@ object SectionRead {
         return DartHit(number, multiplier)
     }
 
+    /** The hit for the network's two outputs: ring 0..6 (off, double bull, single bull, inner single, treble, outer single, double) and sector 0..19. */
+    fun hitOf(ring: Int, sector: Int): DartHit = if (ring < 3) hitOf(ring) else hitOf(3 + sector * 4 + (ring - 3))
+
     /** How far (mm) the point is from the nearest wire or ring edge as seen in the picture: the room the geometric score has before a small corner error flips it. */
     fun wireDistanceMm(p: Point): Double {
         val r = hypot(p.x, p.y)

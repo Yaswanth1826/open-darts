@@ -112,6 +112,12 @@ class MlDartTracker(
         private set
     val darts: Int get() = known.count { !it.ignored }
 
+    /** The last calm picture of the board with no dart arriving, and the board fit of that look (board mm to frame pixels): the "before" for reading a dart that lands next. Read it before [process], which may replace it. */
+    var referenceFrame: ColorFrame? = null
+        private set
+    var referenceFit: Homography? = null
+        private set
+
     /** True from the moment the board jumped in the picture (the phone was knocked) until the new position has been checked. */
     val cameraMoved: Boolean get() = settling || movedLooks > 0
 
@@ -151,6 +157,8 @@ class MlDartTracker(
         known.clear()
         candidates.clear()
         reference.clear()
+        referenceFrame = null
+        referenceFit = null
     }
 
     /**
@@ -315,7 +323,11 @@ class MlDartTracker(
         }
 
         if (removed > 0) events += TrackerEvent.DartsRemoved(darts)
-        if (steady && candidates.isEmpty() && calmLooks >= 2) reference.capture(frame)
+        if (steady && candidates.isEmpty() && calmLooks >= 2) {
+            reference.capture(frame)
+            referenceFrame = frame
+            referenceFit = fit
+        }
         return events
     }
 
