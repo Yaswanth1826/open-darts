@@ -123,6 +123,6 @@ enum class SectionMode(val label: String) {
         fun next(mode: SectionMode) = values()[(mode.ordinal + 1) % values().size]
 
         /** Millimetres from a wire within which the picture decides in hybrid mode. */
-        fun margin(context: Context): Double = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(MARGIN, 2f).toDouble()
+        fun margin(context: Context): Double = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(MARGIN, 0f).toDouble()
     }
 }

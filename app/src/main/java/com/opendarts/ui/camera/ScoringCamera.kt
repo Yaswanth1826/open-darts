@@ -70,7 +70,7 @@ class ScoringCamera(
     /** SectionNet reads each new dart from the before and after pictures; what it does with that is [sectionMode]. [sectionLog] gets one line per dart and per correction. */
     private val sectionNet: SectionNet? = null,
     @Volatile var sectionMode: SectionMode = SectionMode.OFF,
-    @Volatile var sectionMarginMm: Double = 2.0,
+    @Volatile var sectionMarginMm: Double = 0.0,
     private val sectionLog: ((String) -> Unit)? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
