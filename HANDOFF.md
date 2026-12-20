@@ -237,3 +237,9 @@ Two-look confirmation (a dart counts only after two consecutive looks): phantoms
 4. Possibly add corner propagation to `label_photos.py` (one set of corners per session; unverified whether it exists).
 5. Kaggle GPU quota: about 16 h left on 20 Dec before run 3 (about 5.5 h), resets 2026-12-26.
 6. Before any release: DartScribe CC-BY-SA attribution, DeepDarts licence check. Owner must push `main` and `feature/new-dart-detection` himself.
+**Retrain checklist additions (23:25, from owner review of outside advice; verify, do not assume):**
+- Second holdout from `Training201226-4/-5`, split by session or time block (never random frames of the same throw session); keep the 382 Holdout for old-angle regression. Report both.
+- Oversample 20261220 photos in the main mix (`--boost 20261220`, raise `--boost-flat` above 7, e.g. 10) rather than fine-tuning only on them (forgetting risk).
+- Corner audit: on every `-4/-5` photo cal1-cal4 must sit on the same wire intersections as older photos (1 px is more than 1 mm at this oblique angle).
+- Check YOLOX `exp.py`/`TrainTransform`: `flip_prob` must be 0 (left/right corner classes would swap) and see how much degrees/shear/perspective is applied; mild tilt augmentation may help the new angle. Mosaic tip-size concern is unverified, test before changing.
+- Licences: DeepDarts licence still unverified (check wmcnally/deep-darts and IEEE DataPort). DartScribe is CC-BY-SA: attribution needed, and whether weights trained on it are a derivative is a legal question; safest is to drop DartScribe from the final shipped training run (own photos are the bulk).
