@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,16 +126,19 @@ private fun LeaderRow(rank: Int, s: PlayerStats, colourIndex: Int, selected: Boo
 /** A searchable, scrolling list, so any number of players fits on one small control. */
 @Composable
 private fun PlayerPicker(players: List<PlayerStats>, selected: String?, rosterNames: List<String>, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val compact = screenHeight < 500
+    val listMax = if (compact) (screenHeight - 150).coerceAtLeast(120).dp else 360.dp
     val shownPlayers = remember(players, query) { players.filter { it.name.contains(query.trim(), ignoreCase = true) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onDismiss) { Text("Close") } },
-        title = { Text("Player", fontFamily = Display) },
+        title = if (compact) null else ({ Text("Player", fontFamily = Display) }),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (players.size > 6) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search") }, modifier = Modifier.fillMaxWidth())
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                LazyColumn(Modifier.heightIn(max = listMax)) {
                     if (query.isBlank()) item { PickerRow("Everyone", "", 0, selected == null) { onPick(null) } }
                     items(shownPlayers, key = { it.name }) { s ->
                         PickerRow(s.name, "${s.games} ${if (s.games == 1) "game" else "games"}", rosterNames.indexOf(s.name).coerceAtLeast(0), selected == s.name) { onPick(s.name) }
@@ -164,16 +168,16 @@ fun StatsScreen(history: MatchHistory? = null, premium: Boolean = false, onUpgra
     var roster by remember { mutableStateOf(players.load()) }
     var tick by remember { mutableIntStateOf(0) }
     val records = tick.let { book.all() }
-    var kind by remember { mutableStateOf(StatsKind.ALL) }
-    var period by remember { mutableStateOf(StatsPeriod.ALL) }
+    var kind by rememberSaveable { mutableStateOf(StatsKind.ALL) }
+    var period by rememberSaveable { mutableStateOf(StatsPeriod.ALL) }
     var open by remember { mutableStateOf<MatchRecord?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var manage by remember { mutableStateOf<PlayerStats?>(null) }
-    var only by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableStateOf(StatsTab.OVERVIEW) }
-    var shown by remember { mutableStateOf(PAGE) }
-    var picking by remember { mutableStateOf(false) }
-    var listShown by remember { mutableStateOf(LEADERS) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var tab by rememberSaveable { mutableStateOf(StatsTab.OVERVIEW) }
+    var shown by rememberSaveable { mutableStateOf(PAGE) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var listShown by rememberSaveable { mutableStateOf(LEADERS) }
     val view = remember(records, kind, period) { records.filtered(kind, period) }
     val stats = remember(view) { view.playerStats() }
     val everyone = remember(records) { records.playerStats() }
