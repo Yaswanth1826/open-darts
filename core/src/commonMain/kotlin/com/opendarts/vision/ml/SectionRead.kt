@@ -38,18 +38,34 @@ object SectionRead {
     fun hitOf(ring: Int, sector: Int): DartHit = if (ring < 3) hitOf(ring) else hitOf(3 + sector * 4 + (ring - 3))
 
     /** How far (mm) the point is from the nearest wire or ring edge as seen in the picture: the room the geometric score has before a small corner error flips it. */
-    fun wireDistanceMm(p: Point): Double {
+    fun wireDistanceMm(p: Point): Double = min(ringDistanceMm(p), sectorDistanceMm(p))
+
+    /** Distance (mm) to the nearest ring edge (bulls, treble, double). */
+    fun ringDistanceMm(p: Point): Double {
         val r = hypot(p.x, p.y)
-        val rings = EDGES.minOf { abs(r - it) }
-        if (r <= BoardGeometry.OUTER_BULL_RADIUS) return rings
-        val offset = (toDegrees(atan2(p.x, p.y)) + 360.0 + 9.0) % 18.0
-        val wire = r * sin(toRadians(min(offset, 18.0 - offset)))
-        return min(rings, wire)
+        return EDGES.minOf { abs(r - it) }
     }
 
-    /** The geometric hit unless the tip is within [marginMm] of a wire, where the hit read from the picture decides. */
-    fun hybrid(geometry: DartHit, read: DartHit, wireMm: Double, marginMm: Double): DartHit =
-        if (wireMm < marginMm || geometry == DartHit.MISS) read else geometry
+    /** Distance (mm) to the nearest wire between two numbers; infinite inside the bull, where there are none. */
+    fun sectorDistanceMm(p: Point): Double {
+        val r = hypot(p.x, p.y)
+        if (r <= BoardGeometry.OUTER_BULL_RADIUS) return Double.POSITIVE_INFINITY
+        val offset = (toDegrees(atan2(p.x, p.y)) + 360.0 + 9.0) % 18.0
+        return r * sin(toRadians(min(offset, 18.0 - offset)))
+    }
+
+    /**
+     * The geometric hit, except for what the tip is close to: within [marginMm] of a ring edge the read decides the ring, within [marginMm]
+     * of a wire between numbers it decides the number, and a geometric Miss is always replaced by the read.
+     */
+    fun hybrid(geometry: DartHit, read: DartHit, tip: Point, marginMm: Double): DartHit {
+        if (geometry == DartHit.MISS) return read
+        val ring = ringDistanceMm(tip) < marginMm
+        val sector = sectorDistanceMm(tip) < marginMm
+        if (!ring && !sector) return geometry
+        if (geometry.isBull || read.isBull || read == DartHit.MISS) return if (ring) read else geometry
+        return DartHit(if (sector) read.base else geometry.base, if (ring) read.multiplier else geometry.multiplier)
+    }
 
     /** The margin that follows the corner uncertainty: about 1.3 times the corner error expected in mm. */
     fun marginFor(cornerErrorMm: Double, max: Double = 6.0): Double = (1.3 * cornerErrorMm).coerceIn(0.0, max)

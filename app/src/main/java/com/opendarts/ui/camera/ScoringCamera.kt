@@ -70,7 +70,7 @@ class ScoringCamera(
     /** SectionNet reads each new dart from the before and after pictures; what it does with that is [sectionMode]. [sectionLog] gets one line per dart and per correction. */
     private val sectionNet: SectionNet? = null,
     @Volatile var sectionMode: SectionMode = SectionMode.OFF,
-    @Volatile var sectionMarginMm: Double = 3.0,
+    @Volatile var sectionMarginMm: Double = 2.0,
     private val sectionLog: ((String) -> Unit)? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
@@ -317,7 +317,7 @@ class ScoringCamera(
         val time = "ms=${spent.totalMs} (warp ${spent.warpMs}, net ${spent.netMs}, decode ${spent.decodeMs}) ${(sectionNet as? TfliteSectionNet)?.backend ?: "?"}"
         if (reading == null) { sectionLog?.invoke("dart yolo=${event.hit} section=none $time"); return event }
         val wire = SectionRead.wireDistanceMm(event.board)
-        val hybrid = SectionRead.hybrid(event.hit, reading.read, wire, sectionMarginMm)
+        val hybrid = SectionRead.hybrid(event.hit, reading.read, event.board, sectionMarginMm)
         sectionLog?.invoke("dart yolo=${event.hit} section=${reading.read} hybrid=$hybrid mode=${mode.name} wire=${"%.1f".format(wire)}mm margin=${sectionMarginMm}mm strength=${"%.2f".format(reading.strength)} tip=(${"%.1f".format(event.board.x)},${"%.1f".format(event.board.y)}) $time")
         return if (mode == SectionMode.HYBRID && hybrid != event.hit) event.copy(hit = hybrid) else event
     }

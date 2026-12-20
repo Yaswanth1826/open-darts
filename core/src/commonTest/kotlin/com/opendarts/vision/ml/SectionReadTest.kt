@@ -32,13 +32,17 @@ class SectionReadTest {
         assertEquals(0.0, SectionRead.wireDistanceMm(onWire), 1e-6)
     }
 
-    @Test fun theHybridKeepsGeometryAwayFromWiresAndTheReadNearThem() {
-        val geometry = DartHit.treble(20)
-        val read = DartHit.single(20)
-        assertEquals(read, SectionRead.hybrid(geometry, read, 1.0, 3.0))
-        assertEquals(geometry, SectionRead.hybrid(geometry, read, 5.0, 3.0))
-        assertEquals(geometry, SectionRead.hybrid(geometry, read, 3.0, 3.0))
-        assertEquals(read, SectionRead.hybrid(DartHit.MISS, read, 12.0, 3.0))
+    @Test fun theHybridChangesOnlyWhatTheTipIsCloseTo() {
+        val nearTrebleEdge = Point(0.0, BoardGeometry.SEEN_TREBLE_INNER_RADIUS + 1.0)
+        assertEquals(DartHit.single(20), SectionRead.hybrid(DartHit.treble(20), DartHit.single(20), nearTrebleEdge, 3.0))
+        assertEquals(DartHit.treble(20), SectionRead.hybrid(DartHit.treble(20), DartHit.single(20), Point(0.0, 66.0), 3.0))
+        // 1.2 mm inside the double edge and 2.9 mm from the wire to the 10: with a 2 mm margin only the ring is the read's to decide.
+        val dartD6 = Point(167.2, -23.0)
+        assertEquals(DartHit.double(6), SectionRead.hybrid(DartHit.double(6), DartHit.double(10), dartD6, 2.0))
+        assertEquals(DartHit.single(6), SectionRead.hybrid(DartHit.double(6), DartHit.single(10), dartD6, 2.0))
+        val onWire = Point(100.0 * kotlin.math.sin(toRadians(9.0)), 100.0 * kotlin.math.cos(toRadians(9.0)))
+        assertEquals(DartHit.single(1), SectionRead.hybrid(DartHit.single(20), DartHit.single(1), onWire, 3.0))
+        assertEquals(DartHit.single(20), SectionRead.hybrid(DartHit.MISS, DartHit.single(20), Point(0.0, 182.0), 3.0))
     }
 
     @Test fun theMarginFollowsTheCornerError() {
