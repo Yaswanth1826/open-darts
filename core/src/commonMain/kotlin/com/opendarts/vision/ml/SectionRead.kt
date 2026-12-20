@@ -64,7 +64,17 @@ object SectionRead {
         val sector = sectorDistanceMm(tip) < marginMm
         if (!ring && !sector) return geometry
         if (geometry.isBull || read.isBull || read == DartHit.MISS) return if (ring) read else geometry
-        return DartHit(if (sector) read.base else geometry.base, if (ring) read.multiplier else geometry.multiplier)
+        return DartHit(if (sector && neighbours(geometry.base, read.base)) read.base else geometry.base, if (ring) read.multiplier else geometry.multiplier)
+    }
+
+    /** A tip next to a wire can only belong to the two numbers either side of it, so a read of a number further away is a mistake. */
+    private fun neighbours(a: Int, b: Int): Boolean {
+        val order = BoardGeometry.SEGMENT_ORDER
+        val i = order.indexOf(a)
+        val j = order.indexOf(b)
+        if (i < 0 || j < 0) return false
+        val gap = abs(i - j)
+        return min(gap, order.size - gap) <= 1
     }
 
     /** The margin that follows the corner uncertainty: about 1.3 times the corner error expected in mm. */

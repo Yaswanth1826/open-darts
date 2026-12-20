@@ -43,6 +43,8 @@ class SectionReadTest {
         val onWire = Point(100.0 * kotlin.math.sin(toRadians(9.0)), 100.0 * kotlin.math.cos(toRadians(9.0)))
         assertEquals(DartHit.single(1), SectionRead.hybrid(DartHit.single(20), DartHit.single(1), onWire, 3.0))
         assertEquals(DartHit.single(20), SectionRead.hybrid(DartHit.MISS, DartHit.single(20), Point(0.0, 182.0), 3.0))
+        val near = Point(-8.8, -45.1)
+        assertEquals(DartHit.single(19), SectionRead.hybrid(DartHit.single(19), DartHit.single(5), near, 2.0))
     }
 
     @Test fun theMarginFollowsTheCornerError() {
