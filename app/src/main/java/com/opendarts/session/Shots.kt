@@ -46,6 +46,8 @@ data class ShotDetail(
     /** Points and darts in the first nine darts of every leg. */
     val first9Points: Int = 0,
     val first9Darts: Int = 0,
+    /** The biggest visit that finished a leg (the score checked out from), or 0. */
+    val bestCheckout: Int = 0,
 ) {
     companion object {
         fun of(game: DartGame<*>): List<ShotDetail> {
@@ -55,6 +57,7 @@ data class ShotDetail(
             val doubles = List(game.players.size) { sortedMapOf<Int, IntArray>() }
             val first9Points = IntArray(game.players.size)
             val first9Darts = IntArray(game.players.size)
+            val bestCheckout = IntArray(game.players.size)
             fun tried(player: Int, double: Int, hit: Boolean) {
                 val counts = doubles[player].getOrPut(double) { IntArray(2) }
                 counts[0]++
@@ -68,6 +71,7 @@ data class ShotDetail(
                 for (dart in game.trail) {
                     val before = dart.before.players[dart.player]
                     val after = dart.after.players[dart.player]
+                    if (after.checkoutHits > before.checkoutHits) bestCheckout[dart.player] = maxOf(bestCheckout[dart.player], after.turnStart)
                     val double = doubleFor(before.remaining)
                     if (before.isIn && double != null) tried(dart.player, double, after.checkoutHits > before.checkoutHits)
                     val leg = dart.before.legsPlayed
@@ -79,7 +83,7 @@ data class ShotDetail(
                 }
             }
             return game.players.indices.map { i ->
-                ShotDetail(shots[i].toString(), doubles[i].entries.joinToString(".") { (d, c) -> "$d-${c[0]}-${c[1]}" }, first9Points[i], first9Darts[i])
+                ShotDetail(shots[i].toString(), doubles[i].entries.joinToString(".") { (d, c) -> "$d-${c[0]}-${c[1]}" }, first9Points[i], first9Darts[i], bestCheckout[i])
             }
         }
 

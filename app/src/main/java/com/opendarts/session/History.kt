@@ -76,6 +76,7 @@ data class PlayerStats(
     val oneEighties: Int,
     val finishingDarts: Int,
     val checkoutHits: Int,
+    val bestCheckout: Int = 0,
 ) {
     /** Three-dart X01 average over all darts, so a long game counts for more than a short one. */
     val average: Double get() = if (darts == 0) 0.0 else points * 3.0 / darts
@@ -93,6 +94,7 @@ fun List<MatchRecord>.playerStats(): List<PlayerStats> {
             darts = x01.sumOf { it.darts }, points = x01.sumOf { it.points }, bestVisit = x01.maxOfOrNull { it.bestVisit } ?: 0,
             hundredPlus = x01.sumOf { it.hundredPlus }, oneFortyPlus = x01.sumOf { it.oneFortyPlus }, oneEighties = x01.sumOf { it.oneEighties },
             finishingDarts = x01.sumOf { it.finishingDarts }, checkoutHits = x01.sumOf { it.checkoutHits },
+            bestCheckout = x01.maxOfOrNull { it.detail.bestCheckout } ?: 0,
         )
     }.sortedByDescending { it.games }
 }
@@ -146,7 +148,7 @@ object HistoryCodec {
 
     fun encode(r: MatchRecord): String {
         val players = r.players.joinToString(";") { p ->
-            listOf(enc(p.name), p.won, p.darts, p.points, p.bestVisit, p.hundredPlus, p.oneFortyPlus, p.oneEighties, p.finishingDarts, p.checkoutHits, p.legs, p.sets, p.bot, p.detail.shots, p.detail.doubles, p.detail.first9Points, p.detail.first9Darts).joinToString(",")
+            listOf(enc(p.name), p.won, p.darts, p.points, p.bestVisit, p.hundredPlus, p.oneFortyPlus, p.oneEighties, p.finishingDarts, p.checkoutHits, p.legs, p.sets, p.bot, p.detail.shots, p.detail.doubles, p.detail.first9Points, p.detail.first9Darts, p.detail.bestCheckout).joinToString(",")
         }
         return listOf(r.id.toString(), r.kind.name, enc(r.title), r.input.name, r.rounds.toString(), players, r.finished.toString()).joinToString("|")
     }
@@ -156,7 +158,7 @@ object HistoryCodec {
         val players = f[5].split(';').filter { it.isNotEmpty() }.map { text ->
             val p = text.split(',')
             MatchPlayer(dec(p[0]), p[1].toBoolean(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toInt(), p[8].toInt(), p[9].toInt(), p[10].toInt(), p[11].toInt(), p.getOrNull(12).toBoolean(),
-                detail = ShotDetail(p.getOrNull(13).orEmpty(), p.getOrNull(14).orEmpty(), p.getOrNull(15)?.toIntOrNull() ?: 0, p.getOrNull(16)?.toIntOrNull() ?: 0))
+                detail = ShotDetail(p.getOrNull(13).orEmpty(), p.getOrNull(14).orEmpty(), p.getOrNull(15)?.toIntOrNull() ?: 0, p.getOrNull(16)?.toIntOrNull() ?: 0, p.getOrNull(17)?.toIntOrNull() ?: 0))
         }
         MatchRecord(f[0].toLong(), GameKind.valueOf(f[1]), dec(f[2]), InputMode.valueOf(f[3]),         f[4].toInt(), players, f.getOrNull(6) != "false")
     }.getOrNull()

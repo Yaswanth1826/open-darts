@@ -38,6 +38,14 @@ class AdvancedStatsTest {
         assertEquals(1 to 40, bo.first9Darts to bo.first9Points)
     }
 
+    @Test fun theBiggestCheckoutIsTheVisitThatFinishedALeg() {
+        val g = game(X01Config(100, InOut.STRAIGHT, InOut.DOUBLE))
+        g.throwDart(DartHit.treble(20)); g.throwDart(DartHit.double(20))
+        val (ann, bo) = ShotDetail.of(g)
+        assertEquals(100, ann.bestCheckout)
+        assertEquals(0, bo.bestCheckout)
+    }
+
     @Test fun onlyTheFirstNineDartsOfALegCount() {
         val g = game(X01Config(501))
         repeat(4) { visit ->
