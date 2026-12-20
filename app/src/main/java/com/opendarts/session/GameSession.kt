@@ -477,10 +477,10 @@ class GameSession : ViewModel() {
     /** PREVIOUS / BACK: at the start of a turn, returns to the previous player's darts so they can be corrected. */
     fun goBack() {
         val g = game ?: return
-        if (bullOff != null || g.isFinished || g.currentPlayer.isBot) return
+        if (bullOff != null || g.isFinished) return
         val count = g.players.size
         val refusal = when {
-            g.turnHits.isNotEmpty() -> "Back only works before the first dart of a turn"
+            g.turnHits.isNotEmpty() && !g.currentPlayer.isBot -> "Back only works before the first dart of a turn"
             !g.canGoBack() -> "Already at the first turn"
             g.players[(g.currentPlayerIndex + count - 1) % count].isBot -> "The computer's turn cannot be changed"
             else -> null

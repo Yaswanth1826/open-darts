@@ -193,7 +193,8 @@ fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onPrevious: (
     val current = game.currentPlayerIndex
     val next = (current + 1) % count
     val previous = (current + count - 1) % count
-    val canBack = game.turnHits.isEmpty() && game.canGoBack() && !game.players[previous].isBot
+    // A bot plays on its own, so going back stays possible while it throws: its darts are simply discarded.
+    val canBack = (game.turnHits.isEmpty() || game.players[current].isBot) && game.canGoBack() && !game.players[previous].isBot
     val active = !game.isFinished
     // With two players the previous and the next player are the same person: the name is shown once, on NEXT, and BACK is a plain button.
     val sameAsNext = previous == next
