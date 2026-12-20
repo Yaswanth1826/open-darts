@@ -1,0 +1,60 @@
+package com.opendarts.vision.ml
+
+import com.opendarts.game.model.DartHit
+import com.opendarts.game.model.Multiplier
+import com.opendarts.geometry.BoardGeometry
+import com.opendarts.geometry.Point
+import com.opendarts.util.toDegrees
+import com.opendarts.util.toRadians
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * What SectionNet reads and how it is combined with the geometric score (port of `training/sections.py`).
+ * A section class is 0 = off the board, 1 = double bull, 2 = single bull, else 3 + 4 * sector + ring, where sector 0 is the 20
+ * and counts clockwise, and ring is 0 inner single, 1 treble, 2 outer single, 3 double.
+ */
+object SectionRead {
+    const val CLASSES = 83
+
+    fun hitOf(cls: Int): DartHit {
+        require(cls in 0 until CLASSES) { "section class $cls out of range" }
+        if (cls == 0) return DartHit.MISS
+        if (cls == 1) return DartHit.INNER_BULL
+        if (cls == 2) return DartHit.OUTER_BULL
+        val number = BoardGeometry.SEGMENT_ORDER[(cls - 3) / 4]
+        val multiplier = when ((cls - 3) % 4) {
+            1 -> Multiplier.TRIPLE
+            3 -> Multiplier.DOUBLE
+            else -> Multiplier.SINGLE
+        }
+        return DartHit(number, multiplier)
+    }
+
+    /** How far (mm) the point is from the nearest wire or ring edge as seen in the picture: the room the geometric score has before a small corner error flips it. */
+    fun wireDistanceMm(p: Point): Double {
+        val r = hypot(p.x, p.y)
+        val rings = EDGES.minOf { abs(r - it) }
+        if (r <= BoardGeometry.OUTER_BULL_RADIUS) return rings
+        val offset = (toDegrees(atan2(p.x, p.y)) + 360.0 + 9.0) % 18.0
+        val wire = r * sin(toRadians(min(offset, 18.0 - offset)))
+        return min(rings, wire)
+    }
+
+    /** The geometric hit unless the tip is within [marginMm] of a wire, where the hit read from the picture decides. */
+    fun hybrid(geometry: DartHit, read: DartHit, wireMm: Double, marginMm: Double): DartHit =
+        if (wireMm < marginMm) read else geometry
+
+    /** The margin that follows the corner uncertainty: about 1.3 times the corner error expected in mm. */
+    fun marginFor(cornerErrorMm: Double, max: Double = 6.0): Double = (1.3 * cornerErrorMm).coerceIn(0.0, max)
+
+    private val EDGES = doubleArrayOf(
+        BoardGeometry.INNER_BULL_RADIUS, BoardGeometry.OUTER_BULL_RADIUS,
+        BoardGeometry.SEEN_TREBLE_INNER_RADIUS, BoardGeometry.SEEN_TREBLE_OUTER_RADIUS,
+        BoardGeometry.DOUBLE_INNER_RADIUS, BoardGeometry.DOUBLE_OUTER_RADIUS,
+    )
+
+}
