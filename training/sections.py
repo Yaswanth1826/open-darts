@@ -78,6 +78,22 @@ def score_of(x, y):
     return name_of(int(class_of_mm(x, y)))
 
 
+def wire_distance_mm(x, y):
+    """How far (mm) the position is from the nearest wire or ring edge: the room geometry has before a small corner error flips the score."""
+    r = float(np.hypot(x, y))
+    rings = min(abs(r - edge) for edge in (DB_MM, SB_MM, TREBLE_MM[0], TREBLE_MM[1], DOUBLE_MM, BOARD_MM))
+    if r <= SB_MM:
+        return rings
+    offset = (math.degrees(math.atan2(x, -y)) + 9) % 18  # degrees from the previous wire
+    wire = r * math.sin(math.radians(min(offset, 18 - offset)))
+    return min(rings, wire)
+
+
+def hybrid_score(geometry, read, wire_mm, margin_mm):
+    """The geometric score unless the tip is within margin_mm of a wire; there the score read from the picture decides."""
+    return read if wire_mm < margin_mm else geometry
+
+
 def flatten(photo, est_corners, size):
     """The photo drawn square-on with the board at `est_corners`; returns (view, photo->view matrix)."""
     h = to_view_matrix(est_corners, size)

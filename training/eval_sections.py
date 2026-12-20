@@ -55,10 +55,10 @@ def run(net, datasets, size, threshold, batch, looks=1):
                     continue
                 used.add(best)
                 mm = sections.view_to_mm([px, py], size // 2)
-                rows.append((meta["new_truth"][best], read_name(ring, sector), sections.score_of(*mm), best_d, meta["moved_px"]))
+                rows.append((meta["new_truth"][best], read_name(ring, sector), sections.score_of(*mm), best_d, meta["moved_px"], sections.wire_distance_mm(*mm)))
             for i in range(len(truth)):
                 if i not in used:
-                    rows.append((meta["new_truth"][i], None, None, None, meta["moved_px"]))
+                    rows.append((meta["new_truth"][i], None, None, None, meta["moved_px"], None))
             if not truth:
                 empty += 1
                 phantom_pairs += fps > 0
@@ -97,6 +97,11 @@ def main():
           % (100 * len(geom_right) / max(1, len(found)), phantoms, empty, phantom_pairs))
 
     print("tip error median %.1f mm, 90th percentile %.1f mm" % tuple(np.percentile([r[3] for r in found], [50, 90])))
+    print("\nhybrid (geometry, except the picture decides within M mm of a wire), right of found:")
+    for margin in (0, 1, 2, 3, 4, 6, 8, 12, 99):
+        ok = sum(r[0] == sections.hybrid_score(r[2], r[1], r[5], margin) for r in found)
+        print("  M=%-3d %.1f%%" % (margin, 100 * ok / max(1, len(found))), end="")
+    print()
     print("\nby true ring (found / right-of-found / missed):")
     for ring in ("S", "D", "T", "SB", "DB"):
         group = [r for r in rows if ring_of(r[0]) == ring]
