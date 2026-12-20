@@ -89,9 +89,11 @@ class PairDataset(Dataset):
 
     def read(self, path):
         for root in self.roots:
-            img = cv2.imread(os.path.join(root, path.replace("\\", "/")), cv2.IMREAD_COLOR)
-            if img is not None:
-                return img
+            full = os.path.join(root, path.replace("\\", "/"))
+            if os.path.isfile(full):  # cv2 warns loudly on every miss, so only open files that exist
+                img = cv2.imread(full, cv2.IMREAD_COLOR)
+                if img is not None:
+                    return img
         raise FileNotFoundError(path)
 
     def sampling_weights(self, own=3.0, bull=4.0, double=2.0):
