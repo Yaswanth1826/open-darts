@@ -74,12 +74,13 @@ def side_view(photo, corners, darts, pose):
 
 
 class PairDataset(Dataset):
-    def __init__(self, manifest, root=".", size=384, train=True, jitter_mm=2.0, seed=0, limit=None, oblique_rate=0.8, moved_rate=0.3):
+    def __init__(self, manifest, root=".", size=384, train=True, jitter_mm=2.0, seed=0, limit=None, oblique_rate=0.8, moved_rate=0.3, empty_rate=0.0):
         self.samples = [json.loads(line) for line in open(manifest)]
         if limit:
             step = max(1, len(self.samples) // limit)
             self.samples = self.samples[::step][:limit]
-        self.root, self.size, self.train, self.jitter_mm, self.seed = root, size, train, jitter_mm, seed
+        self.roots = root.split(",")  # photos may live in several folders (several Kaggle datasets)
+        self.size, self.train, self.jitter_mm, self.seed, self.empty_rate = size, train, jitter_mm, seed, empty_rate
         self.oblique_rate, self.moved_rate = oblique_rate, moved_rate  # DeepDarts pictures: share seen from the side, share where the camera moved between the two
         self.out = size // 2
 
@@ -87,10 +88,25 @@ class PairDataset(Dataset):
         return len(self.samples)
 
     def read(self, path):
-        img = cv2.imread(os.path.join(self.root, path.replace("\\", "/")), cv2.IMREAD_COLOR)
-        if img is None:
-            raise FileNotFoundError(path)
-        return img
+        for root in self.roots:
+            img = cv2.imread(os.path.join(root, path.replace("\\", "/")), cv2.IMREAD_COLOR)
+            if img is not None:
+                return img
+        raise FileNotFoundError(path)
+
+    def sampling_weights(self, own=3.0, bull=4.0, double=2.0):
+        """Per-sample weights for a WeightedRandomSampler: own photos count more than the public ones (they are the camera
+        and board the app meets), and throws into the bulls (very few) and the doubles count more again."""
+        weights = []
+        for s in self.samples:
+            w = own if "Screenshots" in s["after"]["photo"] else 1.0
+            names = s.get("new_scores", [])
+            if any(n in ("SB", "DB") for n in names):
+                w *= bull
+            elif any(n.startswith("D") for n in names):
+                w *= double
+            weights.append(w)
+        return weights
 
     def side(self, side, pose):
         photo, corners, darts = self.read(side["photo"]), np.float32(side["corners"]), np.float64(side["darts"]).reshape(-1, 2)
@@ -103,6 +119,8 @@ class PairDataset(Dataset):
     def __getitem__(self, index):
         s = self.samples[index]
         rng = np.random.RandomState(None if self.train else self.seed * 100003 + index)
+        if self.train and self.empty_rate and s["kind"] != "same" and rng.rand() < self.empty_rate:
+            s = dict(s, kind="same", new=[], new_scores=[], moved_px=0.0)  # nothing was thrown: teaches the model not to invent darts
         size, out = self.size, self.out
         gain = rng.uniform(0.75, 1.25) if self.train else 1.0
         bias = rng.uniform(-0.08, 0.08) if self.train else 0.0

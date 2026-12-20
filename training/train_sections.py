@@ -45,6 +45,11 @@ HARD_RINGS = (1, 2, 6)  # double bull, single bull, double: rare and small, so a
 def loss_fn(out, ring, sector, heat, ring_w):
     out = out.float()
     near_dart = 1 + 4 * (heat[:, 1] > 0.05).float()  # the section is read at the tip, so count it more there
+    # pixels next to a wire (the label changes within 2 px) are where neighbouring numbers get mixed up
+    s = sector.float()
+    s = torch.where(sector == IGNORE, torch.full_like(s, -1.0), s)[:, None]
+    wire = ((F.max_pool2d(s, 5, 1, 2) != -F.max_pool2d(-s, 5, 1, 2))[:, 0]).float()
+    near_dart = near_dart * (1 + 2 * wire)
     l_ring = (F.cross_entropy(out[:, :RING_CLASSES], ring, weight=ring_w, reduction="none") * near_dart).mean()
     valid = (sector != IGNORE).float()
     l_sector = (F.cross_entropy(out[:, RING_CLASSES:NEW_HEAT], sector, ignore_index=IGNORE, reduction="none") * near_dart).sum() / valid.sum().clamp(min=1.0)
@@ -118,6 +123,8 @@ def main():
     parser.add_argument("--lr", type=float, default=2e-3)
     parser.add_argument("--jitter", type=float, default=2.0, help="mm of corner drift added to training inputs")
     parser.add_argument("--val-jitter", type=float, default=3.0)
+    parser.add_argument("--empty-rate", type=float, default=0.2, help="share of training pairs turned into 'nothing thrown' pairs (fewer phantoms)")
+    parser.add_argument("--epoch-size", type=int, default=0, help="pairs per epoch, drawn with weights (own photos, bulls and doubles count more); 0 = every pair once")
     parser.add_argument("--limit", type=int, default=None, help="use only this many train pairs (smoke test)")
     parser.add_argument("--val-limit", type=int, default=None)
     parser.add_argument("--resume", default=None)
@@ -126,10 +133,14 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     device = torch.device(args.device)
 
-    train = PairDataset(args.train, args.root, args.size, True, args.jitter, limit=args.limit)
+    train = PairDataset(args.train, args.root, args.size, True, args.jitter, limit=args.limit, moved_rate=0.4, empty_rate=args.empty_rate)
     val_exact = PairDataset(args.val, args.root, args.size, False, 0.0, limit=args.val_limit)
     val_drift = PairDataset(args.val, args.root, args.size, False, args.val_jitter, seed=1, limit=args.val_limit)
-    loader = DataLoader(train, args.batch, shuffle=True, num_workers=args.workers, collate_fn=collate, drop_last=True, persistent_workers=args.workers > 0)
+    if args.epoch_size:
+        sampler = torch.utils.data.WeightedRandomSampler(train.sampling_weights(), args.epoch_size, replacement=True)
+        loader = DataLoader(train, args.batch, sampler=sampler, num_workers=args.workers, collate_fn=collate, drop_last=True, persistent_workers=args.workers > 0)
+    else:
+        loader = DataLoader(train, args.batch, shuffle=True, num_workers=args.workers, collate_fn=collate, drop_last=True, persistent_workers=args.workers > 0)
     val_loaders = [(tag, DataLoader(d, args.batch, num_workers=args.workers, collate_fn=collate))
                    for tag, d in (("exact", val_exact), ("drift %.0fmm" % args.val_jitter, val_drift))]
 

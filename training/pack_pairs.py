@@ -11,11 +11,20 @@ import sys
 import zipfile
 
 folder, target = sys.argv[1], sys.argv[2]
-photos = set()
-for split in ("train", "val"):
-    for line in open(os.path.join(folder, split + ".jsonl")):
-        s = json.loads(line)
-        photos.update((s["after"]["photo"], s["before"]["photo"]))
+
+
+def used(folder):
+    photos = set()
+    for split in ("train", "val"):
+        for line in open(os.path.join(folder, split + ".jsonl")):
+            s = json.loads(line)
+            photos.update((s["after"]["photo"], s["before"]["photo"]))
+    return photos
+
+
+photos = used(folder)
+if len(sys.argv) > 3:  # a folder of manifests already uploaded: pack only the photos it does not have (an "extra" dataset)
+    photos -= used(sys.argv[3])
 
 with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
     for split in ("train", "val"):
