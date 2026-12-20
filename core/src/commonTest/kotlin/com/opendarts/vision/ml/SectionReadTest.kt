@@ -38,6 +38,7 @@ class SectionReadTest {
         assertEquals(read, SectionRead.hybrid(geometry, read, 1.0, 3.0))
         assertEquals(geometry, SectionRead.hybrid(geometry, read, 5.0, 3.0))
         assertEquals(geometry, SectionRead.hybrid(geometry, read, 3.0, 3.0))
+        assertEquals(read, SectionRead.hybrid(DartHit.MISS, read, 12.0, 3.0))
     }
 
     @Test fun theMarginFollowsTheCornerError() {

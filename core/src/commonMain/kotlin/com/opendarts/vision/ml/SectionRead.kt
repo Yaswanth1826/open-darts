@@ -49,7 +49,7 @@ object SectionRead {
 
     /** The geometric hit unless the tip is within [marginMm] of a wire, where the hit read from the picture decides. */
     fun hybrid(geometry: DartHit, read: DartHit, wireMm: Double, marginMm: Double): DartHit =
-        if (wireMm < marginMm) read else geometry
+        if (wireMm < marginMm || geometry == DartHit.MISS) read else geometry
 
     /** The margin that follows the corner uncertainty: about 1.3 times the corner error expected in mm. */
     fun marginFor(cornerErrorMm: Double, max: Double = 6.0): Double = (1.3 * cornerErrorMm).coerceIn(0.0, max)
