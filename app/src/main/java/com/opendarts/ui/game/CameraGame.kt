@@ -105,6 +105,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var model by remember { mutableStateOf(TfliteDartNet.chosen(context)) }
     val sectionPresent = remember { TfliteSectionNet.present(context) }
     var sectionMode by remember { mutableStateOf(SectionMode.get(context)) }
+    var sectionMargin by remember { mutableStateOf(SectionMode.margin(context)) }
     val camera = remember(model, sectionMode) {
         ScoringCamera(
             store,
@@ -237,6 +238,15 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 SectionMode.set(context, next)
                 sectionMode = next
                 saved = "SectionNet: ${next.label}"
+            }
+        }
+        if (sectionPresent && (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            MenuItem("Hybrid margin: ${"%.0f".format(sectionMargin)} mm (tap to change)") {
+                val next = SectionMode.nextMargin(sectionMargin)
+                SectionMode.setMargin(context, next)
+                sectionMargin = next
+                camera.sectionMarginMm = next
+                saved = "Hybrid margin: ${"%.0f".format(next)} mm"
             }
         }
         MenuItem("Setup tips") { dismiss(); tips = true }

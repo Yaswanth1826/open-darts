@@ -124,5 +124,10 @@ enum class SectionMode(val label: String) {
 
         /** Millimetres from a wire within which the picture decides in hybrid mode. */
         fun margin(context: Context): Double = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(MARGIN, 0f).toDouble()
+        fun setMargin(context: Context, mm: Double) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat(MARGIN, mm.toFloat()).apply()
+
+        /** Margins the debug menu steps through. */
+        val MARGINS = listOf(0.0, 2.0, 4.0, 6.0, 8.0, 12.0)
+        fun nextMargin(mm: Double): Double = MARGINS.firstOrNull { it > mm + 1e-6 } ?: MARGINS.first()
     }
 }
