@@ -243,3 +243,24 @@ Two-look confirmation (a dart counts only after two consecutive looks): phantoms
 - Corner audit: on every `-4/-5` photo cal1-cal4 must sit on the same wire intersections as older photos (1 px is more than 1 mm at this oblique angle).
 - Check YOLOX `exp.py`/`TrainTransform`: `flip_prob` must be 0 (left/right corner classes would swap) and see how much degrees/shear/perspective is applied; mild tilt augmentation may help the new angle. Mosaic tip-size concern is unverified, test before changing.
 - Licences: DeepDarts licence still unverified (check wmcnally/deep-darts and IEEE DataPort). DartScribe is CC-BY-SA: attribution needed, and whether weights trained on it are a derivative is a legal question; safest is to drop DartScribe from the final shipped training run (own photos are the bulk).
+## Run 3 RESULT (checked 2026-12-21 10:10; supersedes the "run 3 in progress" notes above)
+- **What happened:** training and the final eval finished at about 21,366 s (about 22:55 on 20 Dec). The notebook then hung in the `nbconvert` step for hours, so the Kaggle UI/API kept saying RUNNING; the owner cancelled it (status CANCEL_ACKNOWLEDGED). **The output was saved anyway** and downloaded: `models\sectionnet3\section_best.pt` and `section_last.pt` (7.1 MB each, git-ignored, do not commit). Full log of that run saved at `C:\temp\run3log.txt` (may be gone). Lesson: when the log shows the checkpoint listing, the run is effectively done; download from `kaggle-list_notebook_session_output` (use `pageSize` 500 and the `next_page_token`; the `open-darts/.git` files come first, `section_out3/` is on the second page).
+- **Kaggle quota:** GPU used 93,588 s of 108,000 s (about 4 h left) until reset on 2026-12-26. Another full SectionNet run does not fit before then; YOLOX 5-epoch run is about 2.1 h and fits.
+- **Numbers from the run's own Holdout eval (epoch 18 = best, 448 input, 595 new darts, 383 empty pairs):**
+| | run 2 exact | run 3 exact | run 2 3 mm drift | run 3 3 mm drift |
+|---|---|---|---|---|
+| recall (darts found) | 88.4% | 89.9% | 84.4% | 85.2% |
+| precision | - | 91.9% | - | 92.7% |
+| right section of all darts | 79.3% | **86.7%** | 74.1% | **83.0%** |
+| read right (of found) | - | 96.4% | - | 97.4% |
+| geometry right (of found) | 98.9% | 98.9% | 81.5% | 83.2% |
+| phantoms per empty pair | 0.08-0.16 | 0.094 | - | 0.086 |
+| recall when camera moved | - | 86.9% | - | 80.8% |
+  Training loss at the end: ring 0.051, sector 0.101, heat 0.474. So run 3 is clearly better than run 2 as a reader on the OLD setup (Holdout). It has NOT been tested on the new board/new angle (`Training201226-4/-5`), which is the real problem; SectionNet returned `section=none` on about 45% of darts there with run 2. I have not re-run `eval_sections.py` locally on the run-3 checkpoint (the numbers above are from Kaggle's log; confirm locally: `$env:PYTHONPATH="training"; python training\eval_sections.py models\sectionnet3\section_best.pt --size 448 --jitter 0` and `--jitter 3`, `--looks 2`; check the script's size argument).
+
+**NEXT for the new session (do in this order):**
+1. Confirm the run-3 numbers locally with `eval_sections.py` (above).
+2. **Test run 3 on the new-angle photos** (`Screenshots\Training201226-4`, `-5`, all labelled by the owner now): build pairs for them and see how often it finds the dart and reads the section. If it still fails there, it is a data/angle problem, not a model-size problem. A hold-out of those sessions (split by session/time block) is the true test.
+3. If run 3 is good on the new angle: export to TFLite (PyTorch -> ONNX -> onnx2tf, `.venv-export`; input size is now **448**, so `TfliteSectionNet.kt` input size must change from 384; latency check on the phone, warp was 80-240 ms and 448 is heavier), put it in `app\src\main\assets`, rebuild, and have the owner play with Log only first. Only then consider Hybrid. Logscore tool: `C:\Users\YashwanthNimmala\.copilot\session-state\5f425740-ac8e-4695-8e4c-34303787d3d6\files\logscore.py`. If it is not good: keep Log only as the default and remove the Miss replacement.
+4. Retrain with today's photos as listed in the checklists above (YOLOX on `notebook51428baa29` fits the remaining quota; SectionNet continues from `models\sectionnet3\section_best.pt` after rebuilding pairs with `build_pairs.py`/`pack_pairs.py` including 20261220 photos, via a new `darts-sections-extra` version).
+5. Since then in the app (all committed locally on `feature/new-dart-detection`, not pushed): `91f8020` Stats figures in two rows (100+/140+/180s/Checkout, then Best visit/Best checkout); `54b22e7` Stats keeps player, kind, period, tab across rotation (`rememberSaveable`) and the landscape player picker drops its title and sizes the list to the screen height. Not tested on a device yet.
