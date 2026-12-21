@@ -267,3 +267,12 @@ Two-look confirmation (a dart counts only after two consecutive looks): phantoms
 ## Session 2026-12-21 (run 3 confirmed and tested on the new angle)
 - Local Holdout eval of `models\sectionnet3\section_best.pt` (checkpoint epoch 15, input 448) matches Kaggle: exact 90.3% found, 86.9% right of all (96.3% of found), phantoms 47/383; 3 mm drift 86.2% found, 83.5% right of all, best hybrid margin M=12 (97.7%). Run 3 is better than run 2 on the old setup.
 - **New angle (unseen sessions `Training201226-4/-5`, 385 new darts, 264 empty pairs; pairs in `models\pairs_new\train.jsonl`, built with `build_pairs.py` run from the repo root, evaluated with `eval_sections.py <ckpt> --val models\pairs_new\train.jsonl`):** run 3 finds only 59.0% of darts (run 2 59.7%), 87.7% read right of found, 51.7% right of all; geometry right 91.6% of found; hybrid never beats geometry at jitter 0 (M=0 best, 91.6%). Doubles found 46%, single bull 56%. Phantoms 31/264. Conclusion: it is a data/angle problem (never trained on this board/angle); **do not ship run 3 or enable Hybrid; keep Log only**. Next is retraining with these photos (items 3-4 above), holding out part of -4/-5 by session/time block.
+
+## Update 2026-12-21 (run 4 shipped)
+- YOLOX run 4 (Kaggle, 5 epochs from old checkpoint, 59,295 unique public + 10,992 own v3 photos) shipped as `app/src/main/assets/dartnet.tflite` (int8, 10.6 MB). Artefacts in `models/run4/` (not in git).
+- Own-photo eval (known corners): Holdout 97.2 -> 97.3, Holdout2 67.5 -> 81.5.
+- AnyDarts outside eval (349 real photos, `training/anydarts_to_photos.py` -> `eval_real.py`): old 60.6% -> run 4 64.6% (cold 65.0%); precision ~99%, recall 66% (cropped 800x800 frames, so only a rough guide). AnyDarts and ScoreLens `anyd_*` have no licence: eval only, never train/commit/redistribute.
+- CI now builds on `feature/**` pushes (`build-apk.yml`). Owner must push (no SSH key in the agent session).
+- Kaggle: notebook prefers `darts-public-unique`; quota resets 2026-12-26.
+- Licences open: DartScribe CC BY-SA 4.0 (credited in NOTICE.txt), DeepDarts unverified. Resolve before public release.
+- Next: phone test (Log only vs Hybrid), review 52 flagged photos (`models/audit_211226.json`), 10+ epoch run after quota reset (licence-clean), retrain SectionNet with new photos, more board/lighting variety.
