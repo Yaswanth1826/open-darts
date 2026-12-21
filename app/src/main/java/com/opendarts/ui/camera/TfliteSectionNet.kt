@@ -126,8 +126,10 @@ enum class SectionMode(val label: String) {
         fun margin(context: Context): Double = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(MARGIN, 0f).toDouble()
         fun setMargin(context: Context, mm: Double) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat(MARGIN, mm.toFloat()).apply()
 
-        /** Margins the debug menu steps through. */
-        val MARGINS = listOf(0.0, 2.0, 4.0, 6.0, 8.0, 12.0)
-        fun nextMargin(mm: Double): Double = MARGINS.firstOrNull { it > mm + 1e-6 } ?: MARGINS.first()
+        /** Margins the debug menu steps through; [AUTO] follows how much the corners have been moving. */
+        const val AUTO = -1.0
+        val MARGINS = listOf(0.0, 2.0, 4.0, 6.0, 8.0, 12.0, AUTO)
+        fun nextMargin(mm: Double): Double = MARGINS[(MARGINS.indexOfFirst { kotlin.math.abs(it - mm) < 1e-6 } + 1) % MARGINS.size]
+        fun marginLabel(mm: Double): String = if (mm < 0) "Auto" else "${"%.0f".format(mm)} mm"
     }
 }

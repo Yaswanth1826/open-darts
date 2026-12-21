@@ -241,12 +241,12 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             }
         }
         if (sectionPresent && (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            MenuItem("Hybrid margin: ${"%.0f".format(sectionMargin)} mm (tap to change)") {
+            MenuItem("Hybrid margin: ${SectionMode.marginLabel(sectionMargin)} (tap to change)") {
                 val next = SectionMode.nextMargin(sectionMargin)
                 SectionMode.setMargin(context, next)
                 sectionMargin = next
                 camera.sectionMarginMm = next
-                saved = "Hybrid margin: ${"%.0f".format(next)} mm"
+                saved = "Hybrid margin: ${SectionMode.marginLabel(next)}"
             }
         }
         MenuItem("Setup tips") { dismiss(); tips = true }

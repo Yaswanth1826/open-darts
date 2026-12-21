@@ -317,8 +317,9 @@ class ScoringCamera(
         val time = "ms=${spent.totalMs} (warp ${spent.warpMs}, net ${spent.netMs}, decode ${spent.decodeMs}) ${(sectionNet as? TfliteSectionNet)?.backend ?: "?"}"
         if (reading == null) { sectionLog?.invoke("dart yolo=${event.hit} section=none $time"); return event }
         val wire = SectionRead.wireDistanceMm(event.board)
-        val hybrid = SectionRead.hybrid(event.hit, reading.read, event.board, sectionMarginMm)
-        sectionLog?.invoke("dart yolo=${event.hit} section=${reading.read} hybrid=$hybrid mode=${mode.name} wire=${"%.1f".format(wire)}mm margin=${sectionMarginMm}mm strength=${"%.2f".format(reading.strength)} tip=(${"%.1f".format(event.board.x)},${"%.1f".format(event.board.y)}) $time")
+        val margin = if (sectionMarginMm < 0) tracker.cornerUncertaintyMm.coerceAtMost(AUTO_MARGIN_MAX_MM) else sectionMarginMm
+        val hybrid = SectionRead.hybrid(event.hit, reading.read, event.board, margin)
+        sectionLog?.invoke("dart yolo=${event.hit} section=${reading.read} hybrid=$hybrid mode=${mode.name} wire=${"%.1f".format(wire)}mm margin=${"%.1f".format(margin)}mm${if (sectionMarginMm < 0) " (auto)" else ""} strength=${"%.2f".format(reading.strength)} tip=(${"%.1f".format(event.board.x)},${"%.1f".format(event.board.y)}) $time")
         return if (mode == SectionMode.HYBRID && hybrid != event.hit) event.copy(hit = hybrid) else event
     }
 
@@ -398,5 +399,6 @@ class ScoringCamera(
         const val LOOK_INTERVAL_MS = 200L
         const val SAMPLE_MS = 6000L
         const val NOT_FOUND_LOOKS = 14
+        const val AUTO_MARGIN_MAX_MM = 12.0
     }
 }

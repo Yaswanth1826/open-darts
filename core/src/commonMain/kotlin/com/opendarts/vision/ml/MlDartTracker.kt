@@ -7,6 +7,9 @@ import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.TrackerState
 import kotlin.math.hypot
 
+private const val WOBBLE_DECAY = 0.95
+private const val MOVED_FLOOR_MM = 4.0
+
 data class MlTrackerConfig(
     /** A new dart must be seen in this many consecutive looks before it counts. */
     val confirmLooks: Int = 2,
@@ -125,6 +128,22 @@ class MlDartTracker(
     var handInWay = false
         private set
 
+    private var wobblePx = 0.0
+
+    /**
+     * How far the board position may be off right now, in mm on the board: the largest recent look-to-look shift of a corner
+     * (decaying), 1.3 times over, at the smallest pixel scale of the board. A knocked phone counts at least [MOVED_FLOOR_MM].
+     */
+    val cornerUncertaintyMm: Double
+        get() {
+            val fit = boardToPixel ?: return 0.0
+            val centre = fit.apply(Point(0.0, 0.0))
+            val pixelsPerMm = BoardGeometry.MODEL_CALIBRATION_POINTS.minOf { dist(fit.apply(it), centre) } / BoardGeometry.DOUBLE_OUTER_RADIUS
+            if (pixelsPerMm <= 0.0) return 0.0
+            val mm = 1.3 * wobblePx / pixelsPerMm
+            return if (cameraMoved) maxOf(mm, MOVED_FLOOR_MM) else mm
+        }
+
     /** The four calibration points (cal1..cal4) as last found, in frame pixels. */
     val cornerPixels: List<Point>? get() = corners
 
@@ -179,6 +198,8 @@ class MlDartTracker(
         calmLooks = if (handInWay) 0 else calmLooks + 1
         val found = detect(frame, corners)
         val cal = completeCorners(found.corners, boardToPixel) ?: return lostBoard()
+        val rawShift = corners?.let { prev -> cal.indices.maxOf { dist(cal[it], prev[it]) } } ?: 0.0
+        wobblePx = maxOf(rawShift, wobblePx * WOBBLE_DECAY)
         val smoothed = fit(cal, frame) ?: return lostBoard()
         lost = 0
         if (settling) return emptyList()

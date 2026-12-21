@@ -320,6 +320,18 @@ class MlDartTrackerTest {
     private fun handPass() { for (step in 0 until 4) tracker.process(handAt(step)) }
 
     @Test
+    fun cornerUncertaintyIsSmallWhenStillAndGrowsWhenTheCornersMoveThenFades() {
+        repeat(5) { look() }
+        assertTrue(tracker.cornerUncertaintyMm < 0.5)
+        moveCamera(6.0, 0.0, emptyList())
+        look()
+        val moved = tracker.cornerUncertaintyMm
+        assertTrue(moved > 2.0)
+        repeat(100) { look() }
+        assertTrue(tracker.cornerUncertaintyMm < 0.5)
+    }
+
+    @Test
     fun aSmallCameraNudgeDoesNotScoreTheDartsAgain() {
         val hit = DartHit(20, Multiplier.TRIPLE)
         visible = listOf(pixelOf(hit))
