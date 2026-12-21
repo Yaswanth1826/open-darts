@@ -89,11 +89,11 @@ class TfliteSectionNet private constructor(private val model: ByteBuffer, privat
 
         fun present(context: Context): Boolean = runCatching { context.assets.list("").orEmpty().contains(ASSET) }.getOrDefault(false)
 
-        fun loadOrNull(context: Context): TfliteSectionNet? = runCatching {
+        fun loadOrNull(context: Context, onError: (Throwable) -> Unit = {}): TfliteSectionNet? = runCatching {
             val bytes = context.assets.open(ASSET).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
             TfliteSectionNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context))
-        }.getOrNull()
+        }.onFailure(onError).getOrNull()
     }
 }
 

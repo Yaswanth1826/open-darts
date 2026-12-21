@@ -131,7 +131,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             modelName = model,
             zoomPass = DetectionOptions.zoomPass(context),
             farPass = DetectionOptions.farPass(context),
-            sectionNet = if (sectionPresent && sectionMode != SectionMode.OFF) TfliteSectionNet.loadOrNull(context) else null,
+            sectionNet = if (sectionPresent && sectionMode != SectionMode.OFF) TfliteSectionNet.loadOrNull(context) { SectionLog(context).write("SectionNet failed to load: $it") } else null,
             sectionMode = sectionMode,
             sectionMarginMm = SectionMode.margin(context),
             sectionLog = if (sectionPresent) SectionLog(context)::write else null,
