@@ -129,15 +129,18 @@ def main():
     parser.add_argument("--trust-model", action="store_true", help="also use photos that were not checked with label_photos.py")
     parser.add_argument("--boost", default="", help="comma-separated file-name prefixes (e.g. 20261215,20261218) of photos from a new board/setup that get --boost-flat flattened copies instead of --flat")
     parser.add_argument("--boost-flat", type=int, default=7)
+    parser.add_argument("--every", type=int, default=1, help="keep only every Nth photo (frames 200 ms apart are near duplicates); close-pair photos and --keep-all photos are always kept")
+    parser.add_argument("--keep-all", default="", help="comma-separated file-name prefixes of photos that --every never drops")
     args = parser.parse_args()
     boost = tuple(p for p in args.boost.split(",") if p)
+    keep_all = tuple(p for p in args.keep_all.split(",") if p)
     rng = np.random.RandomState(0)
 
     os.makedirs(os.path.join(args.out, "images"), exist_ok=True)
     os.makedirs(os.path.join(args.out, "labels"), exist_ok=True)
 
-    used = unchecked = excluded = skipped = close_photos = 0
-    for photo in photos_in(args.source):
+    used = unchecked = excluded = skipped = close_photos = thinned = 0
+    for index, photo in enumerate(photos_in(args.source)):
         stem = os.path.splitext(os.path.basename(photo))[0]
         meta = None
         if os.path.exists(labels_path(photo)):
@@ -159,6 +162,9 @@ def main():
         flat = args.boost_flat if boost and stem.startswith(boost) else args.flat
         samples += [(f"{stem}_flat{k}", flattened(img, corners, darts, rng, 0.0 if k == 0 else 0.012)) for k in range(flat)]
         gap = closest_pair_mm(corners, darts)
+        if index % args.every and not stem.startswith(keep_all or ("\0",)) and not (gap is not None and gap < args.close_mm):
+            thinned += 1
+            continue
         if args.close_repeat and gap is not None and gap < args.close_mm:
             samples += [(f"{stem}_close{k}", flattened(img, corners, darts, rng, 0.012)) for k in range(args.close_repeat)]
             close_photos += 1
@@ -171,7 +177,7 @@ def main():
                 f.write("\n".join(lines) + "\n")
             used += 1
     print(f"{used} training pictures written to {args.out}; {unchecked} photos not checked yet (run label_photos.py), "
-          f"{excluded} left out on purpose, {skipped} unusable (a corner cut off), {close_photos} close-pair photos repeated")
+          f"{excluded} left out on purpose, {skipped} unusable (a corner cut off), {close_photos} close-pair photos repeated, {thinned} near-duplicate photos dropped")
 
 
 if __name__ == "__main__":
