@@ -37,7 +37,15 @@ def scan(folder, workers=16):
 
 
 def manifest(rebuild=False):
-    """{'train': [...], 'val': [...]} of {'photo', 'corners'}; cached."""
+    """{'train': [...], 'val': [...]} of {'photo', 'corners'}; cached.
+
+    With the environment variable BOARD_PACK set to a folder made by pack_board_photos.py (unzipped), that pack is used and
+    its relative photo paths are resolved against the folder, so the same code runs on a cloud machine."""
+    pack = os.environ.get("BOARD_PACK")
+    if pack:
+        with open(os.path.join(pack, "manifest.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return {k: [{"photo": os.path.join(pack, e["photo"]), "corners": e["corners"]} for e in v] for k, v in data.items()}
     if os.path.exists(CACHE) and not rebuild:
         with open(CACHE, encoding="utf-8") as f:
             return json.load(f)
