@@ -276,3 +276,10 @@ Two-look confirmation (a dart counts only after two consecutive looks): phantoms
 - Kaggle: notebook prefers `darts-public-unique`; quota resets 2026-12-26.
 - Licences open: DartScribe CC BY-SA 4.0 (credited in NOTICE.txt), DeepDarts unverified. Resolve before public release.
 - Next: phone test (Log only vs Hybrid), review 52 flagged photos (`models/audit_211226.json`), 10+ epoch run after quota reset (licence-clean), retrain SectionNet with new photos, more board/lighting variety.
+
+
+## Update 2026-12-21 (SectionNet run 4 trained, not shipped)
+- Data: `models\pairs_v3` (67,440 train / 1,034 val pairs; own photos rebuilt from the original folders, zip `pairs_v3.zip`, Kaggle dataset `darts-sections-v3`). Run 4 = 4 epochs, lr 3e-4, resumed from run 3 (`sectionnet-run3` dataset). Weights in `models\sectionnet4` (local only).
+- Own holdout (700 darts): run 4 is mixed against run 3 (hybrid right-of-found 97.0% vs 97.5%; found when camera moved 90.2% vs 88.0%; treble/double read-right worse). **Run 3 stays in the app.**
+- Bigger rare-ring val: `training\build_rare_val.py` makes `models\pairs_v3_rare\val.jsonl` (own val + held-out DeepDarts sessions: 396 D, 275 T, 55 SB, 11 DB). Evaluation only, never leave this PC. Run 3 vs run 4: D read-right 78.6/76.1%, T 76.2/69.7%, SB 81.8/84.6%, DB 60/60% (13 darts). Run 3 is at least as good; the geometry alone beats the net on D/T on this public set.
+- Bottleneck is data: about 164 unique double-bull darts in training. Next: more real throws at DB/SB/doubles, expose sampler weights as flags in `train_sections.py`, retrain after the Kaggle quota resets on 2026-12-26.

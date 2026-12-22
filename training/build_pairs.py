@@ -61,14 +61,14 @@ def load_frames(folders):
     return frames
 
 
-def deepdarts_frames(folder, size=800):
+def deepdarts_frames(folder, size=800, test_only=False):
     """Frames from the DeepDarts dataset (labels.pkl + cropped_images/<size>/...): throw by throw, board already square-on.
     The first four points of `xy` are the corners (same order as ours), the rest the darts, as shares of the picture."""
     import pandas as pd
     labels = pd.read_pickle(os.path.join(folder, "labels.pkl"))
     frames = []
     for k, (name, rows) in enumerate(sorted(labels.groupby("img_folder"))):
-        if name in DEEPDARTS_TEST.get(name[:2], []):
+        if (name in DEEPDARTS_TEST.get(name[:2], [])) != test_only:  # test_only: just the sessions kept out of training
             continue
         number = lambda r: int(re.sub(r"\D", "", r) or 0)
         for i, row in enumerate(sorted(rows.itertuples(), key=lambda r: number(r.img_name))):
@@ -77,7 +77,7 @@ def deepdarts_frames(folder, size=800):
             if len(xy) < 4 or not os.path.exists(photo):
                 continue
             frames.append({"photo": os.path.relpath(photo), "t": k * 1e5 + i * 5.0, "corners": xy[:4].tolist(), "darts": xy[4:].tolist(),
-                           "reviewed": True, "split": "train", "synthetic": True})
+                           "reviewed": True, "split": "val" if test_only else "train", "synthetic": True})
     frames.sort(key=lambda f: f["t"])
     return frames
 
