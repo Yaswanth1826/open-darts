@@ -171,7 +171,7 @@ def draw_hand(img, target, ang, u, rng, gesture=None):
         _paint(img, m, skin * 0.92, rng, shade=0.4)
 
 
-def _dart_groups(img, from_mm, ppm, rng):
+def _dart_groups(img, from_mm, ppm, rng, records=None):
     """Darts as singles, tight clusters or one behind another; returns the list of tip pixels."""
     base = rng.uniform(0, 2 * np.pi)
     tips = []
@@ -194,19 +194,23 @@ def _dart_groups(img, from_mm, ppm, rng):
             p, ang = c, base + rng.normal(0, 0.2)
         tip = _to_px(from_mm, p[0], p[1])
         tips.append(tip)
+        if records is not None:
+            records.append((tip, ang))
         draw_dart(img, tip, ang, ppm, rng)
     return tips, base
 
 
-def occlude(img, from_mm, rng, hands=True, darts=True):
-    """Paint random hands / darts over img (BGR uint8, modified and returned)."""
+def occlude(img, from_mm, rng, hands=True, darts=True, records=None):
+    """Paint random hands / darts over img (BGR uint8, modified and returned).
+
+    `records` (a list) collects (tip pixel, flight angle in radians) of every dart drawn."""
     ppm, centre = _px_per_mm(from_mm)
     if not 0.3 < ppm < 6:
         return img
     kind = rng.choice(["both", "darts", "hand", "twohands"], p=[0.45, 0.2, 0.25, 0.1])
     tips = []
     if darts and kind in ("both", "darts"):
-        tips, base = _dart_groups(img, from_mm, ppm, rng)
+        tips, base = _dart_groups(img, from_mm, ppm, rng, records)
     if hands and kind in ("both", "hand", "twohands"):
         for h in range(2 if kind == "twohands" else 1):
             if tips and rng.random() < 0.75:
