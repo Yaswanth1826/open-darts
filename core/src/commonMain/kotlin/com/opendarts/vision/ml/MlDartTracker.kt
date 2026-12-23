@@ -86,7 +86,27 @@ class MlDartTracker(
         val since: Long = seenAt
     }
     /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. [best] is the highest score the network gave it. */
-    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f)
+    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f) {
+        private val boards = arrayListOf(board)
+        private val pixels = arrayListOf(pixel)
+
+        /** Another sighting: the tip is the median of the last few, so one jittery look cannot move a dart across a wire. */
+        fun see(newBoard: Point, newPixel: Point) {
+            boards += newBoard
+            pixels += newPixel
+            if (boards.size > 5) { boards.removeAt(0); pixels.removeAt(0) }
+            board = median(boards)
+            pixel = median(pixels)
+        }
+
+        private fun median(points: List<Point>): Point {
+            fun mid(values: List<Double>): Double {
+                val s = values.sorted()
+                return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+            }
+            return Point(mid(points.map { it.x }), mid(points.map { it.y }))
+        }
+    }
     /** A dart as read in one look: its place on the board and in the picture, and how sure the network was. */
     private data class Reading(val first: Point, val second: Point, val score: Float)
 
@@ -292,8 +312,7 @@ class MlDartTracker(
             val best = maxOf(score, candidate?.best ?: 0f)
             if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
-                candidate.board = board
-                candidate.pixel = pixel
+                candidate.see(board, pixel)
                 candidate.seen++
                 candidate.best = best
                 if (!holding && (candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel)))) confirmed += candidate else next += candidate
