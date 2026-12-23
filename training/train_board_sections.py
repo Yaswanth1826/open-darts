@@ -36,6 +36,15 @@ MAXN = 3.0
 R_MM = np.array([[SC, 0, RES / 2], [0, SC, RES / 2], [0, 0, 1.0]])
 
 
+def set_res(res):
+    """Switch the canonical board size (must run before the model and datasets are built; dataloader workers fork afterwards)."""
+    global RES, SC, HEAT, R_MM
+    RES = res
+    SC = RES / 360.0
+    HEAT = RES // 4
+    R_MM = np.array([[SC, 0, RES / 2], [0, SC, RES / 2], [0, 0, 1.0]])
+
+
 def noise_matrix(rng, strength=1.0):
     a = np.radians(rng.normal(0, 0.5 * strength))
     s = 1 + rng.normal(0, 0.01 * strength)
@@ -54,16 +63,22 @@ def heat_target(pts_rect):
 
 
 class Boards(Dataset):
-    def __init__(self, items, train, length=None, weights=None):
+    def __init__(self, items, train, length=None, weights=None, boost=None):
         self.items, self.train = items, train
+        self.res = RES  # spawned workers (Windows) re-import the module with the default size
         self.length = length or len(items)
         w = np.array([(weights or {}).get(it.get("src", "own"), 1.0) for it in items], float)
+        if boost:  # extra sampling weight for hard buckets, e.g. {"multi_close": 3}
+            import bsec_buckets
+            w *= np.array([boost.get(bsec_buckets.item_bucket(it), 1.0) for it in items])
         self.p = w / w.sum()
 
     def __len__(self):
         return self.length
 
     def __getitem__(self, i):
+        if RES != self.res:
+            set_res(self.res)
         rng = np.random.default_rng() if self.train else np.random.default_rng(i)
         it = self.items[int(rng.choice(len(self.items), p=self.p)) if self.train else i % len(self.items)]
         photo = cv2.imread(it["photo"], cv2.IMREAD_COLOR)
@@ -189,7 +204,13 @@ def main():
     ap.add_argument("--extra", default=None)
     ap.add_argument("--init", default=None)
     ap.add_argument("--val-n", type=int, default=400)
+    ap.add_argument("--res", type=int, default=RES, help="canonical board size in px (multiple of 32); the exporter needs the same value")
+    ap.add_argument("--count-w", type=float, default=0.3, help="weight of the per-section count loss")
+    ap.add_argument("--pos-w", type=float, default=1.5, help="positive weight of the section-presence loss")
+    ap.add_argument("--boost", default="", help="bucket sampling boosts, e.g. multi_close=3,same_section=3,multi_apart=1.5")
     a = ap.parse_args()
+    set_res(a.res)
+    boost = {k: float(v) for k, v in (p.split("=") for p in a.boost.split(",") if p)}
     os.makedirs(a.out, exist_ok=True)
     m = board_data.manifest_v2()
     tr = [dict(it, src="own") for k, v in m.items() if "val" not in k for it in v]
@@ -207,7 +228,7 @@ def main():
             tr += s_tr
             vsets[src] = Boards(te, False)
             weights[src] = n_own / max(len(s_tr), 1) * (2.5 if src == "dartscribe" else 1.0)
-    tds_ = Boards(tr, True, a.per_epoch, weights)
+    tds_ = Boards(tr, True, a.per_epoch, weights, boost)
     print("train", len(tr), "val", {k: len(v.items) for k, v in vsets.items()}, "weights", weights, flush=True)
     tl = DataLoader(tds_, a.bs, num_workers=a.workers, drop_last=True, persistent_workers=True)
     vls = {k: DataLoader(v, 64, num_workers=a.workers) for k, v in vsets.items()}
@@ -224,9 +245,9 @@ def main():
         for x, pres, cnt, heat in tl:
             x, pres, cnt, heat = x.to(dev), pres.to(dev), cnt.to(dev), heat.to(dev)
             lp, lc, lh = model(x)
-            pw = torch.tensor(1.5, device=dev)
+            pw = torch.tensor(a.pos_w, device=dev)
             loss = F.binary_cross_entropy_with_logits(lp, pres, pos_weight=pw, reduction="sum") / len(x)
-            loss = loss + F.smooth_l1_loss(lc, cnt, reduction="sum") / len(x) * 0.3
+            loss = loss + F.smooth_l1_loss(lc, cnt, reduction="sum") / len(x) * a.count_w
             loss = loss + 0.5 * F.binary_cross_entropy_with_logits(lh, heat, pos_weight=torch.tensor(20.0, device=dev), reduction="mean") * 10
             opt.zero_grad()
             loss.backward()

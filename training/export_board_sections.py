@@ -13,7 +13,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "yolox_darts"))
 sys.path.insert(0, here)
 from export_tflite import to_tflite  # noqa: E402
-from train_board_sections import BoardSections, RES  # noqa: E402
+from train_board_sections import BoardSections, set_res  # noqa: E402
 
 
 class Head(torch.nn.Module):
@@ -31,7 +31,10 @@ def main():
     parser.add_argument("ckpt")
     parser.add_argument("--out", default="boardsections.tflite")
     parser.add_argument("--work", default="export_bsec_work")
+    parser.add_argument("--res", type=int, default=384, help="input size the checkpoint was trained at")
     args = parser.parse_args()
+    set_res(args.res)
+    RES = args.res
     inner = BoardSections()
     inner.load_state_dict(torch.load(args.ckpt, map_location="cpu"))
     net = Head(inner).eval()
