@@ -1,6 +1,7 @@
 package com.opendarts.ui.camera
 
 import android.content.Context
+import com.opendarts.vision.ml.BoardCalibrator
 import com.opendarts.vision.ml.BoardNet
 import org.tensorflow.lite.Delegate
 import org.tensorflow.lite.Interpreter
@@ -87,13 +88,78 @@ class TfliteBoardNet private constructor(private val model: ByteBuffer, private 
     companion object {
         const val ASSET = "boardnet.tflite"
 
-        fun present(context: Context): Boolean = runCatching { context.assets.list("").orEmpty().contains(ASSET) }.getOrDefault(false)
+        fun present(context: Context, asset: String = ASSET): Boolean = runCatching { context.assets.list("").orEmpty().contains(asset) }.getOrDefault(false)
 
-        fun loadOrNull(context: Context, onError: (Throwable) -> Unit = {}): TfliteBoardNet? = runCatching {
-            val bytes = context.assets.open(ASSET).use { it.readBytes() }
+        fun loadOrNull(context: Context, asset: String = ASSET, onError: (Throwable) -> Unit = {}): TfliteBoardNet? = runCatching {
+            val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
             TfliteBoardNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context))
         }.onFailure(onError).getOrNull()
+    }
+}
+
+/**
+ * One network for the board and the darts (`assets/dartnet_joint.tflite`, see `training/export_dartnet.py`): per cell board x, y, on-board margin,
+ * tip heat, tip offset x, y. As a [BoardNet] it hands the first three channels to [BoardCalibrator]; [tips] reads the heat peaks of the same run.
+ */
+class JointNet(private val net: TfliteBoardNet) : BoardNet, AutoCloseable {
+    override val inputSize: Int = net.inputSize
+    private val grid = inputSize / 4
+    @Volatile private var full = FloatArray(0)
+
+    val backend: String get() = net.backend
+
+    override fun run(input: FloatArray): FloatArray {
+        val out = net.run(input)
+        full = out
+        val cells = grid * grid
+        return FloatArray(cells * 3).also { slim -> for (i in 0 until cells) { slim[i * 3] = out[i * 6]; slim[i * 3 + 1] = out[i * 6 + 1]; slim[i * 3 + 2] = out[i * 6 + 2] } }
+    }
+
+    /** Dart tips of the latest [run] as (x, y, score) in input pixels, strongest first: 3x3 peaks of the heat above [threshold]. */
+    fun tips(threshold: Float = TIP_THRESHOLD): List<Triple<Double, Double, Float>> {
+        val out = full
+        if (out.size < grid * grid * 6) return emptyList()
+        val found = ArrayList<Triple<Double, Double, Float>>()
+        for (y in 0 until grid) for (x in 0 until grid) {
+            val p = out[(y * grid + x) * 6 + 3]
+            if (p <= threshold) continue
+            var peak = true
+            loop@ for (dy in -1..1) for (dx in -1..1) {
+                val nx = x + dx; val ny = y + dy
+                if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= grid || ny >= grid) continue
+                if (out[(ny * grid + nx) * 6 + 3] > p) { peak = false; break@loop }
+            }
+            if (!peak) continue
+            val ox = out[(y * grid + x) * 6 + 4].coerceIn(-0.6f, 0.6f)
+            val oy = out[(y * grid + x) * 6 + 5].coerceIn(-0.6f, 0.6f)
+            found.add(Triple((x + 0.5 + ox) * 4, (y + 0.5 + oy) * 4, p))
+        }
+        return found.sortedByDescending { it.third }
+    }
+
+    override fun close() = net.close()
+
+    companion object {
+        const val ASSET = "dartnet_joint.tflite"
+        const val TIP_THRESHOLD = 0.4f
+
+        fun present(context: Context): Boolean = TfliteBoardNet.present(context, ASSET)
+        fun loadOrNull(context: Context, onError: (Throwable) -> Unit = {}): JointNet? = TfliteBoardNet.loadOrNull(context, ASSET, onError)?.let { JointNet(it) }
+    }
+}
+
+/** Where the darts come from: the YOLOX detector (with BoardNet or detector corners as set below), or DartNet, one network for the board and the tips. */
+enum class DartSource(val label: String) {
+    YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)");
+
+    companion object {
+        private const val PREFS = "opendarts_detector"
+        private const val KEY = "dart_source"
+
+        fun get(context: Context): DartSource = runCatching { valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: YOLOX.name) }.getOrDefault(YOLOX)
+        fun set(context: Context, source: DartSource) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, source.name).apply()
+        fun next(source: DartSource) = values()[(source.ordinal + 1) % values().size]
     }
 }
 

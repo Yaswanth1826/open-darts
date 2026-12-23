@@ -65,6 +65,8 @@ import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.SectionLog
 import com.opendarts.ui.camera.BoardCalMode
+import com.opendarts.ui.camera.DartSource
+import com.opendarts.ui.camera.JointNet
 import com.opendarts.ui.camera.SectionMode
 import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.camera.TfliteSectionNet
@@ -110,7 +112,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var sectionMargin by remember { mutableStateOf(SectionMode.margin(context)) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
     var boardCal by remember { mutableStateOf(BoardCalMode.get(context)) }
-    val camera = remember(model, sectionMode, boardCal) {
+    val jointPresent = remember { JointNet.present(context) }
+    var dartSource by remember { mutableStateOf(if (jointPresent) DartSource.get(context) else DartSource.YOLOX) }
+    val camera = remember(model, sectionMode, boardCal, dartSource) {
         ScoringCamera(
             store,
             onEvent = { event ->
@@ -129,7 +133,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             },
             onStatus = { status = it },
             capture = DebugCapture(context),
-            net = TfliteDartNet.loadOrNull(context, model),
+            net = if (dartSource == DartSource.YOLOX) TfliteDartNet.loadOrNull(context, model) else null,
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             modelName = model,
@@ -139,7 +143,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             sectionMode = sectionMode,
             sectionMarginMm = SectionMode.margin(context),
             sectionLog = if (sectionPresent) SectionLog(context)::write else null,
-            boardNet = if (boardNetPresent && boardCal == BoardCalMode.AUTO) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
+            boardNet = if (dartSource == DartSource.YOLOX && boardNetPresent && boardCal == BoardCalMode.AUTO) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
+            joint = if (dartSource == DartSource.DARTNET) JointNet.loadOrNull(context) { SectionLog(context).write("DartNet failed to load: $it") } else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -223,6 +228,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             MenuItem("Delete training photos") {
                 dismiss()
                 camera.deleteCollected { saved = "Training photos deleted" }
+            }
+        }
+        if (jointPresent) {
+            MenuItem("Dart source: ${dartSource.label} (tap to switch)") {
+                dismiss()
+                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
+                val next = DartSource.next(dartSource)
+                DartSource.set(context, next)
+                dartSource = next
+                saved = "Dart source: ${next.label}"
             }
         }
         if (models.size > 1) {

@@ -78,14 +78,18 @@ class ScoringCamera(
     private val sectionLog: ((String) -> Unit)? = null,
     /** When given, the board's corners come from BoardNet reading the picture (no calibration taps); the detector still finds the darts. */
     private val boardNet: BoardNet? = null,
+    /** DartNet: one network that gives the board and the dart tips; when given it replaces both the YOLOX detector ([net]) and [boardNet]. */
+    private val joint: JointNet? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
     private val boardCalibrator = boardNet?.let { BoardCalibrator(it) }
-    private val mlTracker = detector2?.let { d ->
-        MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
-            val found = d.detect(frame, hint)
+    private val jointCalibrator = joint?.let { BoardCalibrator(it) }
+    private val mlTracker: MlDartTracker? = when {
+        joint != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectJoint(frame, joint, jointCalibrator!!) })
+        detector2 != null -> MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
+            val found = detector2.detect(frame, hint)
             val look = boardCalibrator?.let { c ->
                 val started = System.currentTimeMillis()
                 runCatching { c.update(frame) }.getOrNull()?.also { boardTiming = "$it, ${System.currentTimeMillis() - started} ms, ${(boardNet as? TfliteBoardNet)?.backend ?: "?"}" }
@@ -93,9 +97,26 @@ class ScoringCamera(
             val corners = look?.corners
             if (corners == null) found else FrameDetections(corners, found.darts, found.strengths)
         })
+        else -> null
     }
+
+    /** One run of DartNet: the board from the position map, the darts from the tip peaks (input pixels back to frame pixels like [BoardCalibrator] does). */
+    private fun detectJoint(frame: ColorFrame, net: JointNet, calibrator: BoardCalibrator): FrameDetections {
+        val started = System.currentTimeMillis()
+        val look = runCatching { calibrator.update(frame) }.getOrNull()
+        val corners = look?.corners
+        val side = maxOf(frame.width, frame.height).toDouble()
+        val scale = side / net.inputSize
+        val x0 = frame.width / 2.0 - side / 2
+        val y0 = frame.height / 2.0 - side / 2
+        val tips = if (corners == null) emptyList() else net.tips()
+        jointTiming = "DartNet ${look ?: "no board"}, ${tips.size} tips, ${System.currentTimeMillis() - started} ms, ${net.backend}"
+        if (corners == null) return FrameDetections.NOTHING
+        return FrameDetections(corners, tips.map { Point(x0 + it.first * scale, y0 + it.second * scale) }, tips.map { it.third })
+    }
+    @Volatile private var jointTiming = ""
     @Volatile private var boardTiming = ""
-    @Volatile private var mlActive = net != null
+    @Volatile private var mlActive = net != null || joint != null
     @Volatile private var released = false
     private var lastLook = 0L
     private var missedLooks = 0
@@ -218,7 +239,7 @@ class ScoringCamera(
 
     /** Forgets the board and looks for it again. */
     fun findBoardAgain() {
-        mlActive = net != null
+        mlActive = net != null || joint != null
         missedLooks = 0
         useStoredCalibration = false
         searchAgain.set(true)
@@ -306,6 +327,9 @@ class ScoringCamera(
         val spent = detector2?.spent
         if (spent != null) {
             lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}" + if (boardCalibrator != null) "; $boardTiming" else ""
+            if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
+        } else if (joint != null) {
+            lastTiming = "look $lookMs ms: frame $convMs; $jointTiming"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
@@ -407,6 +431,7 @@ class ScoringCamera(
         (net as? AutoCloseable)?.close()
         (sectionNet as? AutoCloseable)?.close()
         (boardNet as? AutoCloseable)?.close()
+        (joint as? AutoCloseable)?.close()
         capture?.release()
         collector?.release()
     }
