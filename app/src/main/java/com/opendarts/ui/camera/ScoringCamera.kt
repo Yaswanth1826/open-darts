@@ -27,6 +27,7 @@ import com.opendarts.vision.ml.TwoPassDetector
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 enum class CameraPhase { FINDING_BOARD, NOT_FOUND, TRACKING }
@@ -81,6 +82,8 @@ class ScoringCamera(
     /** DartNet: one network that gives the board and the dart tips; when given it replaces both the YOLOX detector ([net]) and [boardNet]. */
     private val joint: JointNet? = null,
     private val dartNetLog: ((String) -> Unit)? = null,
+    /** DartNet's second stage: moves every tip onto the exact spot at full resolution. */
+    private val refiner: TipRefiner? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
@@ -118,7 +121,39 @@ class ScoringCamera(
                 tips.joinToString(" ") { "(${"%.2f".format(it.third)})" })
         }
         if (corners == null) return FrameDetections.NOTHING
-        return FrameDetections(corners, tips.map { Point(x0 + it.first * scale, y0 + it.second * scale) }, tips.map { it.third })
+        val pixels = tips.map { Point(x0 + it.first * scale, y0 + it.second * scale) }
+        val refined = if (refiner != null) refineTips(frame, corners, pixels, tips.map { it.third }) else null
+        if (refined != null) {
+            jointTiming += ", refined ${System.currentTimeMillis() - started} ms"
+            return FrameDetections(corners, refined.map { it.first }, refined.map { it.second })
+        }
+        return FrameDetections(corners, pixels, tips.map { it.third })
+    }
+
+    /** Moves each tip onto the spot the refiner sees at full resolution (twice, re-centring), and drops marks the refiner says are not a tip. */
+    private fun refineTips(frame: ColorFrame, corners: List<Point>, tips: List<Point>, scores: List<Float>): List<Pair<Point, Float>>? {
+        val net = refiner ?: return null
+        val toPixel = runCatching { Homography.fromFourPoints(BoardGeometry.MODEL_CALIBRATION_POINTS, corners) }.getOrNull() ?: return null
+        val toBoard = runCatching { toPixel.inverse() }.getOrNull() ?: return null
+        val kept = ArrayList<Pair<Point, Float>>()
+        val notes = ArrayList<String>()
+        tips.forEachIndexed { i, tip ->
+            val mm = toBoard.apply(tip)
+            val o = toPixel.apply(mm)
+            val s = (hypot(toPixel.apply(mm.x + 1, mm.y).x - o.x, toPixel.apply(mm.x + 1, mm.y).y - o.y) + hypot(toPixel.apply(mm.x, mm.y + 1).x - o.x, toPixel.apply(mm.x, mm.y + 1).y - o.y)) / 2
+            if (!s.isFinite() || s < 0.3) { kept.add(tip to scores[i]); return@forEachIndexed }
+            var at = tip
+            var logit = 0f
+            repeat(2) {
+                val r = runCatching { net.refine(frame, at.x, at.y, s) }.getOrNull() ?: return@repeat
+                at = Point(at.x + r.dx, at.y + r.dy)
+                logit = r.logit
+            }
+            notes.add("${"%.1f".format(hypot(at.x - tip.x, at.y - tip.y) / s)}mm/${"%.1f".format(logit)}")
+            if (logit > REFINER_MIN_LOGIT) kept.add(at to scores[i])
+        }
+        if (notes.isNotEmpty()) dartNetLog?.invoke("refine shift/logit ${notes.joinToString(" ")} kept=${kept.size}/${tips.size}")
+        return kept
     }
     @Volatile private var jointTiming = ""
     private var lastJointTips = -1
@@ -442,11 +477,14 @@ class ScoringCamera(
         (sectionNet as? AutoCloseable)?.close()
         (boardNet as? AutoCloseable)?.close()
         (joint as? AutoCloseable)?.close()
+        refiner?.close()
         capture?.release()
         collector?.release()
     }
 
     private companion object {
+        /** The refiner drops a mark only when it is this sure there is no tip under it. */
+        const val REFINER_MIN_LOGIT = -2f
         /** Two detections must agree to within this share of the frame's shorter side. */
         const val AGREEMENT = 0.012
         const val NOT_FOUND_AFTER = 6

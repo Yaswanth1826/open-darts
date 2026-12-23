@@ -149,6 +149,49 @@ class JointNet(private val net: TfliteBoardNet) : BoardNet, AutoCloseable {
     }
 }
 
+/**
+ * Second stage for DartNet's tips (`assets/tiprefine.tflite`, see `training/export_tiprefine.py`): looks at a 96 px window of the full-resolution frame
+ * around a tip (axis aligned, 2.5 px per board mm) and says where the tip really is, to a fraction of a millimetre, and whether there is a tip at all.
+ */
+class TipRefiner private constructor(private val interpreter: Interpreter) : AutoCloseable {
+    private val input = ByteBuffer.allocateDirect(WIN * WIN * 3 * 4).order(ByteOrder.nativeOrder())
+    private val output = ByteBuffer.allocateDirect(3 * 4).order(ByteOrder.nativeOrder())
+
+    /** What the refiner saw: the tip's offset from the window centre in frame pixels, and the logit that the window holds a tip. */
+    class Result(val dx: Double, val dy: Double, val logit: Float)
+
+    /** [pxPerMm] is the frame's scale at the tip (from the board fit). */
+    @Synchronized
+    fun refine(frame: com.opendarts.vision.ml.ColorFrame, x: Double, y: Double, pxPerMm: Double): Result {
+        val win = frame.window(x, y, WIN / PX_PER_MM * pxPerMm, WIN)
+        input.rewind()
+        val f = input.asFloatBuffer()
+        for (b in win.rgb) f.put((b.toInt() and 0xFF) / 255f)
+        input.rewind()
+        output.rewind()
+        interpreter.run(input, output)
+        output.rewind()
+        val o = FloatArray(3).also { output.asFloatBuffer().get(it) }
+        return Result(o[0] * pxPerMm, o[1] * pxPerMm, o[2])
+    }
+
+    override fun close() = interpreter.close()
+
+    companion object {
+        const val ASSET = "tiprefine.tflite"
+        const val WIN = 96
+        const val PX_PER_MM = 2.5
+
+        fun present(context: Context): Boolean = TfliteBoardNet.present(context, ASSET)
+
+        fun loadOrNull(context: Context, onError: (Throwable) -> Unit = {}): TipRefiner? = runCatching {
+            val bytes = context.assets.open(ASSET).use { it.readBytes() }
+            val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
+            TipRefiner(Interpreter(model, Interpreter.Options().setNumThreads(DetectionOptions.threads(context))))
+        }.onFailure(onError).getOrNull()
+    }
+}
+
 /** One line per event of the DartNet source in `dartnet_log.txt` (same folder and format as the SectionNet log), for analysing it offline. */
 class DartNetLog(context: Context) {
     private val file = java.io.File(context.getExternalFilesDir(null), "dartnet_log.txt")
@@ -163,7 +206,9 @@ class DartNetLog(context: Context) {
 
 /** Where the darts come from: the YOLOX detector (with BoardNet or detector corners as set below), or DartNet, one network for the board and the tips. */
 enum class DartSource(val label: String) {
-    YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)");
+    YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)"), DARTNET_REFINED("DartNet + tip refiner (2nd stage at full resolution)");
+
+    val usesJoint: Boolean get() = this != YOLOX
 
     companion object {
         private const val PREFS = "opendarts_detector"
@@ -171,7 +216,10 @@ enum class DartSource(val label: String) {
 
         fun get(context: Context): DartSource = runCatching { valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: YOLOX.name) }.getOrDefault(YOLOX)
         fun set(context: Context, source: DartSource) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, source.name).apply()
-        fun next(source: DartSource) = values()[(source.ordinal + 1) % values().size]
+        fun next(source: DartSource, refinerPresent: Boolean): DartSource {
+            val all = values().filter { it != DARTNET_REFINED || refinerPresent }
+            return all[(all.indexOf(source) + 1) % all.size]
+        }
     }
 }
 

@@ -68,6 +68,7 @@ import com.opendarts.ui.camera.BoardCalMode
 import com.opendarts.ui.camera.DartNetLog
 import com.opendarts.ui.camera.DartSource
 import com.opendarts.ui.camera.JointNet
+import com.opendarts.ui.camera.TipRefiner
 import com.opendarts.ui.camera.SectionMode
 import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.camera.TfliteSectionNet
@@ -114,7 +115,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
     var boardCal by remember { mutableStateOf(BoardCalMode.get(context)) }
     val jointPresent = remember { JointNet.present(context) }
-    var dartSource by remember { mutableStateOf(if (jointPresent) DartSource.get(context) else DartSource.YOLOX) }
+    val refinerPresent = remember { TipRefiner.present(context) }
+    var dartSource by remember { mutableStateOf(DartSource.get(context).let { if (!jointPresent || (it == DartSource.DARTNET_REFINED && !refinerPresent)) DartSource.YOLOX else it }) }
     val camera = remember(model, sectionMode, boardCal, dartSource) {
         ScoringCamera(
             store,
@@ -145,8 +147,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             sectionMarginMm = SectionMode.margin(context),
             sectionLog = if (sectionPresent) SectionLog(context)::write else null,
             boardNet = if (dartSource == DartSource.YOLOX && boardNetPresent && boardCal == BoardCalMode.AUTO) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
-            joint = if (dartSource == DartSource.DARTNET) JointNet.loadOrNull(context) { DartNetLog(context).write("DartNet failed to load: $it") } else null,
-            dartNetLog = if (dartSource == DartSource.DARTNET) DartNetLog(context)::write else null,
+            joint = if (dartSource.usesJoint) JointNet.loadOrNull(context) { DartNetLog(context).write("DartNet failed to load: $it") } else null,
+            refiner = if (dartSource == DartSource.DARTNET_REFINED) TipRefiner.loadOrNull(context) { DartNetLog(context).write("Tip refiner failed to load: $it") } else null,
+            dartNetLog = if (dartSource.usesJoint) DartNetLog(context)::write else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -236,7 +239,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             MenuItem("Dart source: ${dartSource.label} (tap to switch)") {
                 dismiss()
                 if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-                val next = DartSource.next(dartSource)
+                val next = DartSource.next(dartSource, refinerPresent)
                 DartSource.set(context, next)
                 dartSource = next
                 saved = "Dart source: ${next.label}"
