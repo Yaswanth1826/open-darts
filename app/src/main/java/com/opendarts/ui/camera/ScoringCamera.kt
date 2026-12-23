@@ -84,6 +84,8 @@ class ScoringCamera(
     private val dartNetLog: ((String) -> Unit)? = null,
     /** DartNet's second stage: moves every tip onto the exact spot at full resolution. */
     private val refiner: TipRefiner? = null,
+    /** Whole-board source: BoardNet ([boardNet]) gives the board, this model names the sections that hold darts; no tip detector and no tip position. Logs to [dartNetLog]. */
+    private val wholeBoard: WholeBoard? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
@@ -91,6 +93,7 @@ class ScoringCamera(
     private val boardCalibrator = boardNet?.let { BoardCalibrator(it) }
     private val jointCalibrator = joint?.let { BoardCalibrator(it) }
     private val mlTracker: MlDartTracker? = when {
+        wholeBoard != null && boardCalibrator != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectSections(frame, wholeBoard, boardCalibrator) })
         joint != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectJoint(frame, joint, jointCalibrator!!) })
         detector2 != null -> MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
             val found = detector2.detect(frame, hint)
@@ -103,6 +106,26 @@ class ScoringCamera(
         })
         else -> null
     }
+
+    /** One look of the whole-board source: BoardNet flattens the board, the section model names the sections that hold darts. */
+    private fun detectSections(frame: ColorFrame, board: WholeBoard, calibrator: BoardCalibrator): FrameDetections {
+        val started = System.currentTimeMillis()
+        val look = runCatching { calibrator.update(frame) }.getOrNull()
+        val corners = look?.corners
+        val marks = if (corners == null) null else runCatching { board.read(frame, corners) }.getOrNull()
+        val names = board.sections.joinToString(" ") { "${it.name}x${it.count}(${"%.2f".format(it.probability)})" }
+        val ms = System.currentTimeMillis() - started
+        jointTiming = "WholeBoard ${look ?: "no board"}, ${board.sections.size} sections, $ms ms, ${board.backend}"
+        val signature = names
+        if (dartNetLog != null && (signature != lastSections || ++jointLooks % 10 == 0)) {
+            lastSections = signature
+            dartNetLog.invoke("look ms=$ms ${board.backend} board=${look?.state?.name?.lowercase() ?: "none"} q=${"%.2f".format(look?.quality ?: 0.0)} sections=${board.sections.size} $names")
+        }
+        if (corners == null || marks == null) return FrameDetections.NOTHING
+        return FrameDetections(corners, marks.map { it.first }, marks.map { it.second })
+    }
+
+    private var lastSections = ""
 
     /** One run of DartNet: the board from the position map, the darts from the tip peaks (input pixels back to frame pixels like [BoardCalibrator] does). */
     private fun detectJoint(frame: ColorFrame, net: JointNet, calibrator: BoardCalibrator): FrameDetections {
@@ -159,7 +182,7 @@ class ScoringCamera(
     private var lastJointTips = -1
     private var jointLooks = 0
     @Volatile private var boardTiming = ""
-    @Volatile private var mlActive = net != null || joint != null
+    @Volatile private var mlActive = net != null || joint != null || wholeBoard != null
     @Volatile private var released = false
     private var lastLook = 0L
     private var missedLooks = 0
@@ -197,7 +220,7 @@ class ScoringCamera(
      */
     fun saveCorrection(was: DartHit?, now: DartHit?, seenAt: Point?) {
         sectionLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"}")
-        if (joint != null) dartNetLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"} seen=${seenAt?.let { "(${"%.1f".format(it.x)},${"%.1f".format(it.y)})" } ?: "-"}")
+        if (joint != null || wholeBoard != null) dartNetLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"} seen=${seenAt?.let { "(${"%.1f".format(it.x)},${"%.1f".format(it.y)})" } ?: "-"}")
         if (!collecting || !mlActive) return
         val frame = lastColor ?: return
         val corners = lastCorners ?: return
@@ -283,7 +306,7 @@ class ScoringCamera(
 
     /** Forgets the board and looks for it again. */
     fun findBoardAgain() {
-        mlActive = net != null || joint != null
+        mlActive = net != null || joint != null || wholeBoard != null
         missedLooks = 0
         useStoredCalibration = false
         searchAgain.set(true)
@@ -366,6 +389,7 @@ class ScoringCamera(
         val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
         lastCorners = tracker.cornerPixels
         if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
+        if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
         lastDarts = tracker.dartPixels
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
@@ -373,7 +397,7 @@ class ScoringCamera(
         if (spent != null) {
             lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}" + if (boardCalibrator != null) "; $boardTiming" else ""
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
-        } else if (joint != null) {
+        } else if (joint != null || wholeBoard != null) {
             lastTiming = "look $lookMs ms: frame $convMs; $jointTiming"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
@@ -477,6 +501,7 @@ class ScoringCamera(
         (sectionNet as? AutoCloseable)?.close()
         (boardNet as? AutoCloseable)?.close()
         (joint as? AutoCloseable)?.close()
+        wholeBoard?.close()
         refiner?.close()
         capture?.release()
         collector?.release()

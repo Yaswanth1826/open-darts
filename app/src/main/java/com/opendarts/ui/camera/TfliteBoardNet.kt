@@ -206,9 +206,10 @@ class DartNetLog(context: Context) {
 
 /** Where the darts come from: the YOLOX detector (with BoardNet or detector corners as set below), or DartNet, one network for the board and the tips. */
 enum class DartSource(val label: String) {
-    YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)"), DARTNET_REFINED("DartNet + tip refiner (2nd stage at full resolution)");
+    YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)"), DARTNET_REFINED("DartNet + tip refiner (2nd stage at full resolution)"),
+    WHOLE_BOARD("Whole-board sections (no tip detector)");
 
-    val usesJoint: Boolean get() = this != YOLOX
+    val usesJoint: Boolean get() = this == DARTNET || this == DARTNET_REFINED
 
     companion object {
         private const val PREFS = "opendarts_detector"
@@ -216,8 +217,8 @@ enum class DartSource(val label: String) {
 
         fun get(context: Context): DartSource = runCatching { valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: YOLOX.name) }.getOrDefault(YOLOX)
         fun set(context: Context, source: DartSource) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, source.name).apply()
-        fun next(source: DartSource, refinerPresent: Boolean): DartSource {
-            val all = values().filter { it != DARTNET_REFINED || refinerPresent }
+        fun next(source: DartSource, jointPresent: Boolean, refinerPresent: Boolean, wholeBoardPresent: Boolean): DartSource {
+            val all = values().filter { (it == YOLOX) || (it == DARTNET && jointPresent) || (it == DARTNET_REFINED && jointPresent && refinerPresent) || (it == WHOLE_BOARD && wholeBoardPresent) }
             return all[(all.indexOf(source) + 1) % all.size]
         }
     }
