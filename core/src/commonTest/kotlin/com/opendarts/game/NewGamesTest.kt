@@ -420,6 +420,13 @@ class OneTwentyOneTest {
         assertEquals(listOf(0, 1), g.winners)
     }
 
+    @Test fun aSoloPlayerWhoNeverChecksOutHasNoWinner() {
+        val g = game(attempts = 1)
+        repeat(3) { g.visit(MISS, MISS, MISS) }
+        assertTrue(g.isFinished)
+        assertEquals(emptyList<Int>(), g.winners)
+    }
+
     @Test fun aPlayerWhoseAttemptsAreUpIsSkipped() {
         val g = game(attempts = 1, n = 2)
         g.checkOut(121)

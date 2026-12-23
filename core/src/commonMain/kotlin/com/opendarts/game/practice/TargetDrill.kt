@@ -47,6 +47,7 @@ class TargetDrillGame(players: List<Player>, val targets: List<Int>) : DartGame<
     override fun onTurnFinished(state: DrillState, player: Int, turn: List<DartHit>, round: Int): FinishResult<DrillState> {
         if (round < rounds || !isLastActivePlayerInRound(state, player)) return FinishResult(state)
         val best = state.hits.max()
+        if (best == 0 && state.hits.size == 1) return FinishResult(state, emptyList())
         return FinishResult(state, state.hits.indices.filter { state.hits[it] == best })
     }
 

@@ -58,7 +58,7 @@ class TargetDrillTest {
 
         val tie = game(20)
         repeat(6) { tie.throwDart(DartHit.MISS) }
-        assertEquals(listOf(0), tie.winners)
+        assertEquals(emptyList<Int>(), tie.winners)
     }
 
     @Test fun undoTakesBackAHit() {

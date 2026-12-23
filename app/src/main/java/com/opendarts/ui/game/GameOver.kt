@@ -45,7 +45,11 @@ fun GameOverScreen(session: GameSession, game: DartGame<*>, onReview: () -> Unit
     BackHandler(onBack = onReview)
     val winners = game.winners.orEmpty()
     val names = winners.joinToString(" & ") { game.players[it].name }
-    val headline = if (winners.size > 1) "Draw: $names" else "$names wins!"
+    val headline = when {
+        winners.isEmpty() -> "Game over"
+        winners.size > 1 -> "Draw: $names"
+        else -> "$names wins!"
+    }
     val x01 = (game as? X01Game)?.summaries()
     val multi = session.setup.x01.let { it.legsToWin > 1 || it.setsToWin > 1 }
     val subtitle = resultSubtitle(session.setup.title, x01.takeIf { multi }, session.setup.x01.setsToWin > 1)

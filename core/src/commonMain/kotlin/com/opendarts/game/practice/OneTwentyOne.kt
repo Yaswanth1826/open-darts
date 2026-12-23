@@ -61,6 +61,7 @@ class OneTwentyOneGame(players: List<Player>, val config: OneTwentyOneConfig = O
         if (p.visit >= VISITS) updated = update(state, player, OneTwentyOnePlayer(config.start, config.start, 0, p.attempt + 1, p.best))
         if (updated.players.any { it.attempt < config.attempts }) return FinishResult(updated)
         val best = updated.players.maxOf { it.best }
+        if (best == 0 && updated.players.size == 1) return FinishResult(updated, emptyList())
         return FinishResult(updated, updated.players.indices.filter { updated.players[it].best == best })
     }
 

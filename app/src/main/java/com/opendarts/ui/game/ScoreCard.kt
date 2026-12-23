@@ -189,7 +189,7 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
 fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null) {
     ObserveGame()
     val count = game.players.size
-    if (count < 2) return
+    if (count < 1) return
     val current = game.currentPlayerIndex
     val next = (current + 1) % count
     val previous = (current + count - 1) % count

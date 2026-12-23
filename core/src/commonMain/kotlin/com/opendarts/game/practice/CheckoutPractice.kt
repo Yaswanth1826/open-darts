@@ -64,6 +64,7 @@ class CheckoutPracticeGame(players: List<Player>, val config: CheckoutPracticeCo
     override fun onTurnFinished(state: CheckoutPracticeState, player: Int, turn: List<DartHit>, round: Int): FinishResult<CheckoutPracticeState> {
         if (round < config.attempts || player != players.lastIndex) return FinishResult(state)
         val best = state.checkouts.max()
+        if (best == 0 && state.checkouts.size == 1) return FinishResult(state, emptyList())
         return FinishResult(state, state.checkouts.indices.filter { state.checkouts[it] == best })
     }
 }

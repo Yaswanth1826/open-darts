@@ -188,12 +188,18 @@ class GameScreenTest {
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
-    fun aSinglePlayerHasNoNeighbourBar() {
+    fun aSinglePlayerCanGoBackAndEditTheLastVisit() {
         val session = GameSession().also { it.start(GameSetup(playerNames = listOf("Ann"), input = InputMode.MANUAL)) }
         rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
         rule.waitForIdle()
-        check(rule.onAllNodesWithText("NEXT \u203A").fetchSemanticsNodes().isEmpty()) { "NEXT shown for one player" }
-        check(rule.onAllNodesWithText("\u2039 PREVIOUS").fetchSemanticsNodes().isEmpty()) { "PREVIOUS shown for one player" }
+        check(rule.onAllNodesWithText("\u2039 BACK").fetchSemanticsNodes().size == 1) { "BACK missing for one player" }
+        rule.runOnIdle { session.throwDart(com.opendarts.game.model.DartHit.single(20)) }
+        rule.onNodeWithText("NEXT \u203A").performClick()
+        rule.waitForIdle()
+        check(session.game!!.turnHits.isEmpty()) { "next did not start a new visit" }
+        rule.onNodeWithText("\u2039 BACK").performClick()
+        rule.waitForIdle()
+        check(session.game!!.turnHits.firstOrNull() == com.opendarts.game.model.DartHit.single(20)) { "dart lost going back: ${session.game!!.turnHits}" }
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
