@@ -99,11 +99,22 @@ def main():
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--init", help="start from this checkpoint")
+    ap.add_argument("--phone", help="npz of phone-photo crops to fine-tune on (and validate on)")
+    ap.add_argument("--rep", type=int, default=25, help="times the phone positives are repeated per epoch")
+    ap.add_argument("--base-n", type=int, default=3000, help="positives kept from the base crops when --phone is used")
     a = ap.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     d = {k: v for k, v in np.load(a.crops).items()}
+    if a.phone:
+        p = {k: v for k, v in np.load(a.phone).items()}
+        d["train_pos"] = np.concatenate([d["train_pos"][:a.base_n]] + [p["train_pos"]] * a.rep)
+        d["train_neg"] = np.concatenate([d["train_neg"][:a.base_n // 2]] + [p["train_neg"]] * (a.rep // 2))
+        d["val_pos"], d["val_neg"] = p["val_pos"], p["val_neg"]
     rng = np.random.default_rng(0)
     model = TipRefine().to(device)
+    if a.init:
+        model.load_state_dict(torch.load(a.init, map_location=device)["model"])
     opt = torch.optim.AdamW(model.parameters(), a.lr, weight_decay=1e-4)
     steps = a.epochs * (len(d["train_pos"]) // a.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps)

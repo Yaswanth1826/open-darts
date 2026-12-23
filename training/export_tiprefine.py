@@ -25,6 +25,17 @@ def main():
     net = TipRefine()
     net.load_state_dict(torch.load(args.ckpt, map_location="cpu")["model"])
     net.eval()
+
+    class RgbIn(torch.nn.Module):
+        """The refiner was trained on OpenCV (BGR) crops; the app feeds RGB, so swap inside the model."""
+        def __init__(self, inner):
+            super().__init__()
+            self.inner = inner
+
+        def forward(self, x):
+            return self.inner(x[:, [2, 1, 0]])
+
+    net = RgbIn(net).eval()
     os.makedirs(args.work, exist_ok=True)
     onnx_path = os.path.join(args.work, "tiprefine.onnx")
     sample = torch.rand(1, 3, WIN, WIN)
