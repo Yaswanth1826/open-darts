@@ -255,10 +255,10 @@ class TwoPassDetector(
         const val CLOSE_PAIR_MM = 6.0
         const val FAR_MM = 215.0
         const val FAR_DUPLICATE_MM = 12.0
-        const val FAR_EVERY_LOOKS = 8
+        const val FAR_EVERY_LOOKS = 24
         const val MAX_REUSED_LOOKS = 10
         const val WARP_REUSE_PX = 1.0
-        val ZOOMS = listOf(2.0, 3.0)
+        val ZOOMS = listOf(2.0)
         const val ZOOM_SCORE = 0.6f
         const val ZOOM_REACH_MM = 16.0
         /** About 3 mm: darts closer than this between two looks are the same dart. */
