@@ -26,6 +26,12 @@ class Homography private constructor(private val m: DoubleArray) {
     }
 
     companion object {
+        /** A homography from its nine entries, row by row. */
+        fun fromMatrix(m: DoubleArray): Homography {
+            require(m.size == 9) { "nine entries expected" }
+            return Homography(m.copyOf())
+        }
+
         /** Solves the homography taking each src[i] to dst[i] from exactly four correspondences. */
         fun fromFourPoints(src: List<Point>, dst: List<Point>): Homography {
             require(src.size == 4 && dst.size == 4) { "exactly four point pairs are required" }

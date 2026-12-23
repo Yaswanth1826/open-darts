@@ -64,7 +64,9 @@ import com.opendarts.ui.camera.Guide
 import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.SectionLog
+import com.opendarts.ui.camera.BoardCalMode
 import com.opendarts.ui.camera.SectionMode
+import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.camera.TfliteSectionNet
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.DetectionOptions
@@ -106,7 +108,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val sectionPresent = remember { TfliteSectionNet.present(context) }
     var sectionMode by remember { mutableStateOf(SectionMode.get(context)) }
     var sectionMargin by remember { mutableStateOf(SectionMode.margin(context)) }
-    val camera = remember(model, sectionMode) {
+    val boardNetPresent = remember { TfliteBoardNet.present(context) }
+    var boardCal by remember { mutableStateOf(BoardCalMode.get(context)) }
+    val camera = remember(model, sectionMode, boardCal) {
         ScoringCamera(
             store,
             onEvent = { event ->
@@ -135,6 +139,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             sectionMode = sectionMode,
             sectionMarginMm = SectionMode.margin(context),
             sectionLog = if (sectionPresent) SectionLog(context)::write else null,
+            boardNet = if (boardNetPresent && boardCal == BoardCalMode.AUTO) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -228,6 +233,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 TfliteDartNet.choose(context, next)
                 model = next
                 saved = "Detector: ${TfliteDartNet.label(next)}"
+            }
+        }
+        if (boardNetPresent) {
+            MenuItem("Calibration: ${boardCal.label} (tap to switch)") {
+                dismiss()
+                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
+                val next = BoardCalMode.next(boardCal)
+                BoardCalMode.set(context, next)
+                boardCal = next
+                saved = "Calibration: ${next.label}"
             }
         }
         if (sectionPresent) {

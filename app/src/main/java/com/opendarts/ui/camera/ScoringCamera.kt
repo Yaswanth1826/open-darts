@@ -12,7 +12,11 @@ import com.opendarts.vision.DartTracker
 import com.opendarts.vision.GrayFrame
 import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.TrackerState
+import com.opendarts.vision.ml.BoardCalibrator
+import com.opendarts.vision.ml.BoardNet
 import com.opendarts.vision.ml.BoardView
+import com.opendarts.vision.ml.ColorFrame
+import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.DartNet
 import com.opendarts.vision.ml.MlDartTracker
 import com.opendarts.vision.ml.RememberedDart
@@ -72,11 +76,25 @@ class ScoringCamera(
     @Volatile var sectionMode: SectionMode = SectionMode.OFF,
     @Volatile var sectionMarginMm: Double = 0.0,
     private val sectionLog: ((String) -> Unit)? = null,
+    /** When given, the board's corners come from BoardNet reading the picture (no calibration taps); the detector still finds the darts. */
+    private val boardNet: BoardNet? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
-    private val mlTracker = detector2?.let { MlDartTracker(it::detect) }
+    private val boardCalibrator = boardNet?.let { BoardCalibrator(it) }
+    private val mlTracker = detector2?.let { d ->
+        MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
+            val found = d.detect(frame, hint)
+            val look = boardCalibrator?.let { c ->
+                val started = System.currentTimeMillis()
+                runCatching { c.update(frame) }.getOrNull()?.also { boardTiming = "$it, ${System.currentTimeMillis() - started} ms, ${(boardNet as? TfliteBoardNet)?.backend ?: "?"}" }
+            }
+            val corners = look?.corners
+            if (corners == null) found else FrameDetections(corners, found.darts, found.strengths)
+        })
+    }
+    @Volatile private var boardTiming = ""
     @Volatile private var mlActive = net != null
     @Volatile private var released = false
     private var lastLook = 0L
@@ -287,7 +305,7 @@ class ScoringCamera(
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
-            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}"
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}" + if (boardCalibrator != null) "; $boardTiming" else ""
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
         }
         val ready = tracker.state == com.opendarts.vision.TrackerState.READY
@@ -388,6 +406,7 @@ class ScoringCamera(
         detector.shutdown()
         (net as? AutoCloseable)?.close()
         (sectionNet as? AutoCloseable)?.close()
+        (boardNet as? AutoCloseable)?.close()
         capture?.release()
         collector?.release()
     }
