@@ -80,6 +80,7 @@ class ScoringCamera(
     private val boardNet: BoardNet? = null,
     /** DartNet: one network that gives the board and the dart tips; when given it replaces both the YOLOX detector ([net]) and [boardNet]. */
     private val joint: JointNet? = null,
+    private val dartNetLog: ((String) -> Unit)? = null,
 ) {
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
@@ -111,9 +112,9 @@ class ScoringCamera(
         val y0 = frame.height / 2.0 - side / 2
         val tips = if (corners == null) emptyList() else net.tips()
         jointTiming = "DartNet ${look ?: "no board"}, ${tips.size} tips, ${System.currentTimeMillis() - started} ms, ${net.backend}"
-        if (sectionLog != null && (tips.size != lastJointTips || ++jointLooks % 10 == 0)) {
+        if (dartNetLog != null && (tips.size != lastJointTips || ++jointLooks % 10 == 0)) {
             lastJointTips = tips.size
-            sectionLog.invoke("dartnet ms=${System.currentTimeMillis() - started} ${net.backend} board=${look?.state?.name?.lowercase() ?: "none"} q=${"%.2f".format(look?.quality ?: 0.0)} tips=${tips.size} " +
+            dartNetLog.invoke("look ms=${System.currentTimeMillis() - started} ${net.backend} board=${look?.state?.name?.lowercase() ?: "none"} q=${"%.2f".format(look?.quality ?: 0.0)} tips=${tips.size} " +
                 tips.joinToString(" ") { "(${"%.2f".format(it.third)})" })
         }
         if (corners == null) return FrameDetections.NOTHING
@@ -161,6 +162,7 @@ class ScoringCamera(
      */
     fun saveCorrection(was: DartHit?, now: DartHit?, seenAt: Point?) {
         sectionLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"}")
+        if (joint != null) dartNetLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"} seen=${seenAt?.let { "(${"%.1f".format(it.x)},${"%.1f".format(it.y)})" } ?: "-"}")
         if (!collecting || !mlActive) return
         val frame = lastColor ?: return
         val corners = lastCorners ?: return
@@ -328,7 +330,7 @@ class ScoringCamera(
         val beforeFit = tracker.referenceFit
         val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
         lastCorners = tracker.cornerPixels
-        if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) sectionLog?.invoke("dart dartnet=${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
+        if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
         lastDarts = tracker.dartPixels
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now

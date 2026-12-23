@@ -65,6 +65,7 @@ import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.SectionLog
 import com.opendarts.ui.camera.BoardCalMode
+import com.opendarts.ui.camera.DartNetLog
 import com.opendarts.ui.camera.DartSource
 import com.opendarts.ui.camera.JointNet
 import com.opendarts.ui.camera.SectionMode
@@ -144,7 +145,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             sectionMarginMm = SectionMode.margin(context),
             sectionLog = if (sectionPresent) SectionLog(context)::write else null,
             boardNet = if (dartSource == DartSource.YOLOX && boardNetPresent && boardCal == BoardCalMode.AUTO) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
-            joint = if (dartSource == DartSource.DARTNET) JointNet.loadOrNull(context) { SectionLog(context).write("DartNet failed to load: $it") } else null,
+            joint = if (dartSource == DartSource.DARTNET) JointNet.loadOrNull(context) { DartNetLog(context).write("DartNet failed to load: $it") } else null,
+            dartNetLog = if (dartSource == DartSource.DARTNET) DartNetLog(context)::write else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)

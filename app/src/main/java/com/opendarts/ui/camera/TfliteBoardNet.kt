@@ -149,6 +149,18 @@ class JointNet(private val net: TfliteBoardNet) : BoardNet, AutoCloseable {
     }
 }
 
+/** One line per event of the DartNet source in `dartnet_log.txt` (same folder and format as the SectionNet log), for analysing it offline. */
+class DartNetLog(context: Context) {
+    private val file = java.io.File(context.getExternalFilesDir(null), "dartnet_log.txt")
+    private val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+
+    @Synchronized
+    fun write(line: String) {
+        android.util.Log.i("OpenDartsDartNet", line)
+        runCatching { file.appendText("${stamp.format(java.util.Date())} $line\n") }
+    }
+}
+
 /** Where the darts come from: the YOLOX detector (with BoardNet or detector corners as set below), or DartNet, one network for the board and the tips. */
 enum class DartSource(val label: String) {
     YOLOX("YOLOX (current)"), DARTNET("DartNet (board + tips, one network)");
