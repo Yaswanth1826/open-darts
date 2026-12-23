@@ -16,6 +16,7 @@ import board_labels as bl  # noqa: E402
 import board_model as bm  # noqa: E402
 import dart_model as dm  # noqa: E402
 import eval_phone_fixes as ev  # noqa: E402
+import sections  # noqa: E402
 import train_tip_refine as tr  # noqa: E402
 
 SIZE = 512
@@ -28,6 +29,17 @@ def main():
         i = args.index("--val")
         nval = int(args[i + 1])
         del args[i:i + 2]
+    score_ckpt = None
+    if "--score" in args:
+        i = args.index("--score")
+        score_ckpt = args[i + 1]
+        del args[i:i + 2]
+    sn = None
+    if score_ckpt:
+        import train_dart_score as ds
+        sn = ds.ScoreNet()
+        sn.load_state_dict(torch.load(score_ckpt, map_location="cpu"))
+        sn.eval()
     dart_ckpt, photos, labels, tips = args[0], args[1], args[2], args[3:]
     dn = dm.DartNet()
     dn.load_state_dict(torch.load(dart_ckpt, map_location="cpu")["model"])
@@ -43,6 +55,7 @@ def main():
     errs = [[] for _ in range(1 + len(tms))]
     ok = [0] * (1 + len(tms))
     n = 0
+    score_ok = {"at raw tip": 0, "at refined tip": 0}
     for f in names:
         img = cv2.imread(os.path.join(photos, f))
         hgt, wid = img.shape[:2]
@@ -69,9 +82,24 @@ def main():
             for j, p in enumerate(preds):
                 errs[j].append(math.hypot(p[0] - lab[0], p[1] - lab[1]))
                 ok[j] += ev.name_of(p) == truth
+            if sn is not None:
+                to_mm = h @ lb
+                for key, p in (("at raw tip", pm), ("at refined tip", preds[-1])):
+                    m = ds.crop_matrix(to_mm, p)
+                    crop = cv2.warpPerspective(img, m, (ds.WIN, ds.WIN), flags=cv2.INTER_LINEAR, borderValue=(114, 114, 114))
+                    cx = torch.from_numpy(crop[:, :, ::-1].copy()).permute(2, 0, 1).float().div(255)[None]
+                    pos = torch.tensor([[p[0] / 170.0, p[1] / 170.0, math.hypot(*p) / 170.0]], dtype=torch.float32)
+                    with torch.no_grad():
+                        lg, _ = sn(cx, pos)
+                    score_ok[key] += str(sections.name_of(int(lg.argmax(1)[0]))) == truth
     for j, label in enumerate(["raw DartNet"] + tips):
         e = np.array(errs[j])
         print(f"{label:40s} n={n} median={np.median(e):.2f}mm p90={np.quantile(e, .9):.2f}mm within2mm={np.mean(e < 2):.2f} score-correct={ok[j]}/{n}")
+
+
+    if sn is not None:
+        for key, v in score_ok.items():
+            print(f"ScoreNet {key:20s} score-correct={v}/{n}")
 
 
 if __name__ == "__main__":
