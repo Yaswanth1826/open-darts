@@ -24,8 +24,8 @@ import board_model as bm  # noqa: E402
 import sections  # noqa: E402
 
 
-def evaluate(model, items, size=512, move=1.0, device="cpu", batch=8, workers=0, seed=123):
-    data = board_data.BoardData(items, size, train=False, strength=move, seed=seed)
+def evaluate(model, items, size=512, move=1.0, device="cpu", batch=8, workers=0, seed=123, occlude=0.0):
+    data = board_data.BoardData(items, size, train=False, strength=move, seed=seed, occlude=occlude)
     loader = DataLoader(data, batch_size=batch, shuffle=False, num_workers=workers)
     model.eval()
     errs, sec_geo, sec_head, photos, fails = [], [], [], 0, 0

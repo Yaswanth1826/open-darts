@@ -18,11 +18,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pack", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--pack2", help="board_pack2.zip (oblique sessions); unzipped into the same folder, use with --manifest v2")
     a, rest = ap.parse_known_args()
     folder = os.path.splitext(a.pack)[0]
     if not os.path.exists(os.path.join(folder, "manifest.json")):
         print("unzipping", a.pack, flush=True)
         with zipfile.ZipFile(a.pack) as z:
+            z.extractall(folder)
+    if a.pack2 and not os.path.exists(os.path.join(folder, "manifest2.json")):
+        with zipfile.ZipFile(a.pack2) as z:
             z.extractall(folder)
     here = os.path.dirname(os.path.abspath(__file__))
     env = dict(os.environ, BOARD_PACK=folder, PYTHONPATH=here)

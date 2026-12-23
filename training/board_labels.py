@@ -94,7 +94,7 @@ def photometric(img, rng, strength=1.0):
     return np.clip(x, 0, 255).astype(np.uint8)
 
 
-def make_sample(photo, corners, size=512, rng=None, strength=1.0):
+def make_sample(photo, corners, size=512, rng=None, strength=1.0, occlude=0.0):
     """(image [size, size, 3] uint8, targets dict) for a photo and its true four corners.
 
     With rng=None there is no augmentation (plain letterbox); with an rng the camera and the colours are changed."""
@@ -106,6 +106,9 @@ def make_sample(photo, corners, size=512, rng=None, strength=1.0):
     if rng is not None:
         image = photometric(image, rng, strength)
     to_mm = photo_to_mm_matrix(corners) @ np.linalg.inv(a)  # input pixels -> board mm
+    if rng is not None and occlude > 0 and rng.random() < occlude:
+        import board_occlude
+        image = board_occlude.occlude(image, np.linalg.inv(to_mm), rng)
     return image, targets_for(to_mm, size)
 
 

@@ -56,10 +56,23 @@ def manifest(rebuild=False):
     return data
 
 
+def manifest_v2(pack2=None):
+    """v1 plus the oblique sessions of pack_board_new.py: {'train', 'val', 'new_train', 'new_val'}.
+
+    manifest2.json is looked for in BOARD_PACK (cloud) or in `pack2` / models/pack2 (the unzipped board_pack2.zip)."""
+    m = manifest()
+    folder = os.environ.get("BOARD_PACK") or pack2 or os.path.join(ROOT, "models", "pack2")
+    with open(os.path.join(folder, "manifest2.json"), encoding="utf-8") as f:
+        extra = json.load(f)
+    for k, v in extra.items():
+        m[k] = [{"photo": os.path.join(folder, e["photo"]), "corners": e["corners"]} for e in v]
+    return m
+
+
 class BoardData(Dataset):
-    def __init__(self, items, size=512, train=True, strength=1.0, seed=0, limit=None):
+    def __init__(self, items, size=512, train=True, strength=1.0, seed=0, limit=None, occlude=0.0):
         self.items = items[:limit] if limit else items
-        self.size, self.train, self.strength, self.seed = size, train, strength, seed
+        self.size, self.train, self.strength, self.seed, self.occlude = size, train, strength, seed, occlude
 
     def __len__(self):
         return len(self.items)
@@ -70,7 +83,7 @@ class BoardData(Dataset):
         corners = np.float32(item["corners"])
         rng = np.random.default_rng((self.seed, i, int.from_bytes(os.urandom(4), "little")) if self.train else (self.seed, i))
         # validation also moves the camera, so the score shows how it copes with a camera nobody calibrated
-        image, t = bl.make_sample(photo, corners, self.size, rng, self.strength)
+        image, t = bl.make_sample(photo, corners, self.size, rng, self.strength, self.occlude)
         x = torch.from_numpy(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).permute(2, 0, 1).float() / 255
         return {"image": x, "mm": torch.from_numpy(t["mm"]), "valid": torch.from_numpy(t["valid"]),
                 "cls": torch.from_numpy(t["cls"]), "heat": torch.from_numpy(t["heat"]), "index": i}
