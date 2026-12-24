@@ -67,20 +67,26 @@ data class MlTrackerConfig(
     /** A weak mark beside a dart that was confirmed only this many looks ago is that dart seen twice, not a second dart: the next one cannot land that fast. */
     val copyLooks: Int = 4,
     /** Change 1: a look whose detections repeat an earlier network run (the picture had not changed) is no new evidence: it adds no sighting and no miss. False = the old behaviour. */
-    val independentLooks: Boolean = true,
+    val independentLooks: Boolean = false,
     /** Change 2 (tested, not adopted: it cost recall in the replay): the picture around a tip counts as changed when enough blocks within this many pixels changed. */
     val tipChangeRadiusPx: Double = 40.0,
     /** Change 3: a new dart is only reported after this many independent sightings, as the median of them (1 = the first look decides, as before)... */
-    val commitSightings: Int = 2,
+    val commitSightings: Int = 1,
     /** ...but only for a dart whose best network score is below this (a sure mark, scored at or above it, is trusted from its first look). */
-    val commitScore: Float = 0.8f,
+    val commitScore: Float = 1.1f,
     /** ...and when the sightings still scatter by more than this (mm from their median) it waits for more, up to [commitSightings] + [commitExtraSightings]. */
     val stableMm: Double = 3.0,
     val commitExtraSightings: Int = 2,
+    /** While a new dart waits for confirmation the detector is asked for a fresh network run, even when the picture looks unchanged. */
+    val freshWhilePending: Boolean = false,
+    /** A corner the detector missed is moved along with the three it saw, instead of staying where the last fit had it (which freezes it when the camera or board moved). */
+    val followMissingCorner: Boolean = false,
 ) {
     companion object {
-        /** The tracker as it was before the replay-tested changes, for comparing against or switching back. */
-        val LEGACY = MlTrackerConfig(independentLooks = false, commitSightings = 1, commitScore = 1.1f)
+        /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
+        val LEGACY = MlTrackerConfig()
+        /** Experimental, off by default until live-validated: fresh-look confirmation, weak darts need 2 agreeing sightings, fresh runs while pending. */
+        val EXPERIMENTAL = MlTrackerConfig(independentLooks = true, commitSightings = 2, commitScore = 0.8f, freshWhilePending = true, followMissingCorner = true)
     }
 }
 
@@ -153,6 +159,9 @@ class MlDartTracker(
     var view: BoardView? = null
         private set
     val darts: Int get() = known.count { !it.ignored }
+
+    /** True while a new dart waits to be confirmed: the next look should be a real network run, not a reused answer. */
+    val wantsFreshLook: Boolean get() = config.freshWhilePending && candidates.isNotEmpty()
 
     /** The last calm picture of the board with no dart arriving, and the board fit of that look (board mm to frame pixels): the "before" for reading a dart that lands next. Read it before [process], which may replace it. */
     var referenceFrame: ColorFrame? = null
@@ -236,7 +245,7 @@ class MlDartTracker(
         if (handInWay) lastHandLook = looks
         calmLooks = if (handInWay) 0 else calmLooks + 1
         val found = detect(frame, corners)
-        val cal = completeCorners(found.corners, boardToPixel) ?: return lostBoard()
+        val cal = completeCorners(found.corners, boardToPixel, config.followMissingCorner) ?: return lostBoard()
         val rawShift = corners?.let { prev -> cal.indices.maxOf { dist(cal[it], prev[it]) } } ?: 0.0
         wobblePx = maxOf(rawShift, wobblePx * WOBBLE_DECAY)
         val smoothed = fit(cal, frame) ?: return lostBoard()

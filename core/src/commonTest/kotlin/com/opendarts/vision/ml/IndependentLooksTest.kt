@@ -90,4 +90,26 @@ class IndependentLooksTest {
         val counts = (0 until 4).map { tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>().size }
         assertEquals(listOf(0, 0, 1, 0), counts)
     }
+
+    @Test
+    fun aFreshRunIsWantedOnlyWhileANewDartIsPendingAndOnlyWhenSwitchedOn() {
+        dart = centre
+        fresh = true
+        val on = tracker(MlTrackerConfig.EXPERIMENTAL.copy(commitScore = 1.1f))
+        val off = tracker(MlTrackerConfig.LEGACY)
+        assertTrue(!on.wantsFreshLook)
+        on.process(frame)
+        off.process(frame)
+        assertTrue(on.wantsFreshLook)
+        assertTrue(!off.wantsFreshLook)
+        repeat(3) { on.process(frame) }
+        assertTrue(!on.wantsFreshLook)
+    }
+
+    @Test
+    fun theDefaultConfigIsTheLegacyTrackerAndTheExperimentalOneIsOptIn() {
+        assertEquals(MlTrackerConfig.LEGACY, MlTrackerConfig())
+        assertTrue(!MlTrackerConfig().independentLooks)
+        assertTrue(MlTrackerConfig.EXPERIMENTAL.independentLooks)
+    }
 }

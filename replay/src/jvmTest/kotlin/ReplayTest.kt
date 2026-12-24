@@ -31,6 +31,10 @@ class ReplayTest {
         "c1c3n2s70" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.7f),
         "c1c3n2s80" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.8f),
         "c3n2s60" to legacy.copy(commitSightings = 2, commitScore = 0.6f),
+        "c3n2s80" to legacy.copy(commitSightings = 2, commitScore = 0.8f),
+        "c1fresh" to legacy.copy(independentLooks = true, freshWhilePending = true),
+        "c1c3n2s80fresh" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.8f, freshWhilePending = true),
+        "experimental" to MlTrackerConfig.EXPERIMENTAL,
         "default" to MlTrackerConfig(),
     )
 
@@ -77,11 +81,13 @@ class ReplayTest {
                 var cached: Look? = null
                 var cachedLooks = 0
                 var repeats = 0
+                var trackerRef: MlDartTracker? = null
                 val tracker = MlDartTracker({ frame, _ ->
                     val look = current!!
                     val changed = change.changed(frame)
                     val before = cached
-                    if (!changed && before != null && cachedLooks < TwoPassDetector.MAX_REUSED_LOOKS) {
+                    val force = trackerRef?.wantsFreshLook == true
+                    if (!force && !changed && before != null && cachedLooks < TwoPassDetector.MAX_REUSED_LOOKS) {
                         cachedLooks++
                         repeats++
                         FrameDetections(look.corners, before.darts, before.strengths, fresh = false)
@@ -91,6 +97,7 @@ class ReplayTest {
                         FrameDetections(look.corners, look.darts, look.strengths)
                     }
                 }, config)
+                trackerRef = tracker
                 val started = System.nanoTime()
                 for ((i, look) in looks.withIndex()) {
                     current = look

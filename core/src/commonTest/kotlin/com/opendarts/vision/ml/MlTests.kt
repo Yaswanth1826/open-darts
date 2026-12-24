@@ -274,6 +274,24 @@ class PlacementTest {
         }
         assertNull(completeCorners(listOf(null, null, truth[2], truth[3])))
     }
+
+    @Test
+    fun aMissingCornerFollowsTheBoardWhenItMovedAndStaysPutWhenItDidNot() {
+        val before = obliqueBoard(25.0)
+        val after = obliqueBoard(25.0, cx = 350.0)
+        val truth = BoardGeometry.MODEL_CALIBRATION_POINTS.map(after::apply)
+        for (missing in 0 until 4) {
+            val partial = truth.mapIndexed { i, p -> if (i == missing) null else p }
+            val frozen = completeCorners(partial, before)!![missing]
+            val followed = completeCorners(partial, before, followMotion = true)!![missing]
+            val still = completeCorners(partial.mapIndexed { i, _ -> if (i == missing) null else BoardGeometry.MODEL_CALIBRATION_POINTS[i].let(before::apply) }, before, followMotion = true)!![missing]
+            val want = truth[missing]
+            assertTrue("frozen stays at the old place", hypot(frozen.x - want.x, frozen.y - want.y) > 20.0)
+            assertTrue("followed ends up near the new place", hypot(followed.x - want.x, followed.y - want.y) < 6.0)
+            val old = before.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[missing])
+            assertTrue(hypot(still.x - old.x, still.y - old.y) < 1e-6)
+        }
+    }
 }
 class MlDartTrackerTest {
     private val frame = ColorFrame(640, 480, ByteArray(640 * 480 * 3))
@@ -712,7 +730,7 @@ class MlDartTrackerTest {
     }
 
     @Test
-    fun aWeakSecondDartThatVisiblyLandedBesideAnotherIsScoredOnItsSecondLook() {
+    fun aWeakSecondDartThatVisiblyLandedBesideAnotherIsScoredAtOnce() {
         val a = DartHit(15, Multiplier.DOUBLE)
         val aPixel = pixelOf(a)
         val bPixel = boardToPixel.apply(besideInMm(a, 3.6))
@@ -722,7 +740,6 @@ class MlDartTrackerTest {
         assertEquals(1, tracker.darts)
         visible = listOf(aPixel, bPixel)
         strengths = listOf(0.9f, 0.14f)
-        assertTrue(landed(tracker.process(sceneWithDartsAt(aPixel, bPixel))).isEmpty())
         assertEquals(1, landed(tracker.process(sceneWithDartsAt(aPixel, bPixel))).size)
         assertEquals(2, tracker.darts)
     }

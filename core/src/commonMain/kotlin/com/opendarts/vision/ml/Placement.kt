@@ -58,17 +58,41 @@ object PlacementAdvisor {
 }
 
 /**
+ * Where [old], the previous position of the missing corner [m], has gone: the affine map that takes the three seen corners from where [previous]
+ * had them to where they are now is applied to it. Unchanged (the identity) while the camera has not moved; without this the missing corner
+ * stays where it was after the board or camera moved, and each fit built on it keeps it there.
+ */
+private fun movedWithOthers(corners: List<Point?>, previous: Homography, m: Int, old: Point): Point {
+    val ids = corners.indices.filter { it != m }
+    val from = ids.map { previous.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[it]) }
+    val to = ids.map { corners[it]!! }
+    // x' = a*x + b*y + c, solved exactly from three pairs with Cramer's rule.
+    val det = from[0].x * (from[1].y - from[2].y) - from[0].y * (from[1].x - from[2].x) + (from[1].x * from[2].y - from[2].x * from[1].y)
+    if (kotlin.math.abs(det) < 1e-6) return old
+    fun solve(v: List<Double>): Triple<Double, Double, Double> {
+        val a = (v[0] * (from[1].y - from[2].y) - from[0].y * (v[1] - v[2]) + (v[1] * from[2].y - v[2] * from[1].y)) / det
+        val b = (from[0].x * (v[1] - v[2]) - v[0] * (from[1].x - from[2].x) + (from[1].x * v[2] - from[2].x * v[1])) / det
+        val c = (from[0].x * (from[1].y * v[2] - from[2].y * v[1]) - from[0].y * (from[1].x * v[2] - from[2].x * v[1]) + v[0] * (from[1].x * from[2].y - from[2].x * from[1].y)) / det
+        return Triple(a, b, c)
+    }
+    val (ax, bx, cx) = solve(to.map { it.x })
+    val (ay, by, cy) = solve(to.map { it.y })
+    return Point(ax * old.x + bx * old.y + cx, ay * old.x + by * old.y + cy)
+}
+
+/**
  * Fills in one missing corner. The four corners sit on a circle 90 degrees apart, so seen from any angle they are
  * the corners of a (nearly) parallelogram; with a [previous] fit the old position is used instead, which is exact
  * while the camera has not moved. Returns null if more than one corner is missing.
  */
-fun completeCorners(corners: List<Point?>, previous: Homography? = null): List<Point>? {
+fun completeCorners(corners: List<Point?>, previous: Homography? = null, followMotion: Boolean = false): List<Point>? {
     val missing = corners.indices.filter { corners[it] == null }
     if (missing.isEmpty()) return corners.filterNotNull()
     if (missing.size > 1) return null
     val m = missing.single()
     val predicted = if (previous != null) {
-        previous.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[m])
+        val old = previous.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[m])
+        if (followMotion) movedWithOthers(corners, previous, m, old) else old
     } else {
         // Going around the board the corners are 0, 3, 1, 2; the missing one is its neighbours minus its opposite.
         val ring = intArrayOf(0, 3, 1, 2)

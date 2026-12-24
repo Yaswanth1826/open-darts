@@ -19,6 +19,7 @@ import com.opendarts.vision.ml.ColorFrame
 import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.DartNet
 import com.opendarts.vision.ml.MlDartTracker
+import com.opendarts.vision.ml.MlTrackerConfig
 import com.opendarts.vision.ml.RememberedDart
 import com.opendarts.vision.ml.SectionNet
 import com.opendarts.vision.ml.SectionRead
@@ -86,24 +87,27 @@ class ScoringCamera(
     private val refiner: TipRefiner? = null,
     /** Whole-board source: BoardNet ([boardNet]) gives the board, this model names the sections that hold darts; no tip detector and no tip position. Logs to [dartNetLog]. */
     private val wholeBoard: WholeBoard? = null,
+    /** The experimental tracker settings (fresh-look confirmation, two sightings for weak darts) instead of the legacy ones. */
+    private val experimentalTracker: Boolean = false,
 ) {
+    private val trackerConfig = if (experimentalTracker) MlTrackerConfig.EXPERIMENTAL else MlTrackerConfig.LEGACY
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
     private val boardCalibrator = boardNet?.let { BoardCalibrator(it) }
     private val jointCalibrator = joint?.let { BoardCalibrator(it) }
     private val mlTracker: MlDartTracker? = when {
-        wholeBoard != null && boardCalibrator != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectSections(frame, wholeBoard, boardCalibrator) })
-        joint != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectJoint(frame, joint, jointCalibrator!!) })
+        wholeBoard != null && boardCalibrator != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectSections(frame, wholeBoard, boardCalibrator) }, trackerConfig)
+        joint != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectJoint(frame, joint, jointCalibrator!!) }, trackerConfig)
         detector2 != null -> MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
-            val found = detector2.detect(frame, hint)
+            val found = detector2.detect(frame, hint, forceFresh = mlTracker?.wantsFreshLook == true)
             val look = boardCalibrator?.let { c ->
                 val started = System.currentTimeMillis()
                 runCatching { c.update(frame) }.getOrNull()?.also { boardTiming = "$it, ${System.currentTimeMillis() - started} ms, ${(boardNet as? TfliteBoardNet)?.backend ?: "?"}" }
             }
             val corners = look?.corners
             if (corners == null) found else FrameDetections(corners, found.darts, found.strengths, found.fresh)
-        })
+        }, trackerConfig)
         else -> null
     }
 

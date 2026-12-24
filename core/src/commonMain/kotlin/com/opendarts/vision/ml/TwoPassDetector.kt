@@ -92,14 +92,14 @@ class TwoPassDetector(
      * [hint] is where the corners were last time, if known. A frame that shows the same scene as the last one reuses the last answer (the
      * network is skipped), but never for more than [MAX_REUSED_LOOKS] looks in a row.
      */
-    fun detect(frame: ColorFrame, hint: List<Point>? = null): FrameDetections {
+    fun detect(frame: ColorFrame, hint: List<Point>? = null, forceFresh: Boolean = false): FrameDetections {
         spent.clear()
         spent.looks++
         val before = cached
         val start = TimeSource.Monotonic.markNow()
         val changed = change.changed(frame)
         spent.changeMs = start.elapsedNow().inWholeMilliseconds
-        if (!changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
+        if (!forceFresh && !changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
             cachedLooks++
             spent.skipped++
             spent.detectMs = start.elapsedNow().inWholeMilliseconds

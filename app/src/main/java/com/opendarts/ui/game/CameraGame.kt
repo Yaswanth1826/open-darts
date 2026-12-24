@@ -113,6 +113,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var model by remember { mutableStateOf(TfliteDartNet.chosen(context)) }
     val sectionPresent = remember { TfliteSectionNet.present(context) }
     var sectionMode by remember { mutableStateOf(SectionMode.get(context)) }
+    var experimentalTracker by remember { mutableStateOf(DetectionOptions.experimentalTracker(context)) }
     var sectionMargin by remember { mutableStateOf(SectionMode.margin(context)) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
     var boardCal by remember { mutableStateOf(BoardCalMode.get(context)) }
@@ -124,9 +125,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             if ((it.usesJoint && !jointPresent) || (it == DartSource.DARTNET_REFINED && !refinerPresent) || (it == DartSource.WHOLE_BOARD && !wholeBoardPresent)) DartSource.YOLOX else it
         })
     }
-    val camera = remember(model, sectionMode, boardCal, dartSource) {
+    val camera = remember(model, sectionMode, boardCal, dartSource, experimentalTracker) {
         ScoringCamera(
             store,
+            experimentalTracker = experimentalTracker,
             onEvent = { event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> { markers.add(event.pixel); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); session.throwDart(event.hit, fromCamera = true, spot = event.board) }
@@ -295,6 +297,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 camera.sectionMarginMm = next
                 saved = "Hybrid margin: ${SectionMode.marginLabel(next)}"
             }
+        }
+        MenuItem("Tracker: ${if (experimentalTracker) "experimental" else "legacy"} (tap to switch)") {
+            dismiss()
+            if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
+            experimentalTracker = !experimentalTracker
+            DetectionOptions.setExperimentalTracker(context, experimentalTracker)
+            saved = "Tracker: ${if (experimentalTracker) "experimental" else "legacy"}"
         }
         MenuItem("Setup tips") { dismiss(); tips = true }
     }
