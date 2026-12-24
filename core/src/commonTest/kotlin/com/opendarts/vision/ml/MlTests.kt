@@ -278,7 +278,7 @@ class PlacementTest {
     @Test
     fun aMissingCornerFollowsTheBoardWhenItMovedAndStaysPutWhenItDidNot() {
         val before = obliqueBoard(25.0)
-        val after = obliqueBoard(25.0, cx = 350.0)
+        val after = obliqueBoard(25.0, cx = 330.0)
         val truth = BoardGeometry.MODEL_CALIBRATION_POINTS.map(after::apply)
         for (missing in 0 until 4) {
             val partial = truth.mapIndexed { i, p -> if (i == missing) null else p }
@@ -286,11 +286,16 @@ class PlacementTest {
             val followed = completeCorners(partial, before, followMotion = true)!![missing]
             val still = completeCorners(partial.mapIndexed { i, _ -> if (i == missing) null else BoardGeometry.MODEL_CALIBRATION_POINTS[i].let(before::apply) }, before, followMotion = true)!![missing]
             val want = truth[missing]
-            assertTrue("frozen stays at the old place", hypot(frozen.x - want.x, frozen.y - want.y) > 20.0)
+            assertTrue("frozen stays at the old place", hypot(frozen.x - want.x, frozen.y - want.y) > 8.0)
             assertTrue("followed ends up near the new place", hypot(followed.x - want.x, followed.y - want.y) < 6.0)
             val old = before.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[missing])
             assertTrue(hypot(still.x - old.x, still.y - old.y) < 1e-6)
         }
+        // A board that moved by far more than 5% of its size: the guess is refused, so nothing is scored on it.
+        val far = obliqueBoard(25.0, cx = 600.0, cy = 400.0)
+        val farCorners = BoardGeometry.MODEL_CALIBRATION_POINTS.map(far::apply)
+        assertNull(completeCorners(farCorners.mapIndexed { i, p -> if (i == 0) null else p }, before, followMotion = true))
+        assertTrue(completeCorners(farCorners.mapIndexed { i, p -> if (i == 0) null else p }, before) != null)
     }
 }
 class MlDartTrackerTest {

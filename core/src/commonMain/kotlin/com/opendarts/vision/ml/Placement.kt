@@ -62,13 +62,16 @@ object PlacementAdvisor {
  * had them to where they are now is applied to it. Unchanged (the identity) while the camera has not moved; without this the missing corner
  * stays where it was after the board or camera moved, and each fit built on it keeps it there.
  */
-private fun movedWithOthers(corners: List<Point?>, previous: Homography, m: Int, old: Point): Point {
+private fun movedWithOthers(corners: List<Point?>, previous: Homography, m: Int, old: Point): Point? {
     val ids = corners.indices.filter { it != m }
     val from = ids.map { previous.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[it]) }
     val to = ids.map { corners[it]!! }
+    val spread = maxOf(to.maxOf { it.x } - to.minOf { it.x }, to.maxOf { it.y } - to.minOf { it.y })
+    // Measured on reviewed corners: the guess is good (median 0.4% of the spread) for small moves, and worse than keeping the old place for big ones.
+    if (spread <= 0.0 || ids.indices.maxOf { hypot(to[it].x - from[it].x, to[it].y - from[it].y) } > FILL_MAX_MOVE * spread) return null
     // x' = a*x + b*y + c, solved exactly from three pairs with Cramer's rule.
     val det = from[0].x * (from[1].y - from[2].y) - from[0].y * (from[1].x - from[2].x) + (from[1].x * from[2].y - from[2].x * from[1].y)
-    if (kotlin.math.abs(det) < 1e-6) return old
+    if (kotlin.math.abs(det) < 1e-6) return null
     fun solve(v: List<Double>): Triple<Double, Double, Double> {
         val a = (v[0] * (from[1].y - from[2].y) - from[0].y * (v[1] - v[2]) + (v[1] * from[2].y - v[2] * from[1].y)) / det
         val b = (from[0].x * (v[1] - v[2]) - v[0] * (from[1].x - from[2].x) + (from[1].x * v[2] - from[2].x * v[1])) / det
@@ -77,13 +80,24 @@ private fun movedWithOthers(corners: List<Point?>, previous: Homography, m: Int,
     }
     val (ax, bx, cx) = solve(to.map { it.x })
     val (ay, by, cy) = solve(to.map { it.y })
-    return Point(ax * old.x + bx * old.y + cx, ay * old.x + by * old.y + cy)
+    val filled = Point(ax * old.x + bx * old.y + cx, ay * old.x + by * old.y + cy)
+    // A very oblique view (diagonals of the quadrilateral far apart in length) is where an affine guess is worst.
+    val all = corners.mapIndexed { i, p -> p ?: filled.also { check(i == m) } }
+    val d1 = hypot(all[0].x - all[1].x, all[0].y - all[1].y)
+    val d2 = hypot(all[2].x - all[3].x, all[2].y - all[3].y)
+    if (maxOf(d1, d2) > FILL_MAX_OBLIQUE * minOf(d1, d2)) return null
+    return filled
 }
+
+private const val FILL_MAX_MOVE = 0.05
+private const val FILL_MAX_OBLIQUE = 1.4
 
 /**
  * Fills in one missing corner. The four corners sit on a circle 90 degrees apart, so seen from any angle they are
  * the corners of a (nearly) parallelogram; with a [previous] fit the old position is used instead, which is exact
- * while the camera has not moved. Returns null if more than one corner is missing.
+ * while the camera has not moved. With [followMotion] the old position is moved along with the three seen corners, and
+ * null is returned when that guess is not trustworthy (the board moved a lot, or the view is very oblique), so nothing
+ * is scored on it. Returns null if more than one corner is missing.
  */
 fun completeCorners(corners: List<Point?>, previous: Homography? = null, followMotion: Boolean = false): List<Point>? {
     val missing = corners.indices.filter { corners[it] == null }
@@ -92,7 +106,7 @@ fun completeCorners(corners: List<Point?>, previous: Homography? = null, followM
     val m = missing.single()
     val predicted = if (previous != null) {
         val old = previous.apply(BoardGeometry.MODEL_CALIBRATION_POINTS[m])
-        if (followMotion) movedWithOthers(corners, previous, m, old) else old
+        if (followMotion) movedWithOthers(corners, previous, m, old) ?: return null else old
     } else {
         // Going around the board the corners are 0, 3, 1, 2; the missing one is its neighbours minus its opposite.
         val ring = intArrayOf(0, 3, 1, 2)

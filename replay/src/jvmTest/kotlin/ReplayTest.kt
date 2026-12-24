@@ -32,6 +32,8 @@ class ReplayTest {
         "c1c3n2s80" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.8f),
         "c3n2s60" to legacy.copy(commitSightings = 2, commitScore = 0.6f),
         "c3n2s80" to legacy.copy(commitSightings = 2, commitScore = 0.8f),
+        "c3n2s70" to legacy.copy(commitSightings = 2, commitScore = 0.7f),
+        "c3n2s75" to legacy.copy(commitSightings = 2, commitScore = 0.75f),
         "c1fresh" to legacy.copy(independentLooks = true, freshWhilePending = true),
         "c1c3n2s80fresh" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.8f, freshWhilePending = true),
         "experimental" to MlTrackerConfig.EXPERIMENTAL,
