@@ -149,7 +149,7 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
     BoxWithConstraints(modifier.fillMaxWidth().panel(26.dp, Pal.Raised)) {
         // Big enough to read from the oche: the number takes the width and the height that the other lines leave.
         val byWidth = maxWidth.value * if (fill) 0.36f else 0.3f
-        val byHeight = if (fill && maxHeight != Dp.Infinity) (maxHeight.value - 132f - 32f * extraLines) / 1.05f else Float.MAX_VALUE
+        val byHeight = if (fill && maxHeight != Dp.Infinity) (maxHeight.value - 132f - 40f * extraLines - (if (aim != null) 20f else 0f)) / 1.05f else Float.MAX_VALUE
         val bigSize = minOf(byWidth, byHeight, if (fill) 150f else 96f).coerceAtLeast(36f)
         val nameSize = if (fill) 28.sp else 20.sp
         val sideSize = if (fill) 20.sp else 14.sp
@@ -170,7 +170,10 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(s.big, color = Pal.Lime, fontFamily = Display, fontSize = bigSize.sp, lineHeight = (bigSize * 1.05f).sp, maxLines = 1)
                     if (s.struck != null) Text("from ${s.struck}  \u00B7  visit ${s.turn}", color = Pal.Muted, fontFamily = Body, fontSize = lineSize, maxLines = 1)
-                    aim?.let { Text(it, color = Pal.Sky, fontFamily = Display, fontSize = if (fill) 20.sp else 16.sp, maxLines = 1) }
+                    aim?.let {
+                        val aimSize = if (fill) 26f else 20f
+                        Text(it.replace("  ", " "), color = Pal.Sky, fontFamily = Display, fontSize = aimSize.sp, lineHeight = (aimSize * 1.3f).sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+                    }
                     finish?.let { Text("FINISH  $it", color = Pal.Amber, fontFamily = Display, fontSize = if (fill) 20.sp else 16.sp, maxLines = 1) }
                 }
             }

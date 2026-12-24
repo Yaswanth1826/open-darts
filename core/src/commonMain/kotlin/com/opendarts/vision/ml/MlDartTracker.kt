@@ -82,6 +82,8 @@ data class MlTrackerConfig(
     val freshWhilePending: Boolean = false,
     /** A corner the detector missed is moved along with the three it saw, instead of staying where the last fit had it (which freezes it when the camera or board moved). */
     val followMissingCorner: Boolean = false,
+    /** A mark outside the scoring area (a Miss) needs this many sightings whatever its score: a dart still in flight, blurred above the board, reads as one on its first look. */
+    val missSightings: Int = 1,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
@@ -91,7 +93,7 @@ data class MlTrackerConfig(
          * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal. Cached looks still count as sightings here (as in
          * legacy), but each confirmation logs how many were fresh; a production tracker must not count cached ones as independent evidence ([independentLooks]).
          */
-        val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true, followMissingCorner = true)
+        val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true,         followMissingCorner = true, missSightings = 2)
     }
 }
 
@@ -354,12 +356,22 @@ class MlDartTracker(
         }
         // Change 3: the score is provisional until enough independent sightings agree; it is then the median of them, not the first prediction.
         fun stable(c: Candidate): Boolean {
-            val sightings = if (c.best < config.commitScore) config.commitSightings else 1
+            val outside = hypot(c.board.x, c.board.y) > BoardGeometry.DOUBLE_OUTER_RADIUS
+            val sightings = maxOf(if (c.best < config.commitScore) config.commitSightings else 1, if (outside) config.missSightings else 1)
             return c.seen >= sightings && (sightings <= 1 || c.seen >= sightings + config.commitExtraSightings || c.spread() <= config.stableMm)
         }
         fun copyOfNewDart(board: Point, best: Float) = best < config.doubtfulScore && known.any { looks - it.since <= config.copyLooks && dist(it.board, board) <= config.nearDartMm }
         val next = ArrayList<Candidate>()
         val confirmed = ArrayList<Candidate>()
+        if (log != null && !handInWay && (unmatched.isNotEmpty() || unseen.isNotEmpty())) {
+            val fresh = if (found.fresh) "fresh" else "cached"
+            val read = unmatched.joinToString(" ") { (b, p, s) ->
+                val near = known.minByOrNull { dist(it.board, b) }?.let { " near=${fmt(dist(it.board, b))}mm${if (it.ignored) "(ignored)" else ""}" } ?: ""
+                "new(${fmt(b.x)},${fmt(b.y)} s=${fmt(s.toDouble(), 2)}$near${if (candidates.any { dist(it.board, b) <= config.sameDartMm }) " pending" else ""})"
+            }
+            val gone = unseen.joinToString(" ") { "unseen(${fmt(it.board.x)},${fmt(it.board.y)} misses=${it.misses})" }
+            log?.invoke("look $fresh known=${known.size} $read $gone".trimEnd())
+        }
         for ((board, pixel, score) in unmatched) {
             val candidate = candidates.firstOrNull { dist(it.board, board) <= config.sameDartMm }
             if (candidate != null) candidates.remove(candidate)

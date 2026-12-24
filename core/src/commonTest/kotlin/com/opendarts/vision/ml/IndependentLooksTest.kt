@@ -86,6 +86,18 @@ class IndependentLooksTest {
     }
 
     @Test
+    fun aMissNeedsTwoSightingsButADartOnTheBoardDoesNot() {
+        fun counts(at: Point): List<Int> {
+            val tracker = MlDartTracker({ _, _ ->
+                FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }, listOf(boardToPixel.apply(at.x, at.y)), listOf(0.9f))
+            }, MlTrackerConfig.EXPERIMENTAL.copy(missSightings = 3))
+            return (0 until 3).map { tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>().size }
+        }
+        assertEquals(listOf(0, 0, 1), counts(Point(0.0, 190.0)))
+        assertEquals(listOf(0, 1, 0), counts(BoardGeometry.centreOf(hit)))
+    }
+
+    @Test
     fun aSteadyDartIsReportedAfterTheCommitSightings() {
         val tracker = tracker(MlTrackerConfig.LEGACY.copy(independentLooks = true, commitSightings = 3))
         dart = centre

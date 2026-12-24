@@ -1,4 +1,4 @@
-package com.opendarts.ui.game
+﻿package com.opendarts.ui.game
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,27 +109,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var pulledWhileEditing by remember { mutableStateOf(false) }
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
-    val models = remember { TfliteDartNet.available(context) }
-    var model by remember { mutableStateOf(TfliteDartNet.chosen(context)) }
-    val sectionPresent = remember { TfliteSectionNet.present(context) }
-    var sectionMode by remember { mutableStateOf(SectionMode.get(context)) }
-    var experimentalTracker by remember { mutableStateOf(DetectionOptions.experimentalTracker(context)) }
-    var sectionMargin by remember { mutableStateOf(SectionMode.margin(context)) }
+    val model = remember { TfliteDartNet.chosen(context) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
-    var boardCal by remember { mutableStateOf(BoardCalMode.get(context)) }
-    val jointPresent = remember { JointNet.present(context) }
-    val refinerPresent = remember { TipRefiner.present(context) }
-    val wholeBoardPresent = remember { WholeBoard.present(context) && boardNetPresent }
-    var dartSource by remember {
-        mutableStateOf(DartSource.get(context).let {
-            if ((it.usesJoint && !jointPresent) || (it == DartSource.DARTNET_REFINED && !refinerPresent) || (it == DartSource.WHOLE_BOARD && !wholeBoardPresent)) DartSource.YOLOX else it
-        })
-    }
-    val camera = remember(model, sectionMode, boardCal, dartSource, experimentalTracker) {
+    val camera = remember {
         ScoringCamera(
             store,
-            experimentalTracker = experimentalTracker,
-            trackerLog = if (experimentalTracker) DartNetLog(context)::write else null,
+            experimentalTracker = true,
+            trackerLog = DartNetLog(context)::write,
             onEvent = { event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> { markers.add(event.pixel); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); session.throwDart(event.hit, fromCamera = true, spot = event.board) }
@@ -146,25 +132,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             },
             onStatus = { status = it },
             capture = DebugCapture(context),
-            net = if (dartSource == DartSource.YOLOX) TfliteDartNet.loadOrNull(context, model) else null,
+            net = TfliteDartNet.loadOrNull(context, model),
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             modelName = model,
             zoomPass = DetectionOptions.zoomPass(context),
             farPass = DetectionOptions.farPass(context),
-            sectionNet = if (sectionPresent && sectionMode != SectionMode.OFF) TfliteSectionNet.loadOrNull(context) { SectionLog(context).write("SectionNet failed to load: $it") } else null,
-            sectionMode = sectionMode,
-            sectionMarginMm = SectionMode.margin(context),
-            sectionLog = if (sectionPresent) SectionLog(context)::write else null,
-            boardNet = if ((dartSource == DartSource.YOLOX && boardNetPresent && boardCal == BoardCalMode.AUTO) || dartSource == DartSource.WHOLE_BOARD) TfliteBoardNet.loadOrNull(context) { SectionLog(context).write("BoardNet failed to load: $it") } else null,
-            joint = if (dartSource.usesJoint) JointNet.loadOrNull(context) { DartNetLog(context).write("DartNet failed to load: $it") } else null,
-            refiner = if (dartSource == DartSource.DARTNET_REFINED) TipRefiner.loadOrNull(context) { DartNetLog(context).write("Tip refiner failed to load: $it") } else null,
-            dartNetLog = when {
-                dartSource.usesJoint -> DartNetLog(context)::write
-                dartSource == DartSource.WHOLE_BOARD -> WholeBoardLog(context)::write
-                else -> null
-            },
-            wholeBoard = if (dartSource == DartSource.WHOLE_BOARD) WholeBoard.loadOrNull(context) { WholeBoardLog(context).write("Whole-board model failed to load: $it") } else null,
+            boardNet = if (boardNetPresent) TfliteBoardNet.loadOrNull(context) { DartNetLog(context).write("BoardNet failed to load: $it") } else null,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -189,7 +163,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     }
 
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 16 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
+    val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
         CameraArea(
             camera, status, markers, aligning, guide, { guide = it }, showBoard, round, session.message, game.isFinished,
@@ -249,62 +223,6 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 dismiss()
                 camera.deleteCollected { saved = "Training photos deleted" }
             }
-        }
-        if (jointPresent || wholeBoardPresent) {
-            MenuItem("Dart source: ${dartSource.label} (tap to switch)") {
-                dismiss()
-                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-                val next = DartSource.next(dartSource, jointPresent, refinerPresent, wholeBoardPresent)
-                DartSource.set(context, next)
-                dartSource = next
-                saved = "Dart source: ${next.label}"
-            }
-        }
-        if (models.size > 1) {
-            MenuItem("Detector: ${TfliteDartNet.label(model)} (tap to switch)") {
-                dismiss()
-                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-                val next = models[(models.indexOf(model) + 1) % models.size]
-                TfliteDartNet.choose(context, next)
-                model = next
-                saved = "Detector: ${TfliteDartNet.label(next)}"
-            }
-        }
-        if (boardNetPresent) {
-            MenuItem("Calibration: ${boardCal.label} (tap to switch)") {
-                dismiss()
-                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-                val next = BoardCalMode.next(boardCal)
-                BoardCalMode.set(context, next)
-                boardCal = next
-                saved = "Calibration: ${next.label}"
-            }
-        }
-        if (sectionPresent) {
-            MenuItem("SectionNet: ${sectionMode.label} (tap to switch)") {
-                dismiss()
-                if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-                val next = SectionMode.next(sectionMode)
-                SectionMode.set(context, next)
-                sectionMode = next
-                saved = "SectionNet: ${next.label}"
-            }
-        }
-        if (sectionPresent && (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            MenuItem("Hybrid margin: ${SectionMode.marginLabel(sectionMargin)} (tap to change)") {
-                val next = SectionMode.nextMargin(sectionMargin)
-                SectionMode.setMargin(context, next)
-                sectionMargin = next
-                camera.sectionMarginMm = next
-                saved = "Hybrid margin: ${SectionMode.marginLabel(next)}"
-            }
-        }
-        MenuItem("Tracker: ${if (experimentalTracker) "experimental" else "legacy"} (tap to switch)") {
-            dismiss()
-            if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
-            experimentalTracker = !experimentalTracker
-            DetectionOptions.setExperimentalTracker(context, experimentalTracker)
-            saved = "Tracker: ${if (experimentalTracker) "experimental" else "legacy"}"
         }
         MenuItem("Setup tips") { dismiss(); tips = true }
     }
