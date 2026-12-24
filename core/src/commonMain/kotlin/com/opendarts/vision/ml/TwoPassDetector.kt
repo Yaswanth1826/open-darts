@@ -11,8 +11,17 @@ import kotlin.time.TimeSource
  * The corners are in the order of [BoardGeometry.MODEL_CALIBRATION_POINTS]. [strengths] are the network's scores of the darts, in the same order
  * (empty when they are not known: every dart then counts as sure).
  */
-class FrameDetections(val corners: List<Point?>, val darts: List<Point>, val strengths: List<Float> = emptyList()) {
+class FrameDetections(
+    val corners: List<Point?>,
+    val darts: List<Point>,
+    val strengths: List<Float> = emptyList(),
+    /** False when the darts are a repeat of an earlier network run (the picture had not changed), so they are no new evidence. */
+    val fresh: Boolean = true,
+) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
+
+    /** The same answer again, marked as not a new network run. */
+    fun repeated() = FrameDetections(corners, darts, strengths, fresh = false)
 
     /** How sure the network was of dart [index] (0..1). */
     fun strengthOf(index: Int): Float = strengths.getOrNull(index) ?: 1f
@@ -94,7 +103,7 @@ class TwoPassDetector(
             cachedLooks++
             spent.skipped++
             spent.detectMs = start.elapsedNow().inWholeMilliseconds
-            return before
+            return before.repeated()
         }
         cachedLooks = 0
         return detectNow(frame, hint).also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }

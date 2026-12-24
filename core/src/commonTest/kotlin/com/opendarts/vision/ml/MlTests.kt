@@ -712,7 +712,7 @@ class MlDartTrackerTest {
     }
 
     @Test
-    fun aWeakSecondDartThatVisiblyLandedBesideAnotherIsScoredAtOnce() {
+    fun aWeakSecondDartThatVisiblyLandedBesideAnotherIsScoredOnItsSecondLook() {
         val a = DartHit(15, Multiplier.DOUBLE)
         val aPixel = pixelOf(a)
         val bPixel = boardToPixel.apply(besideInMm(a, 3.6))
@@ -722,6 +722,7 @@ class MlDartTrackerTest {
         assertEquals(1, tracker.darts)
         visible = listOf(aPixel, bPixel)
         strengths = listOf(0.9f, 0.14f)
+        assertTrue(landed(tracker.process(sceneWithDartsAt(aPixel, bPixel))).isEmpty())
         assertEquals(1, landed(tracker.process(sceneWithDartsAt(aPixel, bPixel))).size)
         assertEquals(2, tracker.darts)
     }

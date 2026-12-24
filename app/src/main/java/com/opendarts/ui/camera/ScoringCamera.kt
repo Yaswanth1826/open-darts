@@ -102,7 +102,7 @@ class ScoringCamera(
                 runCatching { c.update(frame) }.getOrNull()?.also { boardTiming = "$it, ${System.currentTimeMillis() - started} ms, ${(boardNet as? TfliteBoardNet)?.backend ?: "?"}" }
             }
             val corners = look?.corners
-            if (corners == null) found else FrameDetections(corners, found.darts, found.strengths)
+            if (corners == null) found else FrameDetections(corners, found.darts, found.strengths, found.fresh)
         })
         else -> null
     }

@@ -66,7 +66,23 @@ data class MlTrackerConfig(
     val confirmLooksDoubtful: Int = 4,
     /** A weak mark beside a dart that was confirmed only this many looks ago is that dart seen twice, not a second dart: the next one cannot land that fast. */
     val copyLooks: Int = 4,
-)
+    /** Change 1: a look whose detections repeat an earlier network run (the picture had not changed) is no new evidence: it adds no sighting and no miss. False = the old behaviour. */
+    val independentLooks: Boolean = true,
+    /** Change 2 (tested, not adopted: it cost recall in the replay): the picture around a tip counts as changed when enough blocks within this many pixels changed. */
+    val tipChangeRadiusPx: Double = 40.0,
+    /** Change 3: a new dart is only reported after this many independent sightings, as the median of them (1 = the first look decides, as before)... */
+    val commitSightings: Int = 2,
+    /** ...but only for a dart whose best network score is below this (a sure mark, scored at or above it, is trusted from its first look). */
+    val commitScore: Float = 0.8f,
+    /** ...and when the sightings still scatter by more than this (mm from their median) it waits for more, up to [commitSightings] + [commitExtraSightings]. */
+    val stableMm: Double = 3.0,
+    val commitExtraSightings: Int = 2,
+) {
+    companion object {
+        /** The tracker as it was before the replay-tested changes, for comparing against or switching back. */
+        val LEGACY = MlTrackerConfig(independentLooks = false, commitSightings = 1, commitScore = 1.1f)
+    }
+}
 
 /** A dart the tracker knew about, kept so a new tracker (the screen was rebuilt, the phone turned) carries on where the old one stopped. */
 data class RememberedDart(val board: Point, val ignored: Boolean)
@@ -99,6 +115,9 @@ class MlDartTracker(
             pixel = median(pixels)
         }
 
+        /** The largest distance (mm) of a recent sighting from the median tip. */
+        fun spread(): Double = boards.maxOf { hypot(it.x - board.x, it.y - board.y) }
+
         private fun median(points: List<Point>): Point {
             fun mid(values: List<Double>): Double {
                 val s = values.sorted()
@@ -125,7 +144,7 @@ class MlDartTracker(
     private var adoptNext = 0
     private var adoptLooksLeft = 0
     private var movedLooks = 0
-    private val reference = ChangeReference()
+    private val reference = ChangeReference(radius = config.tipChangeRadiusPx)
 
     var state = TrackerState.WAITING_FOR_BOARD
         private set
@@ -259,8 +278,9 @@ class MlDartTracker(
             dart.rematched = true
             dart.vanished = false
         }
+        val independent = found.fresh || !config.independentLooks
         for (dart in known.toList()) if (dart !in taken) {
-            if (!handInWay) dart.misses++
+            if (!handInWay && independent) dart.misses++
             unseen += dart
         }
         val steady = !handInWay && !settling && graceLooks == 0 && off <= config.trustRawFraction
@@ -303,6 +323,11 @@ class MlDartTracker(
                 else -> maxOf(needed, config.confirmLooksStatic)
             }
         }
+        // Change 3: the score is provisional until enough independent sightings agree; it is then the median of them, not the first prediction.
+        fun stable(c: Candidate): Boolean {
+            val sightings = if (c.best < config.commitScore) config.commitSightings else 1
+            return c.seen >= sightings && (sightings <= 1 || c.seen >= sightings + config.commitExtraSightings || c.spread() <= config.stableMm)
+        }
         fun copyOfNewDart(board: Point, best: Float) = best < config.doubtfulScore && known.any { looks - it.since <= config.copyLooks && dist(it.board, board) <= config.nearDartMm }
         val next = ArrayList<Candidate>()
         val confirmed = ArrayList<Candidate>()
@@ -312,13 +337,16 @@ class MlDartTracker(
             val best = maxOf(score, candidate?.best ?: 0f)
             if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
+                if (!independent) { next += candidate; continue }
                 candidate.see(board, pixel)
                 candidate.seen++
                 candidate.best = best
-                if (!holding && (candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel)))) confirmed += candidate else next += candidate
+                val ready = candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
+                if (!holding && ready && stable(candidate)) confirmed += candidate else next += candidate
             } else {
+                if (!independent) continue
                 val dart = Candidate(board, pixel, looks, best = score)
-                if (config.confirmLooksWithChange <= 1 && fresh(pixel)) confirmed += dart else next += dart
+                if (config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
             }
         }
         // A hand can hide a dart for a look; do not forget it was seen.

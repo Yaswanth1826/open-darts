@@ -1,0 +1,93 @@
+package com.opendarts.vision.ml
+
+import com.opendarts.game.model.DartHit
+import com.opendarts.game.model.Multiplier
+import com.opendarts.geometry.BoardGeometry
+import com.opendarts.geometry.Homography
+import com.opendarts.geometry.Point
+import com.opendarts.testing.assertEquals
+import com.opendarts.testing.assertTrue
+import com.opendarts.vision.TrackerEvent
+import kotlin.math.hypot
+import kotlin.test.Test
+
+/** Pipeline changes 1 and 3: repeated (cached) detections are no new evidence, and a score is the median of several independent sightings. */
+class IndependentLooksTest {
+    private val frame = ColorFrame(640, 480, ByteArray(640 * 480 * 3))
+    private val corners = listOf(Point(268.0, 66.0), Point(384.0, 421.0), Point(112.0, 296.0), Point(525.0, 190.0))
+    private val boardToPixel = Homography.fromFourPoints(BoardGeometry.MODEL_CALIBRATION_POINTS, corners)
+    private val hit = DartHit(20, Multiplier.TRIPLE)
+    private val centre = boardToPixel.apply(BoardGeometry.centreOf(hit))
+
+    private var dart: Point? = null
+    private var fresh = true
+    private fun tracker(config: MlTrackerConfig) = MlDartTracker({ _, _ ->
+        val pixels = listOfNotNull(dart)
+        FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }, pixels, pixels.map { 0.9f }, fresh)
+    }, config)
+
+    private fun landings(tracker: MlDartTracker, looks: Int, isFresh: Boolean): List<TrackerEvent.DartLanded> {
+        fresh = isFresh
+        return (0 until looks).flatMap { tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>() }
+    }
+
+    @Test
+    fun repeatedDetectionsConfirmADartInTheLegacyTrackerButNotInTheIndependentOne() {
+        dart = centre
+        assertEquals(1, landings(tracker(MlTrackerConfig.LEGACY), 3, false).size)
+        val independent = tracker(MlTrackerConfig.LEGACY.copy(independentLooks = true))
+        assertTrue(landings(independent, 6, false).isEmpty())
+        assertEquals(1, landings(independent, 3, true).size)
+    }
+
+    @Test
+    fun repeatedDetectionsDoNotRemoveADart() {
+        dart = centre
+        val independent = tracker(MlTrackerConfig.LEGACY.copy(independentLooks = true))
+        assertEquals(1, landings(independent, 4, true).size)
+        dart = null
+        landings(independent, 30, false)
+        assertEquals(1, independent.darts)
+        landings(independent, 30, true)
+        assertEquals(0, independent.darts)
+    }
+
+    @Test
+    fun theScoreIsTheMedianOfTheSightingsNotTheFirstPrediction() {
+        val config = MlTrackerConfig.LEGACY.copy(independentLooks = true, commitSightings = 3)
+        val tracker = tracker(config)
+        val first = Point(centre.x + 6.0, centre.y)
+        val readings = listOf(first, centre, Point(centre.x - 0.5, centre.y), Point(centre.x + 0.4, centre.y), centre)
+        val landed = ArrayList<TrackerEvent.DartLanded>()
+        fresh = true
+        for (reading in readings) {
+            dart = reading
+            landed += tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>()
+        }
+        assertEquals(1, landed.size)
+        val truth = BoardGeometry.centreOf(hit)
+        assertTrue(hypot(landed[0].board.x - truth.x, landed[0].board.y - truth.y) < 2.0)
+    }
+
+    @Test
+    fun aSureMarkIsTrustedFromItsFirstLookButAWeakOneWaitsForASecond() {
+        val gated = MlTrackerConfig.LEGACY.copy(independentLooks = true, commitSightings = 3, commitScore = 0.7f)
+        fun counts(score: Float): List<Int> {
+            val tracker = MlDartTracker({ _, _ ->
+                FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }, listOf(centre), listOf(score))
+            }, gated)
+            return (0 until 3).map { tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>().size }
+        }
+        assertEquals(listOf(0, 1, 0), counts(0.9f))
+        assertEquals(listOf(0, 0, 1), counts(0.65f))
+    }
+
+    @Test
+    fun aSteadyDartIsReportedAfterTheCommitSightings() {
+        val tracker = tracker(MlTrackerConfig.LEGACY.copy(independentLooks = true, commitSightings = 3))
+        dart = centre
+        fresh = true
+        val counts = (0 until 4).map { tracker.process(frame).filterIsInstance<TrackerEvent.DartLanded>().size }
+        assertEquals(listOf(0, 0, 1, 0), counts)
+    }
+}
