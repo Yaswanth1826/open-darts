@@ -6,6 +6,7 @@ import com.opendarts.geometry.Point
 import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.TrackerState
 import kotlin.math.hypot
+import kotlin.math.pow
 
 private const val WOBBLE_DECAY = 0.95
 private const val MOVED_FLOOR_MM = 4.0
@@ -85,8 +86,12 @@ data class MlTrackerConfig(
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
         val LEGACY = MlTrackerConfig()
-        /** Experimental, off by default until live-validated: fresh-look confirmation, weak darts need 2 agreeing sightings, fresh runs while pending. */
-        val EXPERIMENTAL = MlTrackerConfig(independentLooks = true, commitSightings = 2, commitScore = 0.8f, freshWhilePending = true, followMissingCorner = true)
+        /**
+         * Experimental, off by default until live-validated: the best replay configuration (legacy sightings, a dart whose best score is below 0.75 needs 2 sightings),
+         * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal. Cached looks still count as sightings here (as in
+         * legacy), but each confirmation logs how many were fresh; a production tracker must not count cached ones as independent evidence ([independentLooks]).
+         */
+        val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true, followMissingCorner = true)
     }
 }
 
@@ -108,7 +113,11 @@ class MlDartTracker(
         val since: Long = seenAt
     }
     /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. [best] is the highest score the network gave it. */
-    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f) {
+    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f, val bornMs: Long = 0L) {
+        /** How many of the sightings came from a fresh network run and how many from a cached (repeated) one; logged for live analysis. */
+        var freshSightings = 0
+        var cachedSightings = 0
+        fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
         private val pixels = arrayListOf(pixel)
 
@@ -141,6 +150,13 @@ class MlDartTracker(
     private var jumps = 0
     private var jumpCorners: List<Point>? = null
     private var lost = 0
+    /** Live-test diagnostics: one line per confirmed dart (fresh or cached sightings, delay) and per calibration outage; null = silent. */
+    var log: ((String) -> Unit)? = null
+    var calibrationFailures = 0
+        private set
+    private var outageSince: Long? = null
+    private var outageLooks = 0L
+    private fun fmt(v: Double, digits: Int = 1): String { val k = 10.0.pow(digits); return (kotlin.math.round(v * k) / k).toString() }
     private var settling = false
     private var graceLooks = 0
     private val scene = SceneMotion(config.handChangeShare)
@@ -245,10 +261,14 @@ class MlDartTracker(
         if (handInWay) lastHandLook = looks
         calmLooks = if (handInWay) 0 else calmLooks + 1
         val found = detect(frame, corners)
-        val cal = completeCorners(found.corners, boardToPixel, config.followMissingCorner) ?: return lostBoard()
+        val cal = completeCorners(found.corners, boardToPixel, config.followMissingCorner) ?: return lostBoard(nowMillis, "corners ${found.corners.count { it != null }}/4 or unreliable fill")
         val rawShift = corners?.let { prev -> cal.indices.maxOf { dist(cal[it], prev[it]) } } ?: 0.0
         wobblePx = maxOf(rawShift, wobblePx * WOBBLE_DECAY)
-        val smoothed = fit(cal, frame) ?: return lostBoard()
+        val smoothed = fit(cal, frame) ?: return lostBoard(nowMillis, "implausible corners")
+        if (outageSince != null) {
+            log?.invoke("calibration restored after ${looks - outageLooks} looks, ${nowMillis - outageSince!!}ms; ${known.size} darts kept")
+            outageSince = null
+        }
         lost = 0
         if (settling) return emptyList()
         if (graceLooks > 0) graceLooks--
@@ -349,12 +369,13 @@ class MlDartTracker(
                 if (!independent) { next += candidate; continue }
                 candidate.see(board, pixel)
                 candidate.seen++
+                candidate.count(found.fresh)
                 candidate.best = best
                 val ready = candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
                 if (!holding && ready && stable(candidate)) confirmed += candidate else next += candidate
             } else {
                 if (!independent) continue
-                val dart = Candidate(board, pixel, looks, best = score)
+                val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
                 if (config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
             }
         }
@@ -396,7 +417,9 @@ class MlDartTracker(
             }
             known += Known(candidate.board, candidate.pixel, looks)
             if (adoptNext > 0) { adoptNext--; continue }
-            events += TrackerEvent.DartLanded(BoardGeometry.hitInPicture(candidate.board), candidate.board, candidate.pixel)
+            val hit = BoardGeometry.hitInPicture(candidate.board)
+            log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}")
+            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel)
         }
 
         if (removed > 0) events += TrackerEvent.DartsRemoved(darts)
@@ -430,7 +453,13 @@ class MlDartTracker(
     }
 
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
-    private fun lostBoard(): List<TrackerEvent> {
+    private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
+        if (outageSince == null) {
+            outageSince = nowMillis
+            outageLooks = looks
+            calibrationFailures++
+            log?.invoke("calibration lock failed #$calibrationFailures: $why; scoring paused, ${known.size} darts kept")
+        }
         if (boardToPixel == null || ++lost > config.holdLooks) state = TrackerState.WAITING_FOR_BOARD
         return emptyList()
     }

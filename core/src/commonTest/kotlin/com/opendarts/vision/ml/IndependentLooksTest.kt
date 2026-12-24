@@ -8,6 +8,7 @@ import com.opendarts.geometry.Point
 import com.opendarts.testing.assertEquals
 import com.opendarts.testing.assertTrue
 import com.opendarts.vision.TrackerEvent
+import com.opendarts.vision.TrackerState
 import kotlin.math.hypot
 import kotlin.test.Test
 
@@ -21,9 +22,11 @@ class IndependentLooksTest {
 
     private var dart: Point? = null
     private var fresh = true
+    private var badCorners = false
     private fun tracker(config: MlTrackerConfig) = MlDartTracker({ _, _ ->
         val pixels = listOfNotNull(dart)
-        FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }, pixels, pixels.map { 0.9f }, fresh)
+        val c = BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }
+        FrameDetections(if (badCorners) listOf(c[0], null, null, null) else c, pixels, pixels.map { 0.9f }, fresh)
     }, config)
 
     private fun landings(tracker: MlDartTracker, looks: Int, isFresh: Boolean): List<TrackerEvent.DartLanded> {
@@ -110,6 +113,36 @@ class IndependentLooksTest {
     fun theDefaultConfigIsTheLegacyTrackerAndTheExperimentalOneIsOptIn() {
         assertEquals(MlTrackerConfig.LEGACY, MlTrackerConfig())
         assertTrue(!MlTrackerConfig().independentLooks)
-        assertTrue(MlTrackerConfig.EXPERIMENTAL.independentLooks)
+        assertTrue(!MlTrackerConfig.EXPERIMENTAL.independentLooks)
+        assertEquals(0.75f, MlTrackerConfig.EXPERIMENTAL.commitScore)
+        assertEquals(2, MlTrackerConfig.EXPERIMENTAL.commitSightings)
+        assertTrue(MlTrackerConfig.EXPERIMENTAL.freshWhilePending && MlTrackerConfig.EXPERIMENTAL.followMissingCorner)
+    }
+
+    @Test
+    fun confirmationsLogTheirFreshAndCachedSightings() {
+        dart = centre
+        val lines = ArrayList<String>()
+        val t = tracker(MlTrackerConfig.EXPERIMENTAL).also { it.log = { l -> lines += l } }
+        landings(t, 4, true)
+        assertTrue(lines.any { it.startsWith("confirm ") && it.contains("fresh=") && it.contains("cached=") && it.contains("delay=") })
+    }
+
+    @Test
+    fun aCalibrationLossIsLoggedScoringResumesAndKnownDartsAreKept() {
+        dart = centre
+        val lines = ArrayList<String>()
+        val t = tracker(MlTrackerConfig.EXPERIMENTAL).also { it.log = { l -> lines += l } }
+        assertEquals(1, landings(t, 4, true).size)
+        badCorners = true
+        landings(t, 20, true)
+        assertTrue(lines.any { it.startsWith("calibration lock failed") })
+        assertEquals(TrackerState.WAITING_FOR_BOARD, t.state)
+        assertEquals(1, t.darts)
+        badCorners = false
+        landings(t, 3, true)
+        assertEquals(TrackerState.READY, t.state)
+        assertEquals(1, t.darts)
+        assertTrue(lines.any { it.startsWith("calibration restored") })
     }
 }

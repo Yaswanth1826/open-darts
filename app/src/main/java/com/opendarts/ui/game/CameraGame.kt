@@ -129,6 +129,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         ScoringCamera(
             store,
             experimentalTracker = experimentalTracker,
+            trackerLog = if (experimentalTracker) DartNetLog(context)::write else null,
             onEvent = { event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> { markers.add(event.pixel); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); session.throwDart(event.hit, fromCamera = true, spot = event.board) }

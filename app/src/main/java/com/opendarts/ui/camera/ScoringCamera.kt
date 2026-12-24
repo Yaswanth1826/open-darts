@@ -89,6 +89,8 @@ class ScoringCamera(
     private val wholeBoard: WholeBoard? = null,
     /** The experimental tracker settings (fresh-look confirmation, two sightings for weak darts) instead of the legacy ones. */
     private val experimentalTracker: Boolean = false,
+    /** Live-test diagnostics of the experimental tracker (confirmations with fresh/cached sightings and delay, calibration outages); goes to dartnet_log.txt. */
+    trackerLog: ((String) -> Unit)? = null,
 ) {
     private val trackerConfig = if (experimentalTracker) MlTrackerConfig.EXPERIMENTAL else MlTrackerConfig.LEGACY
     private val sectionReader = sectionNet?.let { SectionReader(it) }
@@ -109,7 +111,7 @@ class ScoringCamera(
             if (corners == null) found else FrameDetections(corners, found.darts, found.strengths, found.fresh)
         }, trackerConfig)
         else -> null
-    }
+    }.also { it?.log = trackerLog }
 
     /** One look of the whole-board source: BoardNet flattens the board, the section model names the sections that hold darts. */
     private fun detectSections(frame: ColorFrame, board: WholeBoard, calibrator: BoardCalibrator): FrameDetections {
