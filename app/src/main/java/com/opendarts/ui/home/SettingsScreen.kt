@@ -72,6 +72,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
     var simulate by remember { mutableStateOf(entitlements.simulateFreePlan) }
     var tips by remember { mutableStateOf(false) }
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
+    var accuracyFirst by remember { mutableStateOf(DetectionOptions.accuracyFirstTracker(context)) }
     var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
     var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
     var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
@@ -160,6 +161,10 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
             }
             if (entitlements.isDebugBuild) {
                 SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
+                PassSwitch("Accuracy-first tracker (experimental)", "Waits for several stable readings before scoring. May miss more darts. Turn off to use the standard tracker. Applies from the next camera game.", accuracyFirst) {
+                    accuracyFirst = it
+                    DetectionOptions.setAccuracyFirstTracker(context, it)
+                }
                 PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
                 PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
                 PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }

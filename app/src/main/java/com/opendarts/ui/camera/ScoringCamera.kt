@@ -89,10 +89,16 @@ class ScoringCamera(
     private val wholeBoard: WholeBoard? = null,
     /** The experimental tracker settings (fresh-look confirmation, two sightings for weak darts) instead of the legacy ones. */
     private val experimentalTracker: Boolean = false,
+    /** The accuracy-first tracker (wins over [experimentalTracker]): no score before several fresh, settled sightings. */
+    private val accuracyFirst: Boolean = false,
     /** Live-test diagnostics of the experimental tracker (confirmations with fresh/cached sightings and delay, calibration outages); goes to dartnet_log.txt. */
-    trackerLog: ((String) -> Unit)? = null,
+    private val trackerLog: ((String) -> Unit)? = null,
 ) {
-    private val trackerConfig = if (experimentalTracker) MlTrackerConfig.EXPERIMENTAL else MlTrackerConfig.LEGACY
+    private val trackerConfig = when {
+        accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
+        experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
+        else -> MlTrackerConfig.LEGACY
+    }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
@@ -216,8 +222,17 @@ class ScoringCamera(
         set(value) { collector?.enabled = value }
     @Volatile private var collected = collector?.count() ?: 0
     private var lastSample = 0L
-    @Volatile private var lastCorners: List<Point>? = null
-    @Volatile private var lastDarts: List<Point> = emptyList()
+    // Publish the picture and its annotations together for UI callbacks during inference.
+    private data class Capture(
+        val frame: com.opendarts.vision.ml.ColorFrame,
+        val corners: List<Point>,
+        val fit: Homography?,
+        val darts: List<Point>,
+        val unsettled: Boolean,
+    ) {
+        val suffix get() = if (unsettled) "-unsettled" else ""
+    }
+    @Volatile private var lastCapture: Capture? = null
 
     /**
      * The player corrected a dart: [was] is what the camera scored (null if it saw nothing there), [now] what the player says
@@ -228,18 +243,31 @@ class ScoringCamera(
         sectionLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"}")
         if (joint != null || wholeBoard != null) dartNetLog?.invoke("fix was=${was ?: "-"} now=${now ?: "-"} seen=${seenAt?.let { "(${"%.1f".format(it.x)},${"%.1f".format(it.y)})" } ?: "-"}")
         if (!collecting || !mlActive) return
-        val frame = lastColor ?: return
-        val corners = lastCorners ?: return
-        val toPixel = mlTracker?.boardToPixel ?: return
+        val shot = lastCapture ?: return
+        val toPixel = shot.fit ?: return
         val fix = org.json.JSONObject().put("was", was?.toString() ?: "").put("now", now?.toString() ?: "")
         seenAt?.let { toPixel.apply(it).let { p -> fix.put("wasPixel", org.json.JSONArray().put(p.x).put(p.y)) } }
         now?.let { toPixel.apply(BoardGeometry.centreOf(it)).let { p -> fix.put("nowPixel", org.json.JSONArray().put(p.x).put(p.y)) } }
-        collector?.save(frame, corners, lastDarts, TrainingCollector.fixNote(was?.toString(), now?.toString()), fix) { n ->
+        collector?.save(shot.frame, shot.corners, shot.darts, TrainingCollector.fixNote(was?.toString(), now?.toString()) + shot.suffix, fix) { n ->
             if (n >= 0) {
                 collected = n
                 lastStatus?.let { publish(it.copy(collected = n)) }
             }
         }
+    }
+
+    /** Saves the current frame as a training photo on the player's request, tagged with [tag], whether or not automatic collecting is on. Returns false if no frame or calibration is available. */
+    fun captureNow(tag: String): Boolean {
+        val shot = lastCapture ?: return false
+        if (shot.corners.size != 4 || collector == null) return false
+        dartNetLog?.invoke("manual-capture tag=$tag")
+        collector.save(shot.frame, shot.corners, shot.darts, "manual-${tag.filter { it.isLetterOrDigit() || it == '-' }}${shot.suffix}") { n ->
+            if (n >= 0) {
+                collected = n
+                lastStatus?.let { publish(it.copy(collected = n)) }
+            }
+        }
+        return true
     }
 
     fun deleteCollected(onDone: () -> Unit) {
@@ -393,10 +421,12 @@ class ScoringCamera(
         val beforeFrame = tracker.referenceFrame
         val beforeFit = tracker.referenceFit
         val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
-        lastCorners = tracker.cornerPixels
         if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
         if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
-        lastDarts = tracker.dartPixels
+        val unsettled = tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
+        lastCapture = tracker.cornerPixels?.let {
+            Capture(colour, it, tracker.boardToPixel, if (unsettled) emptyList() else tracker.dartPixels, unsettled)
+        }
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
@@ -416,10 +446,15 @@ class ScoringCamera(
         }
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs))
         events.forEach { event ->
-            if (collecting) collect(event, colour, tracker)
-            main.post { onEvent(event) }
+            if (collecting && !unsettled) collect(event, colour, tracker)
+            main.post {
+                onEvent(event)
+                if (event is TrackerEvent.DartLanded) event.firstSeenMillis?.let { first ->
+                    trackerLog?.invoke("score-delivered ${event.hit} firstSeenToCallbackMs=${System.currentTimeMillis() - first}")
+                }
+            }
         }
-        if (collecting && ready && !tracker.handInWay && now - lastSample >= SAMPLE_MS) collect(null, colour, tracker)
+        if (collecting && !unsettled && now - lastSample >= SAMPLE_MS) collect(null, colour, tracker)
     }
 
     /** Reads a landed dart with SectionNet when it is on; in hybrid mode the picture decides near a wire, otherwise the score is left as it is and only logged. */

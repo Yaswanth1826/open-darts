@@ -20,6 +20,12 @@ object DetectionOptions {
     fun experimentalTracker(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("experimental_tracker", false)
     fun setExperimentalTracker(context: Context, on: Boolean) = set(context, "experimental_tracker", on)
 
+    /** The accuracy-first tracker (several fresh, settled sightings before any score); opt-in for debug games. */
+    fun accuracyFirstTracker(context: Context) =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("accuracy_first_tracker", false)
+    fun setAccuracyFirstTracker(context: Context, on: Boolean) = set(context, "accuracy_first_tracker", on)
+
     private fun flag(context: Context, key: String) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(key, true)
     private fun set(context: Context, key: String, on: Boolean) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, on).apply()
 }

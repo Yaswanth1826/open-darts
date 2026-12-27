@@ -62,7 +62,10 @@ class Photo:
         self.note = meta_note.get("note", "")
         self.fix = meta_note.get("fix")
         self.checked = saved is not None
-        if saved is None and self.fix:
+        if "unsettled" in self.note:
+            self.darts = []
+            self.model = []
+        elif saved is None and self.fix:
             self.apply_fix()
 
     def apply_fix(self):
@@ -142,7 +145,7 @@ class View:
             if fix.get("nowPixel"):
                 x, y = map(int, self.to_canvas(*fix["nowPixel"]))
                 cv2.drawMarker(canvas, (x, y), BLUE, cv2.MARKER_DIAMOND, 22, 2, cv2.LINE_AA)
-        title = "%d/%d this session (%d already saved earlier)  %s  [%s]%s   %d darts" % (index + 1, total, done_before, os.path.basename(p.path), p.note, "  checked" if p.checked else "", len(p.darts))
+        title = "%d darts %d/%d this session (%d already saved earlier)  %s  [%s]%s   " % (len(p.darts), index + 1, total, done_before, os.path.basename(p.path), p.note, "  checked" if p.checked else "")
         lines = [title]
         if pending_corner:
             lines.append("set corner %d: click it" % pending_corner)

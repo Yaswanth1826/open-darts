@@ -63,6 +63,8 @@ import com.opendarts.ui.camera.DebugCapture
 import com.opendarts.ui.camera.Guide
 import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
+import com.opendarts.ui.camera.ClapTrigger
+import com.opendarts.ui.camera.VoiceTrigger
 import com.opendarts.ui.camera.SectionLog
 import com.opendarts.ui.camera.BoardCalMode
 import com.opendarts.ui.camera.DartNetLog
@@ -112,10 +114,14 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val model = remember { TfliteDartNet.chosen(context) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
     val camera = remember {
+        val accuracyFirst = DetectionOptions.accuracyFirstTracker(context)
+        val log = DartNetLog(context)
+        log.write(if (accuracyFirst) "tracker=accuracy-first" else "tracker=standard")
         ScoringCamera(
             store,
             experimentalTracker = true,
-            trackerLog = DartNetLog(context)::write,
+            accuracyFirst = accuracyFirst,
+            trackerLog = log::write,
             onEvent = { event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> { markers.add(event.pixel); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); session.throwDart(event.hit, fromCamera = true, spot = event.board) }
@@ -144,6 +150,34 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
         }
     }
+    var voiceOn by remember { mutableStateOf(false) }
+    val voice = remember {
+        VoiceTrigger(context) {
+            val ok = camera.captureNow("voice")
+            android.widget.Toast.makeText(context, if (ok) "Captured" else "Cannot capture yet (board not calibrated)", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    var clapOn by remember { mutableStateOf(false) }
+    var pendingClap by remember { mutableStateOf(false) }
+    val clap = remember {
+        ClapTrigger {
+            val ok = camera.captureNow("clap")
+            android.widget.Toast.makeText(context, if (ok) "Captured" else "Cannot capture yet (board not calibrated)", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) saved = "Microphone permission is needed for this"
+        else if (pendingClap) clapOn = true
+        else if (!voice.available) saved = "Speech recognition is not available on this phone"
+        else voiceOn = true
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(voiceOn, clapOn) {
+        if (voiceOn) voice.start() else if (clapOn) clap.start()
+        onPauseOrDispose {
+            voice.stop()
+            clap.stop()
+        }
+    }
     DisposableEffect(camera) {
         session.onForget = { spot ->
             camera.ignoreSpot(spot)
@@ -165,12 +199,30 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
+      Box(modifier) {
         CameraArea(
             camera, status, markers, aligning, guide, { guide = it }, showBoard, round, session.message, game.isFinished,
             onAlign = { aligning = true }, onLock = { camera.useGuide(guide); aligning = false }, onCancelAlign = { aligning = false },
             onCalibrate = onCalibrate, onTips = { tips = true }, onMenu = { menu = true },
-            zoom = zoom, zoomRange = zoomRange, onZoomRange = { low, high -> zoomRange = low..high }, onZoom = chooseZoom, modifier = modifier,
+            zoom = zoom, zoomRange = zoomRange, onZoomRange = { low, high -> zoomRange = low..high }, onZoom = chooseZoom, modifier = Modifier.fillMaxSize(),
         )
+        var tagMenu by remember { mutableStateOf(false) }
+        Box(Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+            Button(onClick = { tagMenu = true }) { Text("\uD83D\uDCF7 Capture") }
+            androidx.compose.material3.DropdownMenu(expanded = tagMenu, onDismissRequest = { tagMenu = false }) {
+                listOf("double", "treble", "bull", "close-pair", "bounce-out", "wrong-score", "other").forEach { tag ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(tag) },
+                        onClick = {
+                            tagMenu = false
+                            val ok = camera.captureNow(tag)
+                            android.widget.Toast.makeText(context, if (ok) "Captured: $tag" else "Cannot capture yet (board not calibrated)", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
+        }
+      }
     }
     val bull = session.bullOff
     LaunchedEffect(bull?.next, bull?.round, bull?.tosses?.size, session.bullOffWait) {
@@ -211,6 +263,20 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         MenuItem("Align board by hand") { dismiss(); aligning = true }
         MenuItem("Calibrate with 4 taps") { dismiss(); onCalibrate() }
         MenuItem((if (showBoard) "\u2713 " else "") + "Show board outline") { dismiss(); outline = !showBoard }
+        MenuItem((if (voiceOn) "\u2713 " else "") + "Voice capture (say \"click\")") {
+            dismiss()
+            clapOn = false
+            if (voiceOn) voiceOn = false
+            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceOn = voice.available.also { if (!it) saved = "Speech recognition is not available on this phone" }
+            else { pendingClap = false; micPermission.launch(android.Manifest.permission.RECORD_AUDIO) }
+        }
+        MenuItem((if (clapOn) "\u2713 " else "") + "Clap capture (clap twice)") {
+            dismiss()
+            voiceOn = false
+            if (clapOn) clapOn = false
+            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) clapOn = true
+            else { pendingClap = true; micPermission.launch(android.Manifest.permission.RECORD_AUDIO) }
+        }
         MenuItem("Save this frame for debugging") {
             dismiss()
             camera.saveFrame("misread") { name -> saved = if (name.isEmpty()) "Could not save the frame" else "Saved to Pictures/OpenDarts" }
