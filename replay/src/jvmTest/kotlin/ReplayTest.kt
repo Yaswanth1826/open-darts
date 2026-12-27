@@ -37,6 +37,10 @@ class ReplayTest {
         "c1fresh" to legacy.copy(independentLooks = true, freshWhilePending = true),
         "c1c3n2s80fresh" to legacy.copy(independentLooks = true, commitSightings = 2, commitScore = 0.8f, freshWhilePending = true),
         "experimental" to MlTrackerConfig.EXPERIMENTAL,
+        "af2" to MlTrackerConfig.ACCURACY_FIRST.copy(minFreshSightings = 2),
+        "af3" to MlTrackerConfig.ACCURACY_FIRST,
+        "af3nowire" to MlTrackerConfig.ACCURACY_FIRST.copy(wireK = 0.0),
+        "af3cap7" to MlTrackerConfig.ACCURACY_FIRST.copy(maxSightings = 7),
         "default" to MlTrackerConfig(),
     )
 
@@ -69,14 +73,16 @@ class ReplayTest {
         val out = System.getProperty("replay.out").orEmpty()
         if (dir.isEmpty() || out.isEmpty()) return
         val wanted = System.getProperty("replay.mode").orEmpty().split(',').filter { it.isNotBlank() }.toSet()
+        val expand = (System.getProperty("replay.expand") ?: "1").toInt().coerceAtLeast(1)
         val sessions = File(dir).listFiles { f -> f.extension == "rp" }!!.sortedBy { it.name }
         val looksBySession = sessions.associateWith { parse(it) }
         // Decoding the photos dominates the run time, so each is decoded once and shared by every mode.
-        val cache = HashMap<String, ColorFrame>()
-        for ((name, config) in modes) {
-            if (wanted.isNotEmpty() && name !in wanted) continue
-            File(out, name).mkdirs()
-            for ((session, looks) in looksBySession) {
+        val selected = modes.filterKeys { wanted.isEmpty() || it in wanted }
+        for ((session, looks) in looksBySession) {
+            val cache = HashMap<String, ColorFrame>()
+            var cachedBytes = 0L
+            for ((name, config) in selected) {
+                File(out, name).mkdirs()
                 val lines = ArrayList<String>()
                 var current: Look? = null
                 val change = FrameChange()
@@ -101,26 +107,39 @@ class ReplayTest {
                 }, config)
                 trackerRef = tracker
                 val started = System.nanoTime()
+                var clock = 0L
                 for ((i, look) in looks.withIndex()) {
                     current = look
-                    val frame = cache.getOrPut(look.path) { frame(look.path) }
-                    val events = tracker.process(frame, look.millis).joinToString(";") { e ->
-                        when (e) {
-                            is TrackerEvent.DartLanded -> "L,${e.pixel.x},${e.pixel.y}"
-                            is TrackerEvent.DartMoved -> "M,${e.fromPixel.x},${e.fromPixel.y},${e.pixel.x},${e.pixel.y}"
-                            is TrackerEvent.DartsRemoved -> "R,${e.remaining}"
-                            else -> e.toString()
+                    val frame = cache[look.path] ?: frame(look.path).also { decoded ->
+                        val size = decoded.width.toLong() * decoded.height * 3
+                        if (cachedBytes + size <= Runtime.getRuntime().maxMemory() / 2) {
+                            cache[look.path] = decoded
+                            cachedBytes += size
                         }
                     }
+                    // A photo stands for [expand] looks of live video at a 600 ms cadence, all showing the same picture; the landing is tagged with its look.
+                    val eventParts = ArrayList<String>()
+                    for (sub in 0 until expand) {
+                        clock += if (expand > 1) 600 else 0
+                        val now = if (expand > 1) clock else look.millis
+                        tracker.process(frame, now).forEach { e ->
+                            eventParts += when (e) {
+                                is TrackerEvent.DartLanded -> "L,${e.pixel.x},${e.pixel.y},$sub"
+                                is TrackerEvent.DartMoved -> "M,${e.fromPixel.x},${e.fromPixel.y},${e.pixel.x},${e.pixel.y},$sub"
+                                is TrackerEvent.DartsRemoved -> "R,${e.remaining}"
+                                else -> e.toString()
+                            }
+                        }
+                    }
+                    val events = eventParts.joinToString(";")
                     val known = tracker.remembered().joinToString(";") { "${it.board.x},${it.board.y},${if (it.ignored) 1 else 0}" }
                     lines += "$i|${look.path}|${look.millis}|$events|$known|${if (tracker.handInWay) 1 else 0}"
-                    if (cache.size > 400) cache.clear()
                 }
                 val ms = (System.nanoTime() - started) / 1_000_000
-                lines += "#repeats=$repeats looks=${looks.size} ms=$ms"
+                lines += "#repeats=$repeats looks=${looks.size * expand} expand=$expand ms=$ms"
                 File(File(out, name), session.nameWithoutExtension + ".txt").writeText(lines.joinToString("\n"))
             }
-            println("replay mode $name done")
+            println("replay $session done (expand=$expand)")
         }
     }
 }

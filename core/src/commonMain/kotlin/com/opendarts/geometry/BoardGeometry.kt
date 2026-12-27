@@ -5,6 +5,7 @@ import com.opendarts.game.model.Multiplier
 import com.opendarts.util.toDegrees
 import com.opendarts.util.toRadians
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -70,6 +71,23 @@ object BoardGeometry {
         r <= SEEN_TREBLE_OUTER_RADIUS -> TREBLE_INNER_RADIUS + (r - SEEN_TREBLE_INNER_RADIUS)
         r <= DOUBLE_OUTER_RADIUS -> TREBLE_OUTER_RADIUS + (r - SEEN_TREBLE_OUTER_RADIUS) * (DOUBLE_OUTER_RADIUS - TREBLE_OUTER_RADIUS) / (DOUBLE_OUTER_RADIUS - SEEN_TREBLE_OUTER_RADIUS)
         else -> r
+    }
+
+    /**
+     * How far (mm) a tip at [p] is from the nearest scoring boundary as seen in the camera picture: a ring (bull, treble, double edges)
+     * or one of the 20 sector wires (not inside the bull). A tip closer than the position uncertainty may score either side.
+     */
+    fun wireMarginMm(p: Point): Double {
+        val r = hypot(p.x, p.y)
+        if (r > DOUBLE_OUTER_RADIUS + 20.0) return Double.MAX_VALUE
+        var margin = doubleArrayOf(INNER_BULL_RADIUS, OUTER_BULL_RADIUS, SEEN_TREBLE_INNER_RADIUS, SEEN_TREBLE_OUTER_RADIUS, DOUBLE_INNER_RADIUS, DOUBLE_OUTER_RADIUS).minOf { abs(r - it) }
+        if (r > OUTER_BULL_RADIUS && r < DOUBLE_OUTER_RADIUS) {
+            val degrees = (toDegrees(atan2(p.x, p.y)) + 360.0) % 360.0
+            val m = (degrees + 9.0) % 18.0
+            val off = minOf(m, 18.0 - m)
+            margin = minOf(margin, r * sin(toRadians(off)))
+        }
+        return margin
     }
 
     /** Millimetre position of the middle of a scoring area; used for drawing and tests. */

@@ -7,6 +7,7 @@ import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.TrackerState
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 private const val WOBBLE_DECAY = 0.95
 private const val MOVED_FLOOR_MM = 4.0
@@ -84,10 +85,27 @@ data class MlTrackerConfig(
     val followMissingCorner: Boolean = false,
     /** A mark outside the scoring area (a Miss) needs this many sightings whatever its score: a dart still in flight, blurred above the board, reads as one on its first look. */
     val missSightings: Int = 1,
+    /**
+     * Accuracy-first mode: no dart is reported on its first sighting, whatever its score or the picture change at its tip. It needs [minFreshSightings]
+     * sightings from real network runs on distinct frames (at least [minSightingGapMs] apart, none with a hand in the way, cached answers never count),
+     * the last of them agreeing within [settleMm] of their median (a dart still in flight or wobbling does not). A tip closer to a wire than
+     * [wireK] times its uncertainty (tip scatter, corner wobble and a [geometryFloorMm] floor) keeps collecting up to [maxSightings], then the
+     * median is reported only once the dart settles.
+     * The doubtful-mark rules (weak marks, marks beside a known dart) and hidden-dart recovery apply as before.
+     */
+    val accuracyFirst: Boolean = false,
+    val minFreshSightings: Int = 3,
+    val minSightingGapMs: Long = 250,
+    val settleMm: Double = 3.0,
+    val wireK: Double = 2.0,
+    val geometryFloorMm: Double = 1.0,
+    val maxSightings: Int = 5,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
         val LEGACY = MlTrackerConfig()
+        /** Accuracy-first, opt-in: see [accuracyFirst]. */
+        val ACCURACY_FIRST = MlTrackerConfig(independentLooks = true, freshWhilePending = true, followMissingCorner = true, accuracyFirst = true)
         /**
          * Experimental, off by default until live-validated: the best replay configuration (legacy sightings, a dart whose best score is below 0.75 needs 2 sightings),
          * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal. Cached looks still count as sightings here (as in
@@ -119,9 +137,24 @@ class MlDartTracker(
         /** How many of the sightings came from a fresh network run and how many from a cached (repeated) one; logged for live analysis. */
         var freshSightings = 0
         var cachedSightings = 0
+        var lastCountMs = bornMs
+        var ambiguous = false
         fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
         private val pixels = arrayListOf(pixel)
+
+        /** The last [n] sightings all lie within [mm] of their median (the dart has stopped moving). */
+        fun settled(n: Int, mm: Double): Boolean {
+            if (boards.size < n) return false
+            val last = boards.takeLast(n)
+            val mid = median(last)
+            return last.all { hypot(it.x - mid.x, it.y - mid.y) <= mm }
+        }
+
+        /** Scatter (mm) of the recent sightings around their median, as a standard-error-like figure for [n] looks. */
+        fun tipSigma(): Double = spread() / sqrt(boards.size.toDouble())
+        fun margin(): Double = BoardGeometry.wireMarginMm(board)
+        fun sigma(cornerMm: Double, floorMm: Double): Double = sqrt(tipSigma().pow(2) + cornerMm.pow(2) + floorMm.pow(2))
 
         /** Another sighting: the tip is the median of the last few, so one jittery look cannot move a dart across a wire. */
         fun see(newBoard: Point, newPixel: Point) {
@@ -177,6 +210,20 @@ class MlDartTracker(
     var view: BoardView? = null
         private set
     val darts: Int get() = known.count { !it.ignored }
+
+    /** Accuracy-first: has this candidate earned a score? Enough fresh sightings, stopped moving, and clear of every wire (or out of patience: then it is flagged ambiguous). */
+    private fun accuracyReady(c: Candidate, doubtfulLooks: Int): Boolean {
+        val settleLooks = minOf(config.minFreshSightings, 5)
+        if (c.seen < maxOf(doubtfulLooks, config.minFreshSightings) || c.freshSightings < config.minFreshSightings) return false
+        if (!c.settled(settleLooks, config.settleMm)) return false
+        if (c.margin() >= config.wireK * c.sigma(cornerUncertaintyMm, config.geometryFloorMm)) return true
+        if (c.seen < config.maxSightings) return false
+        c.ambiguous = true
+        return true
+    }
+
+    /** True while a new dart waits to be confirmed (it may still be in flight): a photo taken now must not label it as a contact point. */
+    val hasPendingDart: Boolean get() = candidates.isNotEmpty()
 
     /** True while a new dart waits to be confirmed: the next look should be a real network run, not a reused answer. */
     val wantsFreshLook: Boolean get() = config.freshWhilePending && candidates.isNotEmpty()
@@ -379,16 +426,20 @@ class MlDartTracker(
             if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
                 if (!independent) { next += candidate; continue }
+                if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
+                candidate.lastCountMs = nowMillis
                 candidate.see(board, pixel)
                 candidate.seen++
                 candidate.count(found.fresh)
                 candidate.best = best
-                val ready = candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
-                if (!holding && ready && stable(candidate)) confirmed += candidate else next += candidate
+                val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
+                    else candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
+                if (!holding && ready && (config.accuracyFirst || stable(candidate))) confirmed += candidate else next += candidate
             } else {
                 if (!independent) continue
+                if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
-                if (config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
+                if (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
             }
         }
         // A hand can hide a dart for a look; do not forget it was seen.
@@ -430,8 +481,8 @@ class MlDartTracker(
             known += Known(candidate.board, candidate.pixel, looks)
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)
-            log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}")
-            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel)
+            log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")
+            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs.takeIf { config.accuracyFirst })
         }
 
         if (removed > 0) events += TrackerEvent.DartsRemoved(darts)

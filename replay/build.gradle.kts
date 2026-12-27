@@ -22,6 +22,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("replay.dir", System.getProperty("replay.dir") ?: "")
     systemProperty("replay.out", System.getProperty("replay.out") ?: "")
     systemProperty("replay.mode", System.getProperty("replay.mode") ?: "")
+    systemProperty("replay.expand", System.getProperty("replay.expand") ?: "1")
     jvmArgs("-Xmx3g")
     testLogging { events("failed"); showStandardStreams = true }
 }

@@ -43,9 +43,9 @@ def parse(path):
         for e in filter(None, events.split(";")):
             f = e.split(",")
             if f[0] == "L":
-                evs.append(("L", float(f[1]), float(f[2])))
+                evs.append(("L", float(f[1]), float(f[2]), int(f[3]) * 0.6 if len(f) > 3 else 0.0))
             elif f[0] == "M":
-                evs.append(("M", float(f[3]), float(f[4])))
+                evs.append(("M", float(f[3]), float(f[4]), int(f[5]) * 0.6 if len(f) > 5 else 0.0))
         rows.append((int(i), int(ms), evs))
     return rows, info
 
@@ -53,14 +53,25 @@ def parse(path):
 def evaluate(json_dir, out_dir, mode):
     stats = {"tracks": 0, "landed": 0, "missed": 0, "phantom": 0, "duplicate": 0, "wrong": 0, "correct": 0,
              "hidden": 0, "hidden_landed": 0, "latency_s": [], "latency_photos": [], "repeats": 0, "looks": 0, "ms": 0}
-    per_ring = {k: {"tracks": 0, "correct": 0, "wrong": 0, "missed": 0} for k in ("single", "double", "treble", "bull")}
-    for path in sorted(glob.glob(os.path.join(json_dir, "*.json"))):
+    per_ring = {k: {"tracks": 0, "correct": 0, "wrong": 0, "missed": 0} for k in ("single", "double", "treble", "bull", "miss")}
+    TRACKS[mode] = []
+    paths = sorted(glob.glob(os.path.join(json_dir, "*.json")))
+    if not paths:
+        raise ValueError(f"No replay JSON files in {json_dir}")
+    stats["expand"] = None
+    for path in paths:
         name = os.path.basename(path).replace(".json", ".txt")
         result = os.path.join(out_dir, mode, name)
         if not os.path.exists(result):
-            continue
+            raise FileNotFoundError(result)
         recs = json.load(open(path))
         rows, info = parse(result)
+        if len(rows) != len(recs):
+            raise ValueError(f"Incomplete replay in {result}")
+        expand = int(dict(part.split("=") for part in info.lstrip("#").split()).get("expand", 1))
+        if stats["expand"] not in (None, expand):
+            raise ValueError(f"Mixed replay clocks in {mode}")
+        stats["expand"] = expand
         for part in info.replace("#", "").split():
             k, v = part.split("=")
             if k in ("repeats", "looks", "ms"):
@@ -88,14 +99,16 @@ def evaluate(json_dir, out_dir, mode):
         for t in tracks:
             t["hidden"] = any(o is not t and o["last"] < t["first"] and t["first"] - o["last"] <= ALIVE_PHOTOS and
                               math.hypot(o["mm"][0] - t["mm"][0], o["mm"][1] - t["mm"][1]) <= HIDDEN_MM for o in tracks)
+            t["grouped"] = any(o is not t and o["first"] <= t["first"] <= o["last"] and
+                               math.dist(o["mm"], t["mm"]) <= HIDDEN_MM for o in tracks)
         for i, ms, evs in rows:
             r = recs[i]
             h = to_mm_matrix(r["truth_corners"])
-            for kind, px, py in evs:
+            for kind, px, py, sub_s in evs:
                 x, y = apply(h, [(px, py)])[0]
                 best, bd = None, MATCH_MM
                 for t in tracks:
-                    if t["first"] - 0 <= i + 0 and t["last"] >= i - ALIVE_PHOTOS and t["first"] <= i:
+                    if t["first"] <= i <= t["last"] + ALIVE_PHOTOS:
                         d = math.hypot(x - t["mm"][0], y - t["mm"][1])
                         if d < bd:
                             best, bd = t, d
@@ -105,7 +118,9 @@ def evaluate(json_dir, out_dir, mode):
                     stats["duplicate"] += 1
                 else:
                     label = score_of(float(x), float(y))
-                    best["landed"] = (i, label, recs[i]["t"])
+                    # Synthetic runs advance by 600 ms per look, regardless of the original photo timestamps.
+                    time_s = best["t0"] + (i - best["first"]) * expand * 0.6 if expand > 1 else recs[i]["t"]
+                    best["landed"] = (i, label, time_s + sub_s)
                     stats["landed"] += 1
         for t in tracks:
             t["session"] = name
@@ -145,6 +160,8 @@ def main(json_dir, out_dir, modes):
         lp = np.array(s["latency_photos"]) if s["latency_photos"] else np.zeros(1)
         print(f"{mode:14s} {s['tracks']:5d} {s['correct']:7d} {s['wrong']:5d} {s['missed']:6d} {s['phantom']:7d} {s['duplicate']:3d} | "
               f"{s['hidden']:6d} {s['hidden_landed']:3d} | {np.median(lat):.1f}/{np.percentile(lat, 90):.1f}  {np.median(lp):.0f}/{np.percentile(lp, 90):.0f} | {s['repeats']}/{s['looks']}")
+        group = [t for t in TRACKS[mode] if t["grouped"] and t["n"] >= 2]
+        print(f"  expand={s['expand']}  grouped recovered={sum(t['landed'] is not None for t in group)}/{len(group)}")
         detail[mode] = pr
     print()
     for mode, pr in detail.items():

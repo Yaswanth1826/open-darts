@@ -26,7 +26,7 @@ data class TrackerConfig(
 )
 
 sealed interface TrackerEvent {
-    data class DartLanded(val hit: DartHit, val board: Point, val pixel: Point) : TrackerEvent
+    data class DartLanded(val hit: DartHit, val board: Point, val pixel: Point, val firstSeenMillis: Long? = null) : TrackerEvent
     /** [remaining] darts are still in the board; 0 means the board is clear and the next turn can start. */
     data class DartsRemoved(val remaining: Int) : TrackerEvent
 
