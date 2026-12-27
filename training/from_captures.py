@@ -34,7 +34,10 @@ CORNER_ANGLES = [351.0, 171.0, 261.0, 81.0]  # wires of cal1..cal4, degrees cloc
 def read_comment(path):
     """The text of the first JPEG comment segment (what the app stores its detections in), or None."""
     with open(path, "rb") as f:
-        data = f.read()
+        return jpeg_comment(f.read())
+
+
+def jpeg_comment(data):
     if data[:2] != b"\xff\xd8":
         return None
     i = 2

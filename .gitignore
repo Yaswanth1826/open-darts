@@ -12,3 +12,10 @@ app/google-services.json
 
 my_photos_*/
 my_photos_*.zip
+my_photos_*.zip.partial
+/Screenshots/
+/models/
+/.venv-export/
+/training/colab_yolox.ipynb
+/training/export_boardnet_work/
+/training/yolox_darts/export_work/
