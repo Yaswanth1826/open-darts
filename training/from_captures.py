@@ -12,9 +12,11 @@ corners it found. Every photo therefore becomes one whole-frame sample and --fla
 
     python label_photos.py Training
     python from_captures.py Training --out my_photos
+    python from_captures.py Training-a Training-b --deduplicate --flat 1 --close-repeat 4 --out my_photos_ab
     python prepare_deepdarts.py --dataset-dir dataset --out yolo_darts --oblique 2 --extra my_photos --extra-repeat 20
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -121,7 +123,8 @@ def photos_in(folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", help="folder with the photos from the phone (and their .labels.json files)")
+    parser.add_argument("source", nargs="+", help="folders with phone photos and their .labels.json files")
+    parser.add_argument("--deduplicate", action="store_true", help="keep the first copy of identical decoded pixels, even if JPEG metadata differs")
     parser.add_argument("--out", default="my_photos", help="YOLO folder to create (images/ and labels/)")
     parser.add_argument("--flat", type=int, default=3, help="flattened copies per photo, each with slightly different corners")
     parser.add_argument("--close-repeat", type=int, default=0, help="extra flattened copies (each with its own corner jitter) of every photo whose two closest darts are under --close-mm apart; the network rarely sees such pairs and gives the second tip a weak score (use for training, not for the holdout)")
@@ -140,8 +143,15 @@ def main():
     os.makedirs(os.path.join(args.out, "labels"), exist_ok=True)
 
     used = unchecked = excluded = skipped = close_photos = thinned = 0
-    for index, photo in enumerate(photos_in(args.source)):
+    seen = set()
+    stems = set()
+    photos = (photo for folder in args.source for photo in photos_in(folder))
+    for index, photo in enumerate(photos):
         stem = os.path.splitext(os.path.basename(photo))[0]
+        capture = load_meta(photo)
+        if capture and "unsettled" in str(capture.get("note", "")):
+            excluded += 1
+            continue
         meta = None
         if os.path.exists(labels_path(photo)):
             meta = json.load(open(labels_path(photo)))
@@ -149,7 +159,7 @@ def main():
                 excluded += 1
                 continue
         elif args.trust_model:
-            meta = load_meta(photo)
+            meta = capture
         else:
             unchecked += 1
             continue
@@ -157,6 +167,18 @@ def main():
         if img is None or meta is None or len(meta.get("corners", [])) != 4:
             skipped += 1
             continue
+        if args.deduplicate:
+            digest = hashlib.sha256(img).digest()
+            key = (img.shape, digest)
+            if key in seen:
+                excluded += 1
+                continue
+            seen.add(key)
+            # Keep each photo's jitter reproducible when other batches are added.
+            rng = np.random.RandomState(int.from_bytes(digest[:4], "big"))
+        if stem in stems:
+            raise ValueError(f"Different photos share the output name {stem}. Rename one and its label file.")
+        stems.add(stem)
         corners, darts = meta["corners"], meta["darts"]
         samples = [(f"{stem}_whole", whole_frame(img, corners, darts))]
         flat = args.boost_flat if boost and stem.startswith(boost) else args.flat
