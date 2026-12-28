@@ -35,6 +35,7 @@ object DetectionOptions {
         PERSONAL("Personal", "Score with the detector trained on your own darts photos."),
         AUTO("Auto 2", "Stable baseline. Personal follows camera movement and adjusts to the camera side."),
         AUTO3("Auto 3", "Test faster calibration and intermittent tip recovery. For speed, leave extra passes off. With training collection on, selected board crops are saved as PNGs for replay."),
+        AUTO4("Auto 4", "Experimental video tracking with independent shaft detection. Use GPU and leave extra passes off."),
         COMPARE("Compare", "Run both on the same frames. Standard scores. Check Camera report after a visit. Running both slows the camera."),
     }
 

@@ -168,7 +168,8 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                         Text("Detector for the next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
                         val modes = DetectionOptions.DetectorMode.entries
                         val (automatic, other) = modes.partition {
-                            it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3
+                            it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3 ||
+                                it == DetectionOptions.DetectorMode.AUTO4
                         }
                         for (row in listOf(automatic, other)) {
                             Segmented(row, detectorMode, { it.label }, {

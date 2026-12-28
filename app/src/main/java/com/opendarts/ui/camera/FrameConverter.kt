@@ -8,7 +8,7 @@ import com.opendarts.vision.ml.YuvConvert
 /** Copies the luminance plane into a tightly packed, upright (rotation applied) greyscale frame. */
 fun ImageProxy.toUprightGray(): GrayFrame {
     val plane = planes[0]
-    val buffer = plane.buffer
+    val buffer = plane.buffer.duplicate()
     val rowStride = plane.rowStride
     val w = width
     val h = height
@@ -40,6 +40,18 @@ fun ImageProxy.toUprightGray(): GrayFrame {
 class CameraFrame(grey: () -> GrayFrame, private val colour: () -> ColorFrame) {
     val gray: GrayFrame by lazy(grey)
     fun color(): ColorFrame = colour()
+    fun halfGray(): GrayFrame {
+        val frame = gray
+        val w = frame.width / 2
+        val h = frame.height / 2
+        val pixels = ByteArray(w * h)
+        for (row in 0 until h) for (col in 0 until w) {
+            val x = col * 2
+            val y = row * 2
+            pixels[row*w + col] = ((frame[x,y] + frame[x+1,y] + frame[x,y+1] + frame[x+1,y+1] + 2) / 4).toByte()
+        }
+        return GrayFrame(w, h, pixels)
+    }
 }
 
 private fun java.nio.ByteBuffer.toBytes(): ByteArray {
