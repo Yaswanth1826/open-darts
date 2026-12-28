@@ -1,4 +1,4 @@
-"""Export one local ShaftNet checkpoint to a batch-one Android TFLite crop model."""
+"""Export one local ShaftNet checkpoint to a batch-one Android TFLite crop or full-board model."""
 import argparse
 from pathlib import Path
 
@@ -9,7 +9,7 @@ import torch
 from shaft_detect import load_net
 
 
-def export(model):
+def export(model, size=160):
     def layer(x, block):
         conv = block[0] if isinstance(block, torch.nn.Sequential) else block
         if isinstance(block, torch.nn.Sequential):
@@ -22,7 +22,7 @@ def export(model):
         x = tf.nn.bias_add(x, conv.bias.detach().numpy())
         return tf.nn.relu(x) if isinstance(block, torch.nn.Sequential) else x
 
-    @tf.function(input_signature=[tf.TensorSpec([1, 160, 160, 2], tf.float32)])
+    @tf.function(input_signature=[tf.TensorSpec([1, size, size, 2], tf.float32)])
     def predict(pair):
         delta = pair[..., 1:] - pair[..., :1]
         local = tf.concat([pair[..., 1:], delta, tf.abs(delta)], 3)
@@ -31,7 +31,7 @@ def export(model):
         context = local
         for block in model.context:
             context = layer(context, block)
-        context = tf.image.resize(context, [40, 40], method="nearest")
+        context = tf.image.resize(context, [size // 4, size // 4], method="nearest")
         return layer(layer(tf.concat([local, context], 3), model.head[0]), model.head[1])
 
     converter = tf.lite.TFLiteConverter.from_concrete_functions([predict.get_concrete_function()])
@@ -42,15 +42,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--size", type=int, choices=(160, 640), default=160)
     args = parser.parse_args()
     torch.set_num_threads(2)
     net = load_net(args.checkpoint)
-    buf = export(net)
+    buf = export(net, args.size)
     it = tf.lite.Interpreter(model_content=buf)
     it.allocate_tensors()
     rng = np.random.default_rng(42)
     for i in range(5):
-        x = rng.random((1, 160, 160, 2), dtype=np.float32)
+        x = rng.random((1, args.size, args.size, 2), dtype=np.float32)
         if i == 0:
             x[..., 1] = x[..., 0]
         with torch.no_grad():
