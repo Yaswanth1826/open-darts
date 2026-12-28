@@ -10,6 +10,7 @@ from contact_motion import SwingReference, project
 from eval_swing import move
 from sections import nominal_corners
 from shaft_data import CROP, pixel
+from eval_shaft_fusion import select
 from shaft_detect import decode
 from shaft_model import ShaftNet, grid, objective, NEAR, REACH
 from train_shaft import shaft_direction, augment
@@ -47,6 +48,16 @@ class ShaftTests(unittest.TestCase):
         out[0] = 0
         self.assertIsNone(decode(out.numpy(), 0.))
         np.testing.assert_allclose(decode(out.numpy())["xy"], true.numpy(), atol=.01)
+
+    def test_temporal_change_requires_direction_and_strength(self):
+        contact = dict(xy=[320, 320], axis=[1., 0.], support=14., shaft=4.)
+        self.assertEqual(select([], [(.8, 8, 0)], contact)[1], [0., 0.])
+        for mark in [(8, 5), (1, 0), (-8, 0), (40, 0)]:
+            self.assertEqual(select([], [(.8, *mark)], contact)[1], list(mark))
+        self.assertEqual(select([], [], contact)[1], [0., 0.])
+        self.assertIsNone(select([], [], dict(contact, support=8.))[1])
+        self.assertIsNone(select([(0, 0)], [], contact)[1])
+        self.assertIsNone(select([(0, 20)] * 3, [(.8, 8, 0)], contact)[1])
 
     def test_board_and_scoring(self):
         p = pixel((0, -100))

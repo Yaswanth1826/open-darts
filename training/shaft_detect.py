@@ -17,14 +17,14 @@ def votes(head, reach):
     confidence = 1 / (1 + np.exp(3 - head[0, y, x]))
     offset = head[1:, y, x].T
     centers = (np.stack((x, y), 1) + .5) * STRIDE - .5
-    return centers + offset * reach, confidence
+    return centers + offset * reach, confidence, centers
 
 
 def decode(out, shaft_weight=.45):
     # At most one new dart per pair. Find a mode before averaging so two
     # competing regions can never put a prediction halfway between darts.
-    tip, tip_prob = votes(out[:3], NEAR)
-    barrel, barrel_prob = votes(out[3:], REACH)
+    tip, tip_prob, _ = votes(out[:3], NEAR)
+    barrel, barrel_prob, sources = votes(out[3:], REACH)
     xy = np.concatenate((tip, barrel))
     strength = np.concatenate((tip_prob, shaft_weight * barrel_prob))
     if not len(xy) or strength.max() <= 0:
@@ -44,8 +44,17 @@ def decode(out, shaft_weight=.45):
         if weight.sum() <= 0:
             return None
         point = np.average(xy, axis=0, weights=weight)
-    return dict(xy=point.tolist(), support=float(weight.sum()),
-                tip=float(weight[:len(tip)].sum()), shaft=float(weight[len(tip):].sum()))
+    # Infer direction from the shaft cells which voted for this particular
+    # contact. Neither known contact positions nor hand labels enter decoding.
+    shaft = weight[len(tip):]
+    axis = None
+    if shaft.sum() > 0:
+        direction = np.average(sources, axis=0, weights=shaft) - point
+        length = np.linalg.norm(direction)
+        if length >= 10:
+            axis = (direction / length).tolist()
+    return dict(xy=point.tolist(), support=float(weight.sum()), axis=axis,
+                tip=float(weight[:len(tip)].sum()), shaft=float(shaft.sum()))
 
 
 @torch.inference_mode()

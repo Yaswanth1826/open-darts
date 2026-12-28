@@ -90,13 +90,14 @@ if __name__ == "__main__":
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=3)
+    parser.add_argument("--original-only", action="store_true", help="No synthetic masking on raw motion replays")
     args = parser.parse_args()
     cv2.setNumThreads(1)
     torch.set_num_threads(args.threads)
     frames = np.load(args.data / "val.npy", mmap_mode="r")
     records = json.loads((args.data / "val.json").read_text())
-    rows = predict(load_net(args.checkpoint), trials(frames, records))
+    rows = predict(load_net(args.checkpoint), trials(frames, records, (0,) if args.original_only else RADII))
     with args.out.open("x") as f:
         json.dump(rows, f)
-    for cutoff in (1, 2, 3, 4):
+    for cutoff in (4, 8, 10, 12):
         print(cutoff, metrics(rows, "combined", cutoff))
