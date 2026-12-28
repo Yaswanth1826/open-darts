@@ -28,6 +28,11 @@ class TrainingCollector(private val context: Context) {
     private val io = Executors.newSingleThreadExecutor()
     private val prefs = context.getSharedPreferences("training", Context.MODE_PRIVATE)
 
+    internal val diagnostics = Auto3Diagnostics(context, io) { name, bytes ->
+        write(name, bytes)
+        prefs.edit().putInt(COUNT, count() + 1).apply()
+    }
+
     @Volatile private var released = false
     @Volatile var enabled = isOn(context)
         set(value) { field = value; setOn(context, value) }
@@ -94,7 +99,9 @@ class TrainingCollector(private val context: Context) {
     }
 
     fun release() {
+        if (released) return
         released = true
+        diagnostics.close()
         io.shutdown()
     }
 
@@ -102,7 +109,7 @@ class TrainingCollector(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.MIME_TYPE, if (name.endsWith(".png")) "image/png" else "image/jpeg")
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + FOLDER)
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no uri")

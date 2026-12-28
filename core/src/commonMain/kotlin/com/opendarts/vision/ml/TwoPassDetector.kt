@@ -67,6 +67,12 @@ class TwoPassDetector(
         Point(net.inputSize * (0.5 + FLAT_SCALE * it.x), net.inputSize * (0.5 - FLAT_SCALE * it.y))
     }
 
+    /** Borrowed RGB, valid only until the next detect. Never populated on cached looks. */
+    data class FlatObservation(val image: ColorFrame, val matrix: DoubleArray, val mirrored: Boolean, val marks: List<Detection>)
+    var recordFlat = false
+    var flatObservation: FlatObservation? = null
+        private set
+
     // A mirrored crop has different named wires. Only use it with independent BoardNet calibration.
     var reflected = false
         private set
@@ -99,6 +105,7 @@ class TwoPassDetector(
 
     /** Discard previous inferences and force a new search on the next look without reloading the network. */
     fun reset() {
+        flatObservation = null
         reflected = false
         cached = null
         cachedLooks = 0
@@ -127,6 +134,7 @@ class TwoPassDetector(
         forceFresh: Boolean = false,
         autoBoard: List<Point>? = null,
     ): FrameDetections {
+        flatObservation = null
         // Compare projected horizontal radii through the bull. Hysteresis avoids alternating
         // orientations on small changes in the fit. Never infer the side from dart positions.
         val mirror = autoBoard != null && oppositeSide(autoBoard)
@@ -265,6 +273,7 @@ class TwoPassDetector(
         val flat = frame.warp(map, warpBuffer).also { warpBuffer = it.rgb }
         spent.warpMs += warpStart.elapsedNow().inWholeMilliseconds
         val found = runNet(flat)
+        if (recordFlat) flatObservation = FlatObservation(flat, flatToFrame.matrix, mirror, found)
         fun pixel(d: Detection) = flatToFrame.apply(d.x * size, d.y * size)
         val zoom = if (zoomPass) {
             val tips = found.filter { it.cls == DartClass.DART && it.score >= minOf(weakDartScore, dartScore) }

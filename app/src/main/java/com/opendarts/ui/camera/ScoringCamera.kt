@@ -436,12 +436,16 @@ class ScoringCamera(
             maxOf(LOOK_INTERVAL_MS, trackerConfig.minSightingGapMs) else LOOK_INTERVAL_MS
         if (!rescan && now - lastLook < interval) return
         // Keep all mutable tracker and detector state on the analyzer thread.
+        val diagnostics = collector?.diagnostics?.takeIf { auto3 && debuggable }
+        detector2?.recordFlat = diagnostics != null && collecting
         if (clearMlBoard.getAndSet(false)) {
+            diagnostics?.reset()
             tracker.markBoardEmpty()
             detector2?.reset()
             comparison?.clearBoard()
         }
         if (rescan) {
+            diagnostics?.reset()
             missedLooks = 0
             lastCapture = null
             sharedCorners = null
@@ -496,6 +500,10 @@ class ScoringCamera(
             else -> CameraPhase.FINDING_BOARD
         }
         val stable = ready && !tracker.handInWay && !tracker.cameraMoved
+        if (diagnostics != null && detector2 != null) {
+            if (!collecting || !stable || sharedCorners == null) diagnostics.reset()
+            else diagnostics.observe(detector2, tracker.inspection, tracker.hasPendingDart, now, lastTiming, net as? TfliteDartNet)
+        }
         val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
             val i = (y * colour.width + x) * 3
             fun channel(offset: Int) = colour.rgb[i + offset].toInt() and 255

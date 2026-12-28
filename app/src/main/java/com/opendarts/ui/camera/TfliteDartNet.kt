@@ -37,6 +37,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     private val input = ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4).order(ByteOrder.nativeOrder())
     private val output = ByteBuffer.allocateDirect(outputShape.fold(1) { a, b -> a * b } * 4).order(ByteOrder.nativeOrder())
     private val result = FloatArray(output.capacity() / 4)
+    internal fun outputSnapshot() = result.copyOf()
     private val scratch = FloatArray(inputSize * inputSize * 3)
 
     @Volatile private var closed = false
