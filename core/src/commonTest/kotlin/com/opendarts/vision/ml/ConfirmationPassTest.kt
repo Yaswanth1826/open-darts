@@ -53,6 +53,24 @@ class ConfirmationPassTest {
     }
 
     @Test
+    fun moderateOppositeViewReflectsWithoutFlappingOrReusingThePreviousSide() {
+        val net = Script { listOf(Detection(0, 0.9f, 0.5 + 65 * scale, 0.5)) }
+        val detector = TwoPassDetector(net, zoomPass = false, farPass = false)
+        fun check(ratio: Double, mirror: Boolean) {
+            val tilt = (ratio - 1) / (ratio + 1)
+            val found = detector.detect(frame, autoBoard = board(tilt))
+            assertEquals(mirror, detector.reflected)
+            assertEquals(mirror, found.darts.single().x < 64)
+        }
+        check(1.03, false)
+        check(1.07, true)
+        check(1.14, true)
+        check(1.03, true)
+        check(1.01, false)
+        check(0.91, false)
+    }
+
+    @Test
     fun autoRetriesSmallUnnoticedImpactsAndDefersOnlyAnIsolatedZoom() {
         val tip = Detection(0, 0.97f, 0.5, 0.5)
         val net = Script { if (it == 3) emptyList() else listOf(tip) }

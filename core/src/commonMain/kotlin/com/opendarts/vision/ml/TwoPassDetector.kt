@@ -168,7 +168,9 @@ class TwoPassDetector(
         val bull = fit.apply(0.0, 0.0)
         fun radius(x: Double) = fit.apply(x, 0.0).let { hypot(it.x - bull.x, it.y - bull.y) }
         val ratio = radius(-BoardGeometry.DOUBLE_OUTER_RADIUS) / radius(BoardGeometry.DOUBLE_OUTER_RADIUS)
-        return ratio.isFinite() && ratio > (if (reflected) 1.15 else 1.20)
+        // Moderate opposite views measured 1.07?1.14, well below the old 1.20 gate.
+        // Leave nearly frontal views alone and avoid flapping at the entry threshold.
+        return ratio.isFinite() && ratio > (if (reflected) 1.02 else 1.04)
     }
 
     private fun detectNow(frame: ColorFrame, hint: List<Point>?): FrameDetections {

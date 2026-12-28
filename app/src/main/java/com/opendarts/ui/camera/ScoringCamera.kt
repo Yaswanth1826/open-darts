@@ -56,6 +56,8 @@ data class CameraStatus(
     val lookMs: Long = 0,
     val confirming: Boolean = false,
     val warning: String? = null,
+    /** Whether Auto reflected its latest board crop. Null outside calibrated Auto. */
+    val reflected: Boolean? = null,
 )
 
 /**
@@ -499,7 +501,9 @@ class ScoringCamera(
         }
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
-            collected = collected, lookMs = lookMs, confirming = stable && tracker.hasPendingDart, warning = warning))
+            collected = collected, lookMs = lookMs, confirming = stable && tracker.hasPendingDart, warning = warning,
+            reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
+                boardCalibrator?.last?.state != BoardLook.State.HELD }))
         events.forEach { event ->
             if (collecting && !unsettled) collect(event, colour, tracker)
             main.post {
