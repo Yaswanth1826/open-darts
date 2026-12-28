@@ -19,7 +19,7 @@ class Auto3TrackerTest {
     fun isolatedImpactNeedsFreshConsistentEvidence() {
         val history = ImpactHistory()
         fun see(time: Long, changed: Boolean = false, x: Double = -34.3) =
-            history.observe(Point(x, 15.0), .58f, time, changed)
+            history.observe(Point(x, 15.0), .58f, time, changed) != null
         for (t in 1L..4L) assertFalse(see(t * 400))
         assertFalse(see(2000, true))
         assertFalse(see(2050))
@@ -33,7 +33,9 @@ class Auto3TrackerTest {
         assertFalse(see(8100))
     }
 
-    private class Input(var marks: List<Pair<Point, Float>> = emptyList(), var fresh: Boolean = true)
+    private class Input(var marks: List<Pair<Point, Float>> = emptyList(), var fresh: Boolean = true) {
+        var landed = emptyList<TrackerEvent.DartLanded>()
+    }
 
     private fun run(auto3: Boolean, play: (Input, (Long) -> Int) -> Unit) {
         val input = Input()
@@ -51,8 +53,9 @@ class Auto3TrackerTest {
                     changed.fill(110, offset, offset + 72)
                 }
             }
-            tracker.process(ColorFrame(640, 480, changed.copyOf()), ms)
-                .filterIsInstance<TrackerEvent.DartLanded>().size
+            input.landed = tracker.process(ColorFrame(640, 480, changed.copyOf()), ms)
+                .filterIsInstance<TrackerEvent.DartLanded>()
+            input.landed.size
         }
     }
 
@@ -75,6 +78,23 @@ class Auto3TrackerTest {
             input.marks = listOf(fourteen to .50f)
             assertEquals(if (enabled) 1 else 0, look(3600))
             assertEquals(0, look(4000))
+        }
+    }
+
+    @Test
+    fun intermittentFourteenPrecedesTheNewFiveAndRetainsFirstSeenTime() {
+        // Phone readings at 17:31:22 and 17:31:24. Missing frames and pixels are simulated.
+        run(true) { input, look ->
+            input.marks = listOf(fourteen to .58f)
+            assertEquals(0, look(1200))
+            input.marks = emptyList()
+            repeat(3) { assertEquals(0, look(1600L + it * 400)) }
+            input.marks = listOf(Point(-24.6, 60.8) to .57f, Point(-34.4, 14.9) to .41f)
+            assertEquals(0, look(3000))
+            input.marks = listOf(Point(-24.5, 60.9) to .79f, Point(-34.4, 14.9) to .50f)
+            assertEquals(2, look(3586))
+            assertEquals(listOf("S14", "S5"), input.landed.map { it.hit.toString() })
+            assertEquals(listOf(1200L, 3000L), input.landed.map { it.firstSeenMillis })
         }
     }
 

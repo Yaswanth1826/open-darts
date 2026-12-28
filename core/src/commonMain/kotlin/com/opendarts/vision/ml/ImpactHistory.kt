@@ -13,19 +13,19 @@ internal class ImpactHistory {
 
     fun clear() = impacts.clear()
 
-    fun observe(point: Point, score: Float, now: Long, changed: Boolean): Boolean {
+    fun observe(point: Point, score: Float, now: Long, changed: Boolean): Long? {
         impacts.removeAll { now - it.start !in 0..3000 }
-        if (score < .35f) return false
+        if (score < .35f) return null
         val match = impacts.firstOrNull { distance(it.point, point) <= 2.0 }
         if (match == null) {
             if (changed && impacts.size < 3) impacts += Impact(point, now, score)
-            return false
+            return null
         }
-        if (now - match.last < 100) return false
+        if (now - match.last < 100) return null
         match.count++
         match.last = now
         match.best = maxOf(match.best, score)
-        return match.count >= 3 && match.best >= .50f
+        return match.start.takeIf { match.count >= 3 && match.best >= .50f }
     }
 
     fun forget(point: Point) {

@@ -137,7 +137,7 @@ class MlDartTracker(
         val since: Long = seenAt
     }
     /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. [best] is the highest score the network gave it. */
-    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f, val bornMs: Long = 0L) {
+    private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f, var bornMs: Long = 0L) {
         /** How many of the sightings came from a fresh network run and how many from a cached (repeated) one; logged for live analysis. */
         var freshSightings = 0
         var cachedSightings = 0
@@ -209,6 +209,10 @@ class MlDartTracker(
     private var adoptNext = 0
     private var adoptLooksLeft = 0
     private var movedLooks = 0
+    data class Inspection(val board: Point, val score: Float, val reason: String, val decision: String = "dropped")
+    var inspection: Inspection? = null
+        private set
+
     private val history = if (config.auto3 && !config.accuracyFirst) ImpactHistory() else null
     private val reference = ChangeReference(radius = config.tipChangeRadiusPx)
 
@@ -341,6 +345,7 @@ class MlDartTracker(
 
     /** One look at the board. [nowMillis] is the time of the look, used to tell a moving hand from a settled scene. */
     fun process(frame: ColorFrame, nowMillis: Long = looks * 450): List<TrackerEvent> {
+        inspection = null
         looks++
         val found = detect(frame, corners)
         // Camera motion moves the entire raw image. On a calibrated crop the board stays put.
@@ -488,6 +493,16 @@ class MlDartTracker(
         // local impact to remain visible and the tip to reappear on the very next look.
         for ((board, pixel, score) in unmatched) {
             if (!canCount) break
+            if (config.auto3 && aligned && steady && !moving && !holding && found.fresh && inspection == null) {
+                val reason = when {
+                    known.any { dist(it.board, board) <= 20.0 } -> "adjacent"
+                    unmatched.any { it.first !== board && dist(it.first, board) <= 20.0 } -> "pair"
+                    BoardGeometry.wireMarginMm(board) < 2.0 -> "wire"
+                    score < .75f -> "weak"
+                    else -> null
+                }
+                if (reason != null) inspection = Inspection(board, score, reason)
+            }
             val candidate = candidates.firstOrNull { c ->
                 if (c.retryLook == null) dist(c.board, board) <= config.sameDartMm
                 else retry && c.retryLook == looks && nowMillis - c.lastCountMs in 0..1200 &&
@@ -503,8 +518,13 @@ class MlDartTracker(
                 hypot(board.x, board.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
                 known.none { dist(it.board, board) <= 20.0 } &&
                 unmatched.none { it.first !== board && dist(it.first, board) <= 20.0 }
-            val recovered = isolated && history?.observe(board, score, nowMillis, fresh(pixel)) == true
-            if (recovered) log?.invoke("auto3 recurrent impact at ${fmt(board.x)},${fmt(board.y)}")
+            val recoveredAt = if (isolated) history?.observe(board, score, nowMillis, fresh(pixel)) else null
+            if (recoveredAt != null) log?.invoke("auto3 recurrent impact at ${fmt(board.x)},${fmt(board.y)}")
+            fun recover(c: Candidate): Boolean {
+                if (recoveredAt == null || c.spread() > 2.0) return false
+                c.bornMs = minOf(c.bornMs, recoveredAt)
+                return true
+            }
             if (candidate != null) {
                 if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
                 if (candidate.retryLook != null) {
@@ -518,15 +538,15 @@ class MlDartTracker(
                 candidate.best = best
                 val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
                     else candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
-                if (!holding && ((ready && (config.accuracyFirst || stable(candidate))) ||
-                        (recovered && candidate.spread() <= 2.0))) confirmed += candidate else next += candidate
+                if (!holding && (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate)))))
+                    confirmed += candidate else next += candidate
             } else {
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
                 dart.simultaneous = config.auto3 && aligned && unmatched.any {
                     it.score > score && dist(it.first, board) <= 18.0
                 }
-                if ((!holding && recovered) || (!config.accuracyFirst && config.confirmLooksWithChange <= 1 &&
+                if ((!holding && recover(dart)) || (!config.accuracyFirst && config.confirmLooksWithChange <= 1 &&
                     fresh(pixel) && stable(dart))) confirmed += dart else next += dart
             }
         }
@@ -544,7 +564,7 @@ class MlDartTracker(
             }
         }
         candidates = next
-        val arrived = confirmed.sortedBy { it.born }.toMutableList()
+        val arrived = confirmed.sortedBy { if (config.auto3) it.bornMs else it.born }.toMutableList()
         if (closing) reanchor(arrived)
         // A weak mark arriving together with a stronger one right beside it is the same dart seen twice (its barrel, its flights).
         val copies = arrived.filter { c -> c.best < config.doubtfulScore && arrived.any { it !== c && it.best > c.best && dist(it.board, c.board) <= config.nearDartMm } }
@@ -588,6 +608,16 @@ class MlDartTracker(
             events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs)
         }
 
+        inspection?.let { sample ->
+            val decision = when {
+                events.filterIsInstance<TrackerEvent.DartLanded>().any { dist(it.board, sample.board) <= config.sameDartMm } -> "landed"
+                candidates.any { dist(it.board, sample.board) <= config.sameDartMm } -> "pending"
+                known.any { dist(it.board, sample.board) <= config.sameDartMm } -> "matched"
+                else -> "dropped"
+            }
+            inspection = sample.copy(decision = decision)
+            log?.invoke("auto3 $nowMillis ${sample.reason} $decision at ${fmt(sample.board.x)},${fmt(sample.board.y)}")
+        }
         if (removed > 0) events += TrackerEvent.DartsRemoved(darts)
         if (steady && candidates.isEmpty() && calmLooks >= 2) {
             reference.capture(frame)
