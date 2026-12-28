@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from shaft_model import ShaftNet, objective
+from shaft_detect import load_net
 from shaft_data import CROP
 
 WINDOW = 96
@@ -68,18 +69,30 @@ def train(args):
     data = np.load(args.data / "train.npy", mmap_mode="r")
     targets = [r["target"] for r in json.loads((args.data / "train.json").read_text())]
     assert data.shape == (len(targets), 2, CROP, CROP)
+    if args.hard:
+        # Keep each mined crop in the original frame order. It depicts either
+        # a steady board or a removal. The entire window is a negative.
+        hard = np.load(args.hard, mmap_mode="r")
+        if hard.ndim != 4 or hard.shape[1:] != data.shape[1:]:
+            raise ValueError("Invalid mined crop shape")
+        targets.extend([None] * len(hard))
     args.output.mkdir(parents=True, exist_ok=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    net = ShaftNet().to(device, memory_format=torch.channels_last)
+    net = load_net(args.init).train() if args.init else ShaftNet()
+    net = net.to(device, memory_format=torch.channels_last)
     print(sum(p.numel() for p in net.parameters()), "parameters on", device, flush=True)
-    optimizer = torch.optim.AdamW(net.parameters(), lr=.003)
+    optimizer = torch.optim.AdamW(net.parameters(), lr=.001 if args.init else .003)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs, eta_min=.0004)
     for epoch in range(1, args.epochs+1):
         start = time.perf_counter()
         order = rng.permutation(len(data))[:args.samples]
+        if args.hard:
+            order = np.concatenate((order, np.arange(len(data), len(targets))))
+            rng.shuffle(order)
         losses = []
         for i in range(0, len(order), args.batch):
-            batch = [augment(data[j], targets[j], rng) for j in order[i:i+args.batch]]
+            batch = [augment(data[j] if j < len(data) else hard[j-len(data)], targets[j], rng)
+                     for j in order[i:i+args.batch]]
             pair, xy, positive, axis = [torch.as_tensor(np.stack(v), device=device) for v in zip(*batch)]
             out = net(pair.contiguous(memory_format=torch.channels_last).float().div_(255))
             loss = objective(out, xy, positive, axis)
@@ -96,6 +109,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--init", type=Path, help="Local ShaftNet weights")
+    parser.add_argument("--hard", type=Path, help="Negative crops from mine_shaft.py")
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--samples", type=int, default=8000, help="Random training examples per epoch")
     parser.add_argument("--batch", type=int, default=64)
