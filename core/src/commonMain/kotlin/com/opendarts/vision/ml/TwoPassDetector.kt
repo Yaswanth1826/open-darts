@@ -6,6 +6,9 @@ import com.opendarts.geometry.Point
 import kotlin.math.hypot
 import kotlin.time.TimeSource
 
+/** Independent shaft evidence from two fresh, registered video frames. */
+data class TemporalArrival(val board: Point, val firstSeen: Long)
+
 /**
  * Where the network found the four calibration points (in frame pixels; null where one is missing) and the darts.
  * The corners are in the order of [BoardGeometry.MODEL_CALIBRATION_POINTS]. [strengths] are the network's scores of the darts, in the same order
@@ -21,6 +24,7 @@ class FrameDetections(
     val heldDarts: List<Point> = emptyList(),
     /** Auto only. Borrowed until the next detect call, for motion comparison in board coordinates. */
     val aligned: ColorFrame? = null,
+    val temporal: TemporalArrival? = null,
 ) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
 

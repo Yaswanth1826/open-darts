@@ -102,6 +102,7 @@ data class MlTrackerConfig(
     val maxSightings: Int = 5,
     /** Opt in only for the Auto 3 tracker. */
     val auto3: Boolean = false,
+    val videoRecovery: Boolean = false,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
@@ -564,6 +565,22 @@ class MlDartTracker(
             }
         }
         candidates = next
+        // Auto 4 may recover one independently verified impact only on an
+        // otherwise quiet, fully accounted-for board. Personal always wins.
+        val temporal = found.temporal
+        if (config.videoRecovery && !config.accuracyFirst && temporal != null && aligned && found.fresh &&
+            steady && !moving && !holding && adoptNext == 0 && candidates.isEmpty() && confirmed.isEmpty() &&
+            unmatched.isEmpty() && unseen.isEmpty() && darts < config.maxDartsOnBoard &&
+            nowMillis - temporal.firstSeen in 100..1200 &&
+            known.none { dist(it.board, temporal.board) <= 20.0 }) {
+            val p = temporal.board
+            if (hypot(p.x, p.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS && BoardGeometry.wireMarginMm(p) >= 2.0) {
+                val recovered = Candidate(p, fit.apply(p), looks, seen = 2, best = 0f, bornMs = temporal.firstSeen)
+                recovered.freshSightings = 2
+                confirmed += recovered
+                log?.invoke("auto4 recovered ${BoardGeometry.hitInPicture(p)} first=${temporal.firstSeen} at=$nowMillis")
+            }
+        }
         val arrived = confirmed.sortedBy { if (config.auto3) it.bornMs else it.born }.toMutableList()
         if (closing) reanchor(arrived)
         // A weak mark arriving together with a stronger one right beside it is the same dart seen twice (its barrel, its flights).

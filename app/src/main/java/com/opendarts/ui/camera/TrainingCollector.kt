@@ -28,6 +28,8 @@ class TrainingCollector(private val context: Context) {
     private val io = Executors.newSingleThreadExecutor()
     private val prefs = context.getSharedPreferences("training", Context.MODE_PRIVATE)
 
+    internal fun videoModel() = VideoShaftNet(context)
+
     internal val diagnostics = Auto3Diagnostics(context, io) { name, bytes ->
         write(name, bytes)
         prefs.edit().putInt(COUNT, count() + 1).apply()

@@ -111,9 +111,11 @@ class ScoringCamera(
         accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
-    }.copy(auto3 = auto3 || auto4)
+    }.copy(auto3 = auto3 || auto4, videoRecovery = auto4)
     private val video = if (auto4 && boardNet != null && net != null) VideoLoop() else null
     private var videoSample: VideoLoop.Sample? = null
+    private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
+    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog) }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
@@ -145,7 +147,10 @@ class ScoringCamera(
                 forceFresh = video != null || mlTracker?.wantsFreshLook == true,
                 autoBoard = corners.takeIf { autoSide })
             sharedCorners = corners
-            if (autoSide || corners == null) found else found.withCorners(corners)
+            val sample = videoSample
+            if (sample != null && arrival != null) {
+                arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time)
+            } else if (autoSide || corners == null) found else found.withCorners(corners)
         }, trackerConfig)
         else -> null
     }.also { it?.log = trackerLog }
@@ -466,12 +471,14 @@ class ScoringCamera(
         detector2?.recordFlat = diagnostics != null && collecting
         if (clearMlBoard.getAndSet(false)) {
             diagnostics?.reset()
+            arrival?.reset(clearDarts = true)
             tracker.markBoardEmpty()
             detector2?.reset()
             comparison?.clearBoard()
         }
         if (rescan) {
             diagnostics?.reset()
+            arrival?.reset()
             missedLooks = 0
             lastCapture = null
             sharedCorners = null
@@ -493,7 +500,10 @@ class ScoringCamera(
         val beforeFit = tracker.referenceFit
         val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
         if (released || !mlActive) return
-        video?.urgent = tracker.wantsFreshLook || tracker.handInWay || tracker.state != TrackerState.READY
+        arrival?.finish(now, sharedCorners != null && !tracker.handInWay && !tracker.cameraMoved &&
+            tracker.state == TrackerState.READY && events.none { it is TrackerEvent.DartsRemoved },
+            tracker.hasPendingDart, events.filterIsInstance<TrackerEvent.DartLanded>().map { it.board })
+        video?.urgent = arrival?.pending == true || tracker.wantsFreshLook || tracker.handInWay || tracker.state != TrackerState.READY
         // Serial in opt-in debug runs so both trackers see every frame selected by the analyzer.
         // Queue before the game events so a board clear closes the same visit for both.
         comparison?.let { other ->
@@ -503,7 +513,7 @@ class ScoringCamera(
         }
         if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
         if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
-        val unsettled = tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
+        val unsettled = arrival?.pending == true || tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
         lastCapture = tracker.cornerPixels?.let {
             Capture(colour, it, tracker.boardToPixel, if (unsettled) emptyList() else tracker.dartPixels, unsettled)
         }
@@ -539,7 +549,7 @@ class ScoringCamera(
         }
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
-            collected = collected, lookMs = lookMs, confirming = stable && tracker.hasPendingDart, warning = warning,
+            collected = collected, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
             auto3 = auto3,
             auto4 = video != null,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
@@ -643,6 +653,7 @@ class ScoringCamera(
     }
 
     private fun closeModels() {
+        shaft?.close()
         (net as? AutoCloseable)?.close()
         (candidateNet as? AutoCloseable)?.close()
         (sectionNet as? AutoCloseable)?.close()
