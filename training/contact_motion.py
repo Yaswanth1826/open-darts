@@ -37,14 +37,12 @@ class BoardReference:
             return None
         return self._refine(grey)
 
-    def _refine(self, grey, initial=None):
+    def _refine(self, grey):
         a = self.points
-        params = dict(winSize=(21, 21), maxLevel=3 if initial is None else 1,
+        params = dict(winSize=(21, 21), maxLevel=3,
                       criteria=(cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 20, .03))
-        flags = cv2.OPTFLOW_USE_INITIAL_FLOW if initial is not None else 0
-        b, ok, error = cv2.calcOpticalFlowPyrLK(self.image, grey, a, initial, flags=flags, **params)
-        guess = a.copy() if initial is not None else None
-        back, reverse, _ = cv2.calcOpticalFlowPyrLK(grey, self.image, b, guess, flags=flags, **params)
+        b, ok, error = cv2.calcOpticalFlowPyrLK(self.image, grey, a, None, **params)
+        back, reverse, _ = cv2.calcOpticalFlowPyrLK(grey, self.image, b, None, **params)
         valid = ((ok & reverse).ravel() > 0) & (error.ravel() < 22)
         valid &= np.linalg.norm((a - back).reshape(-1, 2), axis=1) < 1.0
         if valid.sum() < max(24, .45 * len(a)):
@@ -108,29 +106,39 @@ class SwingReference(BoardReference):
         error = np.abs(diff - shift)
         return np.mean(error[self.inside] > 35) < .20
 
+    def _features_at_scale(self, image, mask=None):
+        small = cv2.resize(image, None, fx=.65, fy=.65, interpolation=cv2.INTER_AREA)
+        region = cv2.resize(mask, small.shape[::-1]) if mask is not None else None
+        return cv2.ORB_create(nfeatures=750, fastThreshold=12).detectAndCompute(small, region)
+
     def _coarse(self, image):
-        # Compute descriptors only after direct flow failed. Keep the cached
-        # reference descriptors for subsequent retries against this same frame.
-        detector = cv2.ORB_create(nfeatures=900, fastThreshold=12)
         if self._features is None:
-            self._features = detector.detectAndCompute(self.image, self.mask)
+            self._features = self._features_at_scale(self.image, self.mask)
         src, a = self._features
-        dst, b = detector.detectAndCompute(image, None)
+        dst, b = self._features_at_scale(image)
         if a is None or b is None or len(b) < 2:
             return None
+        # Similar wedges can be a better descriptor match than the same wedge
+        # after a large swing. Use bounded keypoint rotation, then fit only a
+        # similarity transform for the initial recovery, with no free perspective.
+        matches = []
         matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-        matches = [m for m, n in matcher.knnMatch(a, b, k=2) if m.distance < .75 * n.distance]
-        if len(matches) < 18:
+        for m, n in matcher.knnMatch(a, b, k=2):
+            angle = src[m.queryIdx].angle - dst[m.trainIdx].angle
+            if m.distance < .83 * n.distance and abs((angle + 180) % 360 - 180) < 25:
+                matches.append(m)
+        if len(matches) < 12:
             return None
-        u = np.float32([src[m.queryIdx].pt for m in matches])
-        v = np.float32([dst[m.trainIdx].pt for m in matches])
-        h, ok = cv2.findHomography(u, v, cv2.RANSAC, 3., maxIters=500)
-        if h is None or ok.sum() < max(14, .45 * len(matches)):
+        u = np.float32([src[m.queryIdx].pt for m in matches]) / .65
+        v = np.float32([dst[m.trainIdx].pt for m in matches]) / .65
+        h, ok = cv2.estimateAffinePartial2D(u, v, method=cv2.RANSAC, ransacReprojThreshold=5, maxIters=500)
+        if h is None or ok.sum() < 10 or h[0, 0] < .7 or abs(h[0, 1]) > .34:
             return None
-        initial = cv2.perspectiveTransform(self.points, h)
-        if not np.isfinite(initial).all():
-            return None
-        return self._refine(image, initial)
+        # Undo roll before comparing optical-flow patches. A shifted starting
+        # coordinate alone leaves rotated edges inside the patch.
+        aligned = cv2.warpAffine(image, h, self.image.shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        corners = self._refine(aligned)
+        return project(np.vstack([h, [0, 0, 1]]), corners) if corners is not None else None
 
     def track(self, grey):
         self.path = "lost"
