@@ -26,7 +26,7 @@ class BoardLook(
     val quality: Double,
     val state: State,
 ) {
-    enum class State { NONE, INIT, TRACKING, HELD, MOVED, REUSED }
+    enum class State { NONE, INIT, TRACKING, HELD, MOVED, REUSED, FLOW }
 
     override fun toString() = "board ${state.name.lowercase()} q=${"%.2f".format(quality)}"
 }
@@ -263,6 +263,9 @@ class BoardCalibrator(
 
         /** Auto 3 keeps checking the original edge samples every frame, even when skipping BoardNet. */
         fun fastLive(net: BoardNet) = live(net).apply { reuseLimit = 5 }
+
+        /** Refresh from this image after flow loss, with no reuse of the displaced pose. */
+        fun video(net: BoardNet) = BoardCalibrator(net, acceptFraction = .001, confirm = 1)
 
         /** Bull then the four corners, in BoardNet mm (y down; [BoardGeometry] has y up). */
         val REFERENCE_MM: List<Point> = listOf(Point(0.0, 0.0)) + BoardGeometry.MODEL_CALIBRATION_POINTS.map { Point(it.x, -it.y) }
