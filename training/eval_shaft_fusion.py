@@ -22,6 +22,8 @@ import eval_real as ev
 from eval_shaft import mm, metrics, predict
 from shaft_data import SIDE, pixel, read
 from shaft_detect import load_net
+from shaft_depth import insert_deeper
+from train_shaft import shaft_direction
 
 
 def select(old, marks, hit):
@@ -86,7 +88,7 @@ def propose(net, image, mirror):
     return [(score, -x - 1 / ev.MM_TO_FLAT, y) for score, x, y in detect(net, cv2.flip(image, 1))]
 
 
-def replay(source, split, personal, temporal, side_aware):
+def replay(source, split, personal, temporal, side_aware, depth_only=False):
     proposals = {}
     examples = []
     decisions = Counter()
@@ -100,10 +102,16 @@ def replay(source, split, personal, temporal, side_aware):
         if point is not None:
             color = cv2.imdecode(np.frombuffer(source.read(ref), np.uint8), cv2.IMREAD_COLOR)
             previous = cv2.cvtColor(color, cv2.COLOR_BGR2RGB)
-        for radius in RADII if point is not None else (0,):
-            current = obscure_contact(previous, rgb, point, radius) if radius else rgb
+        conditions = (-10,) if depth_only else RADII
+        for radius in conditions if point is not None else (0,):
+            if radius < 0:
+                axis = shaft_direction((a, b), pixel(point))
+                current = insert_deeper((previous, rgb), pixel(point), axis, -radius, grey=(a, b))
+                view = insert_deeper((a, b), pixel(point), axis, -radius)
+            else:
+                current = obscure_contact(previous, rgb, point, radius) if radius else rgb
+                view = obscure_contact(a, b, point, radius) if radius else b
             proposals[i, radius] = old, propose(personal, current, mirror)
-            view = obscure_contact(a, b, point, radius) if radius else b
             target = pixel(point).tolist() if point is not None else None
             examples.append((i, radius, target, np.stack((a, view))))
         if i % 50 == 0:
@@ -119,12 +127,14 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, default=Path("app/src/debug/assets/dartnet_personal.tflite"))
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--side-aware", action="store_true")
+    parser.add_argument("--depth-only", action="store_true", help="Run deeper insertion and all negatives")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     cv2.setNumThreads(1)
     torch.set_num_threads(3)
     ev.WEAK = True
     with zipfile.ZipFile(args.archive) as source:
-        result = replay(source, args.split, ev.Net(str(args.model)), load_net(args.checkpoint), args.side_aware)
+        result = replay(source, args.split, ev.Net(str(args.model)), load_net(args.checkpoint),
+                        args.side_aware, args.depth_only)
     with args.out.open("x") as f:
         json.dump(result, f)

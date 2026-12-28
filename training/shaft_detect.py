@@ -61,3 +61,25 @@ def decode(out, shaft_weight=.45):
 def infer(net, images):
     batch = torch.from_numpy(images).contiguous(memory_format=torch.channels_last).float().div_(255)
     return net(batch).numpy()
+
+
+def candidate_window(pair, xy, size=160):
+    """Use a stride-aligned window around a detected mark, or search a full board."""
+    if xy is None:
+        return pair, np.zeros(2, dtype=int)
+    h, w = pair.shape[-2:]
+    if size % 8 or size < 96 or min(h, w) < size:
+        raise ValueError("Window must cover context and align with the output grid")
+    start = np.round((np.asarray(xy) - size/2) / 8).astype(int) * 8
+    origin = np.clip(start, 0, [w-size, h-size])
+    x, y = origin
+    return pair[:, y:y+size, x:x+size], origin
+
+
+def estimate(net, pair, xy=None):
+    """Single-frame desktop timing path. The before/after pair must already be aligned."""
+    crop, origin = candidate_window(pair, xy)
+    hit = decode(infer(net, np.ascontiguousarray(crop[None]))[0])
+    if hit is not None:
+        hit["xy"] = (origin + hit["xy"]).tolist()
+    return hit

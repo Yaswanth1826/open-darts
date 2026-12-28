@@ -12,7 +12,7 @@ from sections import nominal_corners
 from shaft_data import CROP, pixel
 from shaft_depth import insert_deeper
 from eval_shaft_fusion import select
-from shaft_detect import decode
+from shaft_detect import decode, candidate_window
 from shaft_model import ShaftNet, grid, objective, NEAR, REACH
 from train_shaft import shaft_direction, augment
 
@@ -29,8 +29,23 @@ class ShaftTests(unittest.TestCase):
         self.assertEqual(changed[48, 49], 240)
         self.assertEqual(changed[48, 45], 0)
         np.testing.assert_array_equal(changed[:10], images[1, :10])
+        rgb = np.repeat(images[..., None], 3, axis=-1)
+        color = insert_deeper(rgb, xy, (1., 0.), 10, grey=images)
+        np.testing.assert_array_equal(color, np.repeat(changed[..., None], 3, axis=-1))
         np.testing.assert_array_equal(insert_deeper(images, xy, (0., 0.), 10), images[1])
         np.testing.assert_array_equal(images, original)
+
+    def test_crop_grid_and_no_proposal_fallback(self):
+        pair = np.zeros((2, 640, 640), np.uint8)
+        pair[1, 567, 45] = 255
+        full, origin = candidate_window(pair, None)
+        self.assertIs(full, pair)
+        np.testing.assert_array_equal(origin, [0, 0])
+        crop, origin = candidate_window(pair, [45., 567.])
+        self.assertEqual(crop.shape, (2, 160, 160))
+        x, y = origin
+        self.assertEqual(crop[1, 567-y, 45-x], 255)
+        self.assertEqual((x % 8, y % 8), (0, 0))
 
     def test_ray(self):
         pair = np.zeros((2, CROP, CROP), np.uint8)
