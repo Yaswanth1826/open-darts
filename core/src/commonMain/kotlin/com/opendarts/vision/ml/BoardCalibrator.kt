@@ -26,7 +26,7 @@ class BoardLook(
     val quality: Double,
     val state: State,
 ) {
-    enum class State { NONE, INIT, TRACKING, HELD, MOVED }
+    enum class State { NONE, INIT, TRACKING, HELD, MOVED, REUSED }
 
     override fun toString() = "board ${state.name.lowercase()} q=${"%.2f".format(quality)}"
 }
@@ -55,9 +55,35 @@ class BoardCalibrator(
     @Volatile var last: BoardLook = BoardLook(null, 0.0, BoardLook.State.NONE)
         private set
 
-    fun reset() { smooth = null; candidates = ArrayList(); last = BoardLook(null, 0.0, BoardLook.State.NONE) }
+    private var stillness: BoardStillness? = null
+    private var reused = 0
+
+    fun reset() {
+        smooth = null
+        candidates.clear()
+        stillness?.clear()
+        reused = 0
+        last = BoardLook(null, 0.0, BoardLook.State.NONE)
+    }
 
     fun update(frame: ColorFrame): BoardLook {
+        val check = stillness ?: return measure(frame)
+        if (reused < 2 && check.matches(frame)) {
+            reused++
+            return publish(last.quality, BoardLook.State.REUSED)
+        }
+        check.clear()
+        reused = 0
+        val look = measure(frame)
+        // Require successive agreeing fits before saving an anchor. A low quality fit,
+        // first acquisition, move or occlusion always gets another actual measurement.
+        if (look.state == BoardLook.State.TRACKING && look.quality >= 0.60 && look.corners != null) {
+            check.capture(frame, look.corners)
+        }
+        return look
+    }
+
+    private fun measure(frame: ColorFrame): BoardLook {
         val side = maxOf(frame.width, frame.height).toDouble()
         val window = frame.window(frame.width / 2.0, frame.height / 2.0, side, size)
         val out = net.run(toFloats(window))
@@ -230,7 +256,9 @@ class BoardCalibrator(
         private const val RANSAC_MM = 4.0
 
         /** For a moving phone the current dense fit must drive both cropping and scoring. */
-        fun live(net: BoardNet) = BoardCalibrator(net, acceptFraction = 0.01, confirm = 1)
+        fun live(net: BoardNet) = BoardCalibrator(net, acceptFraction = 0.01, confirm = 1).apply {
+            stillness = BoardStillness()
+        }
 
         /** Bull then the four corners, in BoardNet mm (y down; [BoardGeometry] has y up). */
         val REFERENCE_MM: List<Point> = listOf(Point(0.0, 0.0)) + BoardGeometry.MODEL_CALIBRATION_POINTS.map { Point(it.x, -it.y) }

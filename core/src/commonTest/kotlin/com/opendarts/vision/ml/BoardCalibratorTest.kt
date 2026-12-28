@@ -80,6 +80,33 @@ class BoardCalibratorTest {
     }
 
     @Test
+    fun liveReusesOnlyVerifiedStationaryBoardsAndRefreshesAfterTwoSkips() {
+        val net = FakeNet(width, height, truth)
+        val cal = BoardCalibrator.live(net)
+        val rng = kotlin.random.Random(11)
+        val image = ColorFrame(width, height, rng.nextBytes(width * height * 3))
+        val landed = ColorFrame(width, height, image.rgb.copyOf().also {
+            for (y in 200 until 260) it.fill(0, 3 * (y * width + 305), 3 * (y * width + 330))
+        })
+        assertEquals(BoardLook.State.INIT, cal.update(image).state)
+        assertEquals(BoardLook.State.TRACKING, cal.update(image).state)
+        repeat(2) { assertEquals(BoardLook.State.REUSED, cal.update(landed).state) }
+        assertEquals(BoardLook.State.TRACKING, cal.update(landed).state)
+        net.corners = truth.map { Point(it.x + 40, it.y) }
+        val shifted = ColorFrame(width, height, ByteArray(image.rgb.size).also {
+            image.rgb.copyInto(it, 120, 0, image.rgb.size - 120)
+        })
+        assertEquals(BoardLook.State.MOVED, cal.update(shifted).state)
+        assertEquals(BoardLook.State.TRACKING, cal.update(shifted).state)
+        cal.reset()
+        assertEquals(BoardLook.State.INIT, cal.update(shifted).state)
+        assertEquals(BoardLook.State.TRACKING, cal.update(shifted).state)
+        net.visible = false
+        assertEquals(BoardLook.State.HELD, cal.update(frame).state)
+        assertEquals(BoardLook.State.HELD, cal.update(shifted).state)
+    }
+
+    @Test
     fun followsACameraMoveOnlyAfterSeveralAgreeingLooks() {
         val net = FakeNet(width, height, truth)
         val cal = BoardCalibrator(net)
