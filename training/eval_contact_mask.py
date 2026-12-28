@@ -68,6 +68,8 @@ def summarize(rows, threshold):
             distances[radius].append(math.dist(tip[1:], point))
             correct = ev.score_of(*tip[1:]) == ev.score_of(*point)
             counts[radius]["correct" if correct else "wrong"] += 1
+            if not correct and tip[0] >= .75:
+                counts[radius]["wrong_at_0.75_or_above"] += 1
     return counts, distances, false, negatives
 
 
