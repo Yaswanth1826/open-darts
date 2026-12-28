@@ -58,6 +58,7 @@ data class CameraStatus(
     val warning: String? = null,
     /** Whether Auto reflected its latest board crop. Null outside calibrated Auto. */
     val reflected: Boolean? = null,
+    val auto3: Boolean = false,
 )
 
 /**
@@ -99,6 +100,7 @@ class ScoringCamera(
     /** Live-test diagnostics of the experimental tracker (confirmations with fresh/cached sightings and delay, calibration outages); goes to dartnet_log.txt. */
     private val trackerLog: ((String) -> Unit)? = null,
     private val autoSide: Boolean = false,
+    private val auto3: Boolean = false,
     private val candidateNet: DartNet? = null,
     private val onComparison: (ComparisonLook?) -> Unit = {},
 ) {
@@ -113,7 +115,7 @@ class ScoringCamera(
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
     private var comparison = candidateNet?.let { DetectorComparison(it, trackerConfig, zoomPass, farPass) }
     private var sharedCorners: List<Point>? = null
-    private val boardCalibrator = boardNet?.let { if (autoSide) BoardCalibrator.live(it) else BoardCalibrator(it) }
+    private val boardCalibrator = boardNet?.let { if (auto3) BoardCalibrator.fastLive(it) else if (autoSide) BoardCalibrator.live(it) else BoardCalibrator(it) }
     private val jointCalibrator = joint?.let { BoardCalibrator(it) }
     private val mlTracker: MlDartTracker? = when {
         wholeBoard != null && boardCalibrator != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectSections(frame, wholeBoard, boardCalibrator) }, trackerConfig)
@@ -502,6 +504,7 @@ class ScoringCamera(
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
             collected = collected, lookMs = lookMs, confirming = stable && tracker.hasPendingDart, warning = warning,
+            auto3 = auto3,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
                 boardCalibrator?.last?.state != BoardLook.State.HELD }))
         events.forEach { event ->

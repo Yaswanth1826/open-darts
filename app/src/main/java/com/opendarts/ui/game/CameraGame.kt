@@ -117,7 +117,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val camera = remember {
         val accuracyFirst = DetectionOptions.accuracyFirstTracker(context)
         val log = DartNetLog(context)
-        val auto = detectorMode == DetectionOptions.DetectorMode.AUTO
+        val auto3 = detectorMode == DetectionOptions.DetectorMode.AUTO3
+        val auto = auto3 || detectorMode == DetectionOptions.DetectorMode.AUTO
         val personal = auto || detectorMode == DetectionOptions.DetectorMode.PERSONAL
         var model = if (personal) TfliteDartNet.CANDIDATE else TfliteDartNet.chosen(context)
         var primary = TfliteDartNet.loadOrNull(context, model)
@@ -129,9 +130,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         val compare = detectorMode == DetectionOptions.DetectorMode.COMPARE && model == TfliteDartNet.ASSET
         val autoSide = auto && model == TfliteDartNet.CANDIDATE && primary != null
         if (DetectionOptions.candidatePresent(context)) {
-            session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) "Auto (Personal)" else TfliteDartNet.label(model)
+            session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (Personal)" else TfliteDartNet.label(model)
         }
-        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare")
+        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto3=$auto3")
         val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, TfliteDartNet.CANDIDATE) else null
         if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")
         ScoringCamera(
@@ -161,6 +162,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             capture = DebugCapture(context),
             net = primary,
             autoSide = autoSide,
+            auto3 = auto3 && autoSide,
             candidateNet = candidate,
             onComparison = { pair ->
                 val current = session.game
@@ -429,12 +431,13 @@ private fun StatusPill(status: CameraStatus, message: String, debug: Boolean, mo
         }
         else -> message
     } + if (debug && status.usingAi && status.lookMs > 0) {
+        val mode = if (status.auto3) "Auto 3" else "Auto 2"
         val side = when (status.reflected) {
-            true -> "Auto mirrored ? "
-            false -> "Auto ? "
+            true -> "$mode mirrored \u00b7 "
+            false -> "$mode \u00b7 "
             null -> ""
         }
-        "  ?  $side${status.lookMs} ms"
+        "  \u00b7  $side${status.lookMs} ms"
     } else ""
     Box(modifier.clip(RoundedCornerShape(50)).background(Color(0xB3000000)).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(text, color = when {

@@ -166,10 +166,16 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                 if (candidatePresent) {
                     Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Detector for the next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
-                        Segmented(DetectionOptions.DetectorMode.entries, detectorMode, { it.label }, {
-                            detectorMode = it
-                            DetectionOptions.setDetectorMode(context, it)
-                        })
+                        val modes = DetectionOptions.DetectorMode.entries
+                        val (automatic, other) = modes.partition {
+                            it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3
+                        }
+                        for (row in listOf(automatic, other)) {
+                            Segmented(row, detectorMode, { it.label }, {
+                                detectorMode = it
+                                DetectionOptions.setDetectorMode(context, it)
+                            })
+                        }
                         Text(detectorMode.description, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
                     }
                 } else {

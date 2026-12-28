@@ -57,6 +57,7 @@ class BoardCalibrator(
 
     private var stillness: BoardStillness? = null
     private var reused = 0
+    private var reuseLimit = 2
 
     fun reset() {
         smooth = null
@@ -68,7 +69,7 @@ class BoardCalibrator(
 
     fun update(frame: ColorFrame): BoardLook {
         val check = stillness ?: return measure(frame)
-        if (reused < 2 && check.matches(frame)) {
+        if (reused < reuseLimit && check.matches(frame)) {
             reused++
             return publish(last.quality, BoardLook.State.REUSED)
         }
@@ -259,6 +260,9 @@ class BoardCalibrator(
         fun live(net: BoardNet) = BoardCalibrator(net, acceptFraction = 0.01, confirm = 1).apply {
             stillness = BoardStillness()
         }
+
+        /** Auto 3 keeps checking the original edge samples every frame, even when skipping BoardNet. */
+        fun fastLive(net: BoardNet) = live(net).apply { reuseLimit = 5 }
 
         /** Bull then the four corners, in BoardNet mm (y down; [BoardGeometry] has y up). */
         val REFERENCE_MM: List<Point> = listOf(Point(0.0, 0.0)) + BoardGeometry.MODEL_CALIBRATION_POINTS.map { Point(it.x, -it.y) }

@@ -80,6 +80,20 @@ class BoardCalibratorTest {
     }
 
     @Test
+    fun fastLiveChecksEdgesEveryTimeAndRefreshesAfterFiveSkips() {
+        val net = FakeNet(width, height, truth)
+        val cal = BoardCalibrator.fastLive(net)
+        val image = ColorFrame(width, height, kotlin.random.Random(11).nextBytes(width * height * 3))
+        repeat(2) { cal.update(image) }
+        repeat(5) { assertEquals(BoardLook.State.REUSED, cal.update(image).state) }
+        assertEquals(BoardLook.State.TRACKING, cal.update(image).state)
+        assertEquals(BoardLook.State.REUSED, cal.update(image).state)
+        net.visible = false
+        assertEquals(BoardLook.State.HELD, cal.update(frame).state)
+        assertEquals(BoardLook.State.HELD, cal.update(image).state)
+    }
+
+    @Test
     fun liveReusesOnlyVerifiedStationaryBoardsAndRefreshesAfterTwoSkips() {
         val net = FakeNet(width, height, truth)
         val cal = BoardCalibrator.live(net)
