@@ -44,6 +44,18 @@ class IndependentLooksTest {
     }
 
     @Test
+    fun neitherCameraModeCanConfirmFromARepeatedFrame() {
+        dart = centre
+        for (mode in listOf(MlTrackerConfig.EXPERIMENTAL, MlTrackerConfig.ACCURACY_FIRST)) {
+            val tracker = tracker(mode)
+            assertTrue(landings(tracker, 1, true).isEmpty())
+            assertTrue(landings(tracker, 8, false).isEmpty())
+            assertTrue(tracker.wantsFreshLook)
+            assertEquals(1, landings(tracker, 6, true).size)
+        }
+    }
+
+    @Test
     fun repeatedDetectionsDoNotRemoveADart() {
         dart = centre
         val independent = tracker(MlTrackerConfig.LEGACY.copy(independentLooks = true))

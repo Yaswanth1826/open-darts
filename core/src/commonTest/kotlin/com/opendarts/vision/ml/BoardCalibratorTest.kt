@@ -65,6 +65,21 @@ class BoardCalibratorTest {
     }
 
     @Test
+    fun liveFollowsEveryVisiblePoseAndFlagsAnOcclusion() {
+        val net = FakeNet(width, height, truth)
+        val cal = BoardCalibrator.live(net)
+        cal.update(frame)
+        for (shift in listOf(42, -50, 23, -35)) {
+            net.corners = truth.map { Point(it.x + shift, it.y - shift / 2) }
+            val look = cal.update(frame)
+            assertEquals(BoardLook.State.MOVED, look.state)
+            assertCorners(net.corners, look.corners, 3.0)
+        }
+        net.visible = false
+        assertEquals(BoardLook.State.HELD, cal.update(frame).state)
+    }
+
+    @Test
     fun followsACameraMoveOnlyAfterSeveralAgreeingLooks() {
         val net = FakeNet(width, height, truth)
         val cal = BoardCalibrator(net)

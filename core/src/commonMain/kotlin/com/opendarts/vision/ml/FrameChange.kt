@@ -9,18 +9,37 @@ import kotlin.math.abs
  */
 class FrameChange {
     private var last: IntArray? = null
-    private var lastSize = 0
+    private var width = 0
+    private var height = 0
+    private val changes = BooleanArray(COLUMNS * ROWS)
 
     /** True when [frame] differs from the previous one given to this method (or there was none). */
     fun changed(frame: ColorFrame): Boolean {
         val now = blocks(frame)
         val before = last
-        val sameSize = lastSize == frame.width * frame.height
+        val sameSize = width == frame.width && height == frame.height
         last = now
-        lastSize = frame.width * frame.height
-        if (before == null || !sameSize) return true
+        width = frame.width
+        height = frame.height
+        if (before == null || !sameSize) {
+            changes.fill(true)
+            return true
+        }
         val shift = (0 until now.size).sumOf { now[it] - before[it] } / now.size
-        return (0 until now.size).any { abs(now[it] - before[it] - shift) > BLOCK_LEVELS }
+        for (i in now.indices) changes[i] = abs(now[i] - before[i] - shift) > BLOCK_LEVELS
+        return changes.any { it }
+    }
+
+    /** Reuse the same motion grid to invalidate a cached empty zoom around a tip. */
+    fun changedNear(pixelX: Double, pixelY: Double): Boolean {
+        val x = (pixelX * COLUMNS / width).toInt()
+        val y = (pixelY * ROWS / height).toInt()
+        for (row in maxOf(0, y - 1)..minOf(ROWS - 1, y + 1)) {
+            for (col in maxOf(0, x - 1)..minOf(COLUMNS - 1, x + 1)) {
+                if (changes[row * COLUMNS + col]) return true
+            }
+        }
+        return false
     }
 
     private fun blocks(frame: ColorFrame): IntArray {

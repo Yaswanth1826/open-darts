@@ -17,11 +17,18 @@ class FrameDetections(
     val strengths: List<Float> = emptyList(),
     /** False when the darts are a repeat of an earlier network run (the picture had not changed), so they are no new evidence. */
     val fresh: Boolean = true,
+    /** Old tips from secondary passes. They can keep a match alive but never provide a new sighting. */
+    val heldDarts: List<Point> = emptyList(),
+    /** Auto only. Borrowed until the next detect call, for motion comparison in board coordinates. */
+    val aligned: ColorFrame? = null,
 ) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
 
     /** The same answer again, marked as not a new network run. */
-    fun repeated() = FrameDetections(corners, darts, strengths, fresh = false)
+    fun repeated() = FrameDetections(corners, darts, strengths, fresh = false, heldDarts, aligned)
+
+    fun withCorners(points: List<Point>, view: ColorFrame? = aligned) =
+        FrameDetections(points, darts, strengths, fresh, heldDarts, view)
 
     /** How sure the network was of dart [index] (0..1). */
     fun strengthOf(index: Int): Float = strengths.getOrNull(index) ?: 1f
@@ -60,6 +67,10 @@ class TwoPassDetector(
         Point(net.inputSize * (0.5 + FLAT_SCALE * it.x), net.inputSize * (0.5 - FLAT_SCALE * it.y))
     }
 
+    // A mirrored crop has different named wires. Only use it with independent BoardNet calibration.
+    var reflected = false
+        private set
+
     private var hintMisses = 0
 
     private val change = FrameChange()
@@ -79,9 +90,27 @@ class TwoPassDetector(
         /** Looks so far, and how many of them reused the last answer because the picture had not changed. */
         var looks = 0
         var skipped = 0
+        /** Cumulative extra network runs, excluding whole-frame runs already needed for calibration. */
+        var zoomRuns = 0
+        var farRuns = 0
         internal fun clear() { changeMs = 0; netMs = 0; warpMs = 0; runs = 0; detectMs = 0; mapsBuilt = 0; mapsReused = 0 }
     }
     val spent = Spent()
+
+    /** Discard previous inferences and force a new search on the next look without reloading the network. */
+    fun reset() {
+        reflected = false
+        cached = null
+        cachedLooks = 0
+        hintMisses = 0
+        zoomedDarts = emptyList()
+        deferredZooms = emptyList()
+        checkFarAgain = false
+        farLooks = 0
+        warpMap = null
+        warpFlat = null
+        warpCorners = emptyList()
+    }
 
     private fun runNet(image: ColorFrame): List<Detection> {
         val start = TimeSource.Monotonic.markNow()
@@ -92,21 +121,54 @@ class TwoPassDetector(
      * [hint] is where the corners were last time, if known. A frame that shows the same scene as the last one reuses the last answer (the
      * network is skipped), but never for more than [MAX_REUSED_LOOKS] looks in a row.
      */
-    fun detect(frame: ColorFrame, hint: List<Point>? = null, forceFresh: Boolean = false): FrameDetections {
+    fun detect(
+        frame: ColorFrame,
+        hint: List<Point>? = null,
+        forceFresh: Boolean = false,
+        autoBoard: List<Point>? = null,
+    ): FrameDetections {
+        // Compare projected horizontal radii through the bull. Hysteresis avoids alternating
+        // orientations on small changes in the fit. Never infer the side from dart positions.
+        val mirror = autoBoard != null && oppositeSide(autoBoard)
+        if (mirror != reflected) {
+            reset()
+            reflected = mirror
+        }
         spent.clear()
         spent.looks++
         val before = cached
         val start = TimeSource.Monotonic.markNow()
         val changed = change.changed(frame)
         spent.changeMs = start.elapsedNow().inWholeMilliseconds
-        if (!forceFresh && !changed && before != null && before.found >= 3 && cachedLooks < MAX_REUSED_LOOKS) {
+        // A small impact can leave all motion blocks below threshold. Auto spends a
+        // little more idle compute to retry after two skipped looks instead of ten.
+        val reuseLimit = if (autoBoard != null) 2 else MAX_REUSED_LOOKS
+        val moved = autoBoard != null && (warpCorners.size != 4 || autoBoard.indices.any {
+            hypot(autoBoard[it].x - warpCorners[it].x, autoBoard[it].y - warpCorners[it].y) > WARP_REUSE_PX
+        })
+        if (!forceFresh && !changed && !moved && before != null && before.found >= 3 && cachedLooks < reuseLimit) {
             cachedLooks++
             spent.skipped++
             spent.detectMs = start.elapsedNow().inWholeMilliseconds
             return before.repeated()
         }
         cachedLooks = 0
-        return detectNow(frame, hint).also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }
+        val result = if (autoBoard != null) {
+            val flat = flattened(frame, autoBoard, mirror, deferNewZoom = changed || forceFresh)
+            if (flat == null) FrameDetections.NOTHING else {
+                val view = ColorFrame(net.inputSize, net.inputSize, requireNotNull(warpBuffer))
+                withFar(frame, flat.withCorners(autoBoard), null).withCorners(autoBoard, view)
+            }
+        } else detectNow(frame, hint)
+        return result.also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }
+    }
+
+    private fun oppositeSide(corners: List<Point>): Boolean {
+        val fit = runCatching { Homography.fromFourPoints(BoardGeometry.MODEL_CALIBRATION_POINTS, corners) }.getOrNull() ?: return false
+        val bull = fit.apply(0.0, 0.0)
+        fun radius(x: Double) = fit.apply(x, 0.0).let { hypot(it.x - bull.x, it.y - bull.y) }
+        val ratio = radius(-BoardGeometry.DOUBLE_OUTER_RADIUS) / radius(BoardGeometry.DOUBLE_OUTER_RADIUS)
+        return ratio.isFinite() && ratio > (if (reflected) 1.15 else 1.20)
     }
 
     private fun detectNow(frame: ColorFrame, hint: List<Point>?): FrameDetections {
@@ -125,12 +187,12 @@ class TwoPassDetector(
     }
 
     private var farLooks = 0
-    private var far: List<Pair<Point, Float>> = emptyList()
+    private var checkFarAgain = false
 
     /**
      * The flattened view only reaches about 226 mm from the bull, so a dart that missed the board far out is not in it. The whole-frame pass sees
      * the whole picture (at a lower resolution, enough for a far miss), so its darts beyond [FAR_MM] are added. It is run only every [FAR_EVERY_LOOKS] looks
-     * (or whenever the board is searched anyway, [whole]); in between the last far darts are reused.
+     * or whenever the board is searched anyway. Once a far tip appears, verify it on each new inference until it disappears.
      */
     private fun withFar(frame: ColorFrame, result: FrameDetections, whole: FrameDetections?): FrameDetections {
         if (!farPass) return result
@@ -140,19 +202,21 @@ class TwoPassDetector(
         val centre = net.inputSize / 2.0
         fun mmOf(p: Point) = toFlat.apply(p).let { hypot(it.x - centre, it.y - centre) / perMm }
 
-        val source = whole ?: if (++farLooks >= FAR_EVERY_LOOKS) look(frame) else null
-        if (source != null) {
-            farLooks = 0
-            far = source.darts.mapIndexed { i, p -> p to source.strengthOf(i) }.filter { (p, _) -> mmOf(p) >= FAR_MM }
+        val source = whole ?: run {
+            if (!checkFarAgain && ++farLooks < FAR_EVERY_LOOKS) return result
+            spent.farRuns++
+            look(frame)
         }
+        farLooks = 0
         val own = result.darts.map { toFlat.apply(it) }
-        val extra = far.filter { (p, _) ->
+        val extra = source.darts.mapIndexed { i, p -> p to source.strengthOf(i) }.filter { (p, _) ->
             val f = toFlat.apply(p)
             mmOf(p) >= FAR_MM && own.none { hypot(it.x - f.x, it.y - f.y) / perMm < FAR_DUPLICATE_MM }
         }
+        checkFarAgain = extra.isNotEmpty()
         if (extra.isEmpty()) return result
         val strengths = if (result.strengths.size == result.darts.size) result.strengths + extra.map { it.second } else emptyList()
-        return FrameDetections(result.corners, result.darts + extra.map { it.first }, strengths)
+        return FrameDetections(result.corners, result.darts + extra.map { it.first }, strengths, heldDarts = result.heldDarts)
     }
 
     private fun look(frame: ColorFrame): FrameDetections {
@@ -181,8 +245,16 @@ class TwoPassDetector(
         return WarpMap(flatToFrame, size, frame.width, frame.height).also { warpMap = it; warpCorners = corners }
     }
 
-    private fun flattened(frame: ColorFrame, corners: List<Point>): FrameDetections? {
-        val fresh = runCatching { Homography.fromFourPoints(flatCorners, corners) }.getOrNull() ?: return null
+    private fun flattened(
+        frame: ColorFrame,
+        corners: List<Point>,
+        mirror: Boolean = false,
+        deferNewZoom: Boolean = false,
+    ): FrameDetections? {
+        // WarpMap samples pixel centres at x + 0.5. Reflect in the warp itself, so tip and
+        // zoom coordinates return through the same map with no second inference or bitmap.
+        val source = if (mirror) flatCorners.map { Point(net.inputSize - it.x, it.y) } else flatCorners
+        val fresh = runCatching { Homography.fromFourPoints(source, corners) }.getOrNull() ?: return null
         val size = net.inputSize
         val warpStart = TimeSource.Monotonic.markNow()
         val map = warpMapFor(frame, corners, fresh, size)
@@ -191,32 +263,65 @@ class TwoPassDetector(
         val flat = frame.warp(map, warpBuffer).also { warpBuffer = it.rgb }
         spent.warpMs += warpStart.elapsedNow().inWholeMilliseconds
         val found = runNet(flat)
-        val extra = if (zoomPass) zoomedMarks(flat, found.filter { it.cls == DartClass.DART && it.score >= dartScore }) else emptyList()
-        return read(found, { flatToFrame.apply(it.x * size, it.y * size) }, withWeak = true, extra = extra) { darts ->
-            darts.sortedByDescending { it.score }.map { flatToFrame.apply(it.x * size, it.y * size) }
-        }
+        fun pixel(d: Detection) = flatToFrame.apply(d.x * size, d.y * size)
+        val zoom = if (zoomPass) {
+            val tips = found.filter { it.cls == DartClass.DART && it.score >= minOf(weakDartScore, dartScore) }
+            zoomedMarks(flat, tips.filter { it.score >= dartScore }, ::pixel, tips, deferNewZoom)
+        } else null
+        return read(found, ::pixel, withWeak = true, zoom = zoom)
     }
 
     private class Zoomed(val dart: Detection, val marks: List<Detection>)
+    private class ZoomMarks(val fresh: List<Detection>, val held: List<Detection>)
     private var zoomedDarts: List<Zoomed> = emptyList()
+    private var deferredZooms: List<Detection> = emptyList()
 
     /**
      * A second tip that nearly touches a sure dart only gets a weak score on the whole flat board, but is found clearly in a magnified
-     * window around that dart. Each dart is magnified once, and only one new dart per look (two network runs), so a look never gets
-     * slow; the result is kept for as long as the dart stays where it is.
+     * window around that dart. Check one window per look. Remember empty windows, rotate positive ones
+     * to the back of the queue, and keep their old tips separate until they get a real reading.
      */
-    private fun zoomedMarks(flat: ColorFrame, sure: List<Detection>): List<Detection> {
+    private fun zoomedMarks(
+        flat: ColorFrame,
+        sure: List<Detection>,
+        pixel: (Detection) -> Point,
+        tips: List<Detection>,
+        deferNew: Boolean,
+    ): ZoomMarks {
         fun same(a: Detection, b: Detection) = hypot(a.x - b.x, a.y - b.y) < SAME_DART_SHARE
-        val kept = zoomedDarts.filter { z -> sure.any { same(it, z.dart) } }
-        val fresh = sure.firstOrNull { s -> kept.none { same(it.dart, s) } }
-        zoomedDarts = if (fresh == null) kept else kept + Zoomed(fresh, zoomAround(flat, fresh, sure))
-        return zoomedDarts.flatMap { it.marks }.filter { m -> sure.none { hypot(it.x - m.x, it.y - m.y) < YoloDecoder.TIP_SEPARATION * 1.5 } }
+        val kept = zoomedDarts.filter { z ->
+            // A second dart can land beside an unmoved anchor long after its first empty zoom.
+            sure.any { same(it, z.dart) } && (z.marks.isNotEmpty() || pixel(z.dart).let { !change.changedNear(it.x, it.y) })
+        }
+        // In Auto a newly landed isolated dart can score before its first zoom.
+        // Revisit on the next inference. Nearby evidence or a reopened window needs a zoom now.
+        val unexamined = sure.filter { s -> kept.none { same(it.dart, s) } }
+        val waitingForZoom = unexamined.filter { s ->
+            deferNew && zoomedDarts.none { same(it.dart, s) } &&
+                deferredZooms.none { same(it, s) } &&
+                tips.none { it !== s && hypot(it.x - s.x, it.y - s.y) <= ZOOM_REACH_MM * FLAT_SCALE }
+        }
+        deferredZooms = waitingForZoom
+        val target = unexamined.firstOrNull { it !in waitingForZoom }
+            ?: kept.firstOrNull { it.marks.isNotEmpty() }?.let { old -> sure.first { same(it, old.dart) } }
+        if (target == null) {
+            zoomedDarts = kept
+            return ZoomMarks(emptyList(), emptyList())
+        }
+        val waiting = kept.filterNot { same(it.dart, target) }
+        val fresh = zoomAround(flat, target, sure)
+        zoomedDarts = waiting + Zoomed(target, fresh)
+        val held = waiting.flatMap { it.marks }.filter { m ->
+            sure.none { hypot(it.x - m.x, it.y - m.y) < YoloDecoder.TIP_SEPARATION * 1.5 }
+        }
+        return ZoomMarks(fresh, held)
     }
 
     private fun zoomAround(flat: ColorFrame, dart: Detection, sure: List<Detection>): List<Detection> {
         val size = net.inputSize
         val found = ArrayList<Detection>()
         for (zoom in ZOOMS) {
+            spent.zoomRuns++
             val side = size / zoom
             val cx = (dart.x * size).coerceIn(side / 2, size - side / 2)
             val cy = (dart.y * size).coerceIn(side / 2, size - side / 2)
@@ -230,15 +335,13 @@ class TwoPassDetector(
         return found
     }
 
-    private fun read(found: List<Detection>, toFrame: (Detection) -> Point, withWeak: Boolean = false, extra: List<Detection> = emptyList(), dartMarks: (List<Detection>) -> List<Point> = { it.map(toFrame) }): FrameDetections {
+    private fun read(found: List<Detection>, toFrame: (Detection) -> Point, withWeak: Boolean = false, zoom: ZoomMarks? = null): FrameDetections {
         val corners = (DartClass.CAL_FIRST..DartClass.CAL_LAST).map { cls ->
             found.filter { it.cls == cls && it.score >= calibrationScore }.maxByOrNull { it.score }?.let(toFrame)
         }
-        val sure = found.filter { it.cls == DartClass.DART && it.score >= dartScore } + extra
+        val sure = found.filter { it.cls == DartClass.DART && it.score >= dartScore } + zoom?.fresh.orEmpty()
         val picked = (if (withWeak) sure + closeToSure(found, sure) else sure).sortedByDescending { it.score }
-        val darts = dartMarks(picked)
-        // The scores only line up with the marks when none was dropped or moved by the tip refiner.
-        return FrameDetections(corners, darts, if (darts.size == picked.size) picked.map { it.score } else emptyList())
+        return FrameDetections(corners, picked.map(toFrame), picked.map { it.score }, heldDarts = zoom?.held.orEmpty().map(toFrame))
     }
 
     /**

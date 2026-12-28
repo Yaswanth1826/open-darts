@@ -17,10 +17,10 @@ class AccuracyFirstTest {
 
     private var reading: Point? = null
     private var fresh = true
-    private fun tracker() = MlDartTracker({ _, _ ->
+    private fun tracker(profile: MlTrackerConfig = config) = MlDartTracker({ _, _ ->
         val pixels = listOfNotNull(reading?.let { boardToPixel.apply(it) })
         FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map { boardToPixel.apply(it) }, pixels, pixels.map { 0.95f }, fresh)
-    }, config)
+    }, profile)
 
     private var clock = 0L
     private fun look(tracker: MlDartTracker, board: Point? = reading, gapMs: Long = 600): List<TrackerEvent.DartLanded> {
@@ -34,6 +34,45 @@ class AccuracyFirstTest {
         val tracker = tracker()
         for (i in 1..max) if (look(tracker, board).isNotEmpty()) return i
         return 0
+    }
+
+    @Test
+    fun autoStillRequiresFreshSettledEvidenceAndWaitsForNearWireCalls() {
+        for ((tip, count) in listOf(mid to 2, nearWire to 3)) {
+            val tracker = tracker(MlTrackerConfig.AUTO_ACCURACY)
+            assertTrue(look(tracker, tip).isEmpty())
+            fresh = false
+            repeat(3) { assertTrue(look(tracker, tip).isEmpty()) }
+            fresh = true
+            repeat(count - 2) { assertTrue(look(tracker, tip).isEmpty()) }
+            assertEquals(1, look(tracker, tip).size)
+        }
+    }
+
+    @Test
+    fun liveCameraSwingKeepsDartsAndScoresANewOneOnceInBoardCoordinates() {
+        var dx = 0.0
+        var tips = listOf(Point(0.0, 130.0))
+        val tracker = MlDartTracker({ _, _ ->
+            fun pixel(p: Point) = boardToPixel.apply(p).let { Point(it.x + dx, it.y) }
+            FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel), tips.map(::pixel), aligned = frame)
+        }, MlTrackerConfig.AUTO_ACCURACY)
+        fun swing(shift: Double): Int {
+            dx = shift
+            val events = look(tracker)
+            assertEquals(boardToPixel.apply(0.0, 0.0).x + dx, tracker.boardToPixel!!.apply(0.0, 0.0).x, 1e-5)
+            return events.size
+        }
+        assertEquals(0, swing(0.0))
+        assertEquals(1, swing(60.0))
+        tips = emptyList()
+        repeat(5) { assertEquals(0, swing(if (it % 2 == 0) -50.0 else 40.0)) }
+        assertEquals(1, tracker.darts)
+        tips = listOf(Point(0.0, 130.0), Point(130.0, 0.0))
+        assertEquals(0, swing(50.0))
+        assertEquals(1, swing(-50.0))
+        assertEquals(0, swing(40.0))
+        assertEquals(2, tracker.darts)
     }
 
     @Test

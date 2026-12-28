@@ -132,7 +132,7 @@ class BoardCalibrator(
             val h = runCatching {
                 Homography.fromFourPoints(pick.map { Point(c.sx[it], c.sy[it]) }, pick.map { Point(c.mx[it], c.my[it]) })
             }.getOrNull() ?: return@repeat
-            val n = inliers(h, c, RANSAC_MM).size
+            val n = countInliers(h, c, RANSAC_MM, beat = bestInliers)
             if (n > bestInliers) { bestInliers = n; best = h }
         }
         val h0 = best ?: return null
@@ -140,34 +140,47 @@ class BoardCalibrator(
         return refine(h0, c) ?: h0
     }
 
-    private fun inliers(h: Homography, c: Cells, tolerance: Double): List<Int> {
+    // Only the two refinement passes need indices. Avoid building 120 boxed lists
+    // per frame and stop testing a trial once it cannot beat the current best.
+    private fun countInliers(
+        h: Homography, c: Cells, tolerance: Double, beat: Int = -1, indices: IntArray? = null,
+    ): Int {
         val m = h.matrix
-        val list = ArrayList<Int>()
+        val limit = tolerance * tolerance
+        var count = 0
         for (i in 0 until c.n) {
+            if (count + c.n - i <= beat) return count
             val w = m[6] * c.sx[i] + m[7] * c.sy[i] + m[8]
             if (abs(w) < 1e-9) continue
             val px = (m[0] * c.sx[i] + m[1] * c.sy[i] + m[2]) / w
             val py = (m[3] * c.sx[i] + m[4] * c.sy[i] + m[5]) / w
-            if (hypot(px - c.mx[i], py - c.my[i]) < tolerance) list.add(i)
+            val dx = px - c.mx[i]
+            val dy = py - c.my[i]
+            if (dx * dx + dy * dy < limit) {
+                if (indices != null) indices[count] = i
+                count++
+            }
         }
-        return list
+        return count
     }
 
     private fun quality(out: FloatArray, h: Homography): Double {
         val c = cells(out, Int.MAX_VALUE)
         if (c.n < MIN_CELLS) return 0.0
-        return inliers(h, c, toleranceMm).size.toDouble() / c.n
+        return countInliers(h, c, toleranceMm).toDouble() / c.n
     }
 
     /** Least squares over the inliers of [h0] (normalised coordinates, normal equations), a few rounds. */
     private fun refine(h0: Homography, c: Cells): Homography? {
         var h = h0
+        val indices = IntArray(c.n)
         repeat(2) {
-            val use = inliers(h, c, RANSAC_MM)
-            if (use.size < 8) return null
+            val count = countInliers(h, c, RANSAC_MM, indices = indices)
+            if (count < 8) return null
             val s = size / 2.0
             val a = Array(8) { DoubleArray(9) }
-            for (i in use) {
+            for (j in 0 until count) {
+                val i = indices[j]
                 val x = (c.sx[i] - s) / s; val y = (c.sy[i] - s) / s
                 val u = c.mx[i] / MM_SCALE; val v = c.my[i] / MM_SCALE
                 val r1 = doubleArrayOf(x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y)
@@ -215,6 +228,9 @@ class BoardCalibrator(
         private const val MIN_CELLS = 40
         private const val ITERATIONS = 120
         private const val RANSAC_MM = 4.0
+
+        /** For a moving phone the current dense fit must drive both cropping and scoring. */
+        fun live(net: BoardNet) = BoardCalibrator(net, acceptFraction = 0.01, confirm = 1)
 
         /** Bull then the four corners, in BoardNet mm (y down; [BoardGeometry] has y up). */
         val REFERENCE_MM: List<Point> = listOf(Point(0.0, 0.0)) + BoardGeometry.MODEL_CALIBRATION_POINTS.map { Point(it.x, -it.y) }

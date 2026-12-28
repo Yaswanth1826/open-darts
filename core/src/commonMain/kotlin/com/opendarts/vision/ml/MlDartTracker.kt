@@ -106,10 +106,12 @@ data class MlTrackerConfig(
         val LEGACY = MlTrackerConfig()
         /** Accuracy-first, opt-in: see [accuracyFirst]. */
         val ACCURACY_FIRST = MlTrackerConfig(independentLooks = true, freshWhilePending = true, followMissingCorner = true, accuracyFirst = true)
+        /** Auto checks two settled sightings, with a third for uncertain wire calls. */
+        val AUTO_ACCURACY = ACCURACY_FIRST.copy(minFreshSightings = 2, maxSightings = 3, settleMm = 1.5)
         /**
          * Experimental, off by default until live-validated: the best replay configuration (legacy sightings, a dart whose best score is below 0.75 needs 2 sightings),
-         * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal. Cached looks still count as sightings here (as in
-         * legacy), but each confirmation logs how many were fresh; a production tracker must not count cached ones as independent evidence ([independentLooks]).
+         * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal.
+         * Repeats never confirm a dart. Removal still uses the standard timing.
          */
         val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true,         followMissingCorner = true, missSightings = 2)
     }
@@ -194,7 +196,7 @@ class MlDartTracker(
     private fun fmt(v: Double, digits: Int = 1): String { val k = 10.0.pow(digits); return (kotlin.math.round(v * k) / k).toString() }
     private var settling = false
     private var graceLooks = 0
-    private val scene = SceneMotion(config.handChangeShare)
+    private var scene = SceneMotion(config.handChangeShare)
     private var calmLooks = 0
     private var looks = 0L
     private var lastHandLook = -1L
@@ -283,14 +285,39 @@ class MlDartTracker(
         adoptLooksLeft = if (count > 0) config.adoptLooks else 0
     }
 
-    /** Forgets the darts and takes the board as empty. */
-    fun markBoardEmpty() {
-        adoptNext = 0
-        known.clear()
+    private fun clearObservations() {
         candidates.clear()
         reference.clear()
         referenceFrame = null
         referenceFit = null
+    }
+
+    /** Reacquire the camera fit. Scored and ignored tips belong to the board, even if its pixels change. */
+    fun rescan() {
+        clearObservations()
+        state = TrackerState.WAITING_FOR_BOARD
+        corners = null
+        boardToPixel = null
+        view = null
+        jumpCorners = null
+        jumps = 0
+        lost = 0
+        settling = false
+        movedLooks = 0
+        wobblePx = 0.0
+        scene = SceneMotion(config.handChangeShare)
+        handInWay = false
+        lastHandLook = -1L
+        calmLooks = 0
+        graceLooks = if (known.isEmpty()) 0 else config.graceLooks
+        known.forEach { it.misses = 0; it.vanished = false }
+    }
+
+    /** Forgets the darts and takes the board as empty. */
+    fun markBoardEmpty() {
+        adopt(0)
+        known.clear()
+        clearObservations()
     }
 
     /**
@@ -306,14 +333,25 @@ class MlDartTracker(
     /** One look at the board. [nowMillis] is the time of the look, used to tell a moving hand from a settled scene. */
     fun process(frame: ColorFrame, nowMillis: Long = looks * 450): List<TrackerEvent> {
         looks++
-        handInWay = scene.moved(frame, nowMillis)
+        val found = detect(frame, corners)
+        // Camera motion moves the entire raw image. On a calibrated crop the board stays put.
+        handInWay = scene.moved(found.aligned ?: frame, nowMillis)
         if (handInWay) lastHandLook = looks
         calmLooks = if (handInWay) 0 else calmLooks + 1
-        val found = detect(frame, corners)
         val cal = completeCorners(found.corners, boardToPixel, config.followMissingCorner) ?: return lostBoard(nowMillis, "corners ${found.corners.count { it != null }}/4 or unreliable fill")
         val rawShift = corners?.let { prev -> cal.indices.maxOf { dist(cal[it], prev[it]) } } ?: 0.0
-        wobblePx = maxOf(rawShift, wobblePx * WOBBLE_DECAY)
-        val smoothed = fit(cal, frame) ?: return lostBoard(nowMillis, "implausible corners")
+        val aligned = found.aligned != null
+        val moving = aligned && rawShift > config.trustRawFraction * hypot(frame.width.toDouble(), frame.height.toDouble())
+        if (moving) {
+            // Previous raw pixels cannot prove an impact or removal after a camera shift.
+            reference.clear()
+            referenceFrame = null
+            referenceFit = null
+            graceLooks = config.graceLooks
+            known.forEach { it.misses = 0; it.vanished = false }
+        }
+        wobblePx = if (moving) 0.0 else maxOf(rawShift, wobblePx * WOBBLE_DECAY)
+        val smoothed = fit(cal, frame, aligned) ?: return lostBoard(nowMillis, "implausible corners")
         if (outageSince != null) {
             log?.invoke("calibration restored after ${looks - outageLooks} looks, ${nowMillis - outageSince!!}ms; ${known.size} darts kept")
             outageSince = null
@@ -356,8 +394,14 @@ class MlDartTracker(
             dart.rematched = true
             dart.vanished = false
         }
+        val held = found.heldDarts.map { toBoard.apply(it) }.toMutableList()
+        fun hold(board: Point): Boolean {
+            val tip = held.minByOrNull { dist(it, board) } ?: return false
+            return dist(tip, board) <= config.sameDartMm && held.remove(tip)
+        }
         val independent = found.fresh || !config.independentLooks
         for (dart in known.toList()) if (dart !in taken) {
+            if (hold(dart.board)) continue
             if (!handInWay && independent) dart.misses++
             unseen += dart
         }
@@ -419,13 +463,14 @@ class MlDartTracker(
             val gone = unseen.joinToString(" ") { "unseen(${fmt(it.board.x)},${fmt(it.board.y)} misses=${it.misses})" }
             log?.invoke("look $fresh known=${known.size} $read $gone".trimEnd())
         }
+        val canCount = independent && (found.fresh || !config.freshWhilePending)
         for ((board, pixel, score) in unmatched) {
+            if (!canCount) break
             val candidate = candidates.firstOrNull { dist(it.board, board) <= config.sameDartMm }
             if (candidate != null) candidates.remove(candidate)
             val best = maxOf(score, candidate?.best ?: 0f)
             if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
-                if (!independent) { next += candidate; continue }
                 if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
                 candidate.lastCountMs = nowMillis
                 candidate.see(board, pixel)
@@ -436,14 +481,15 @@ class MlDartTracker(
                     else candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
                 if (!holding && ready && (config.accuracyFirst || stable(candidate))) confirmed += candidate else next += candidate
             } else {
-                if (!independent) continue
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
                 if (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
             }
         }
-        // A hand can hide a dart for a look; do not forget it was seen.
-        if (handInWay) next += candidates
+        // A hand, a repeated frame or a queued zoom supplies no evidence either way.
+        for (candidate in candidates) {
+            if (handInWay || !canCount || hold(candidate.board)) next += candidate
+        }
         candidates = next
         val arrived = confirmed.sortedBy { it.born }.toMutableList()
         if (closing) reanchor(arrived)
@@ -482,7 +528,7 @@ class MlDartTracker(
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)
             log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")
-            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs.takeIf { config.accuracyFirst })
+            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs)
         }
 
         if (removed > 0) events += TrackerEvent.DartsRemoved(darts)
@@ -528,10 +574,18 @@ class MlDartTracker(
     }
 
     /** Returns the board-to-pixel fit for the corners, smoothed against previous looks, or null if they make no sense. */
-    private fun fit(cal: List<Point>, frame: ColorFrame): Homography? {
+    private fun fit(cal: List<Point>, frame: ColorFrame, aligned: Boolean): Homography? {
         val diagonal = hypot(frame.width.toDouble(), frame.height.toDouble())
         val previous = corners
-        val used = if (previous == null) {
+        // Auto already fitted this exact image. A second smoothing or jump gate would
+        // combine current tips with a previous camera pose while the phone swings.
+        if (aligned) {
+            settling = false
+            jumps = 0
+            jumpCorners = null
+            movedLooks = 0
+        }
+        val used = if (aligned || previous == null) {
             cal
         } else {
             val jump = cal.indices.maxOf { dist(cal[it], previous[it]) } / diagonal
