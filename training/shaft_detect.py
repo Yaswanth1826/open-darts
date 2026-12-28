@@ -1,0 +1,54 @@
+"""Decode one arrival from spatially agreeing tip and shaft votes. No label inputs."""
+import cv2
+import numpy as np
+import torch
+
+from shaft_model import ShaftNet, STRIDE, NEAR, REACH
+
+
+def load_net(path):
+    model = ShaftNet()
+    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return model.eval().to(memory_format=torch.channels_last)
+
+
+def votes(head, reach):
+    y, x = np.where(head[0] > 1.)  # focal probability > sigmoid(-2)
+    confidence = 1 / (1 + np.exp(3 - head[0, y, x]))
+    offset = head[1:, y, x].T
+    centers = (np.stack((x, y), 1) + .5) * STRIDE - .5
+    return centers + offset * reach, confidence
+
+
+def decode(out, shaft_weight=.45):
+    # At most one new dart per pair. Find a mode before averaging so two
+    # competing regions can never put a prediction halfway between darts.
+    tip, tip_prob = votes(out[:3], NEAR)
+    barrel, barrel_prob = votes(out[3:], REACH)
+    xy = np.concatenate((tip, barrel))
+    strength = np.concatenate((tip_prob, shaft_weight * barrel_prob))
+    if not len(xy) or strength.max() <= 0:
+        return None
+    h, w = out.shape[1:]
+    hist = np.zeros((h, w), np.float32)
+    cols, rows = np.floor((xy + .5) / STRIDE).astype(int).T
+    ok = (cols >= 0) & (cols < w) & (rows >= 0) & (rows < h)
+    if not ok.any():
+        return None
+    np.add.at(hist, (rows[ok], cols[ok]), strength[ok])
+    best = cv2.minMaxLoc(cv2.GaussianBlur(hist, (5, 5), 1, borderType=cv2.BORDER_CONSTANT))[3]
+    point = (np.asarray(best) + .5) * STRIDE - .5
+    for scale in (6., 4., 3.):
+        distance2 = np.sum((xy - point)**2, axis=1)
+        weight = strength * np.exp(-.5 * distance2 / scale**2)
+        if weight.sum() <= 0:
+            return None
+        point = np.average(xy, axis=0, weights=weight)
+    return dict(xy=point.tolist(), support=float(weight.sum()),
+                tip=float(weight[:len(tip)].sum()), shaft=float(weight[len(tip):].sum()))
+
+
+@torch.inference_mode()
+def infer(net, images):
+    batch = torch.from_numpy(images).contiguous(memory_format=torch.channels_last).float().div_(255)
+    return net(batch).numpy()
