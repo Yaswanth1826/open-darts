@@ -22,6 +22,9 @@ def trials(images, records, radii=RADII):
     for i, row in enumerate(records):
         point = row["target"]
         for radius in radii if point is not None else (0,):
+            if row.get("path") == "lost":
+                yield i, radius, point, None
+                continue
             pair = images[i].copy()
             if radius:
                 pair[1] = obscure_contact(*pair, mm(point), radius)
@@ -43,6 +46,13 @@ def predict(net, examples, batch=8):
         pending.clear()
 
     for example in examples:
+        if example[-1] is None:
+            i, radius, point, _ = example
+            if pending:
+                run()
+            outputs.append(dict(i=i, radius=radius, point=point, ms=None,
+                                combined=None, tip=None, lost=True))
+            continue
         pending.append(example)
         if len(pending) == batch:
             run()

@@ -5,7 +5,10 @@ import cv2
 import numpy as np
 import torch
 
-from eval_shaft import mm, metrics, trials
+from eval_shaft import mm, metrics, trials, predict
+from contact_motion import SwingReference, project
+from eval_swing import move
+from sections import nominal_corners
 from shaft_data import CROP, pixel
 from shaft_detect import decode
 from shaft_model import ShaftNet, grid, objective, NEAR, REACH
@@ -59,6 +62,27 @@ class ShaftTests(unittest.TestCase):
                           dict(point=None, radius=0, combined=hit)], "combined", 3)
         self.assertEqual(totals["false"], 1)
         self.assertEqual(totals["results"][0]["correct"], 1)
+
+    def test_fixed_reference_after_occlusion_and_camera_movement(self):
+        image = np.random.default_rng(42).integers(0, 256, (512, 512), dtype=np.uint8)
+        image = cv2.GaussianBlur(image, (5, 5), 1)
+        corners = nominal_corners(512)
+        tracker = SwingReference(image, corners)
+        shifted, transform = move(image, 10, .12, .95)
+        self.assertIsNone(tracker.track(np.zeros_like(image)))
+        self.assertEqual(tracker.path, "lost")
+        self.assertIsNone(tracker.track(image[:256]))
+        np.testing.assert_allclose(tracker.track(shifted), project(transform, corners), atol=1.)
+        np.testing.assert_allclose(tracker.track(image), corners, atol=.5)
+        self.assertFalse(tracker._check(image, corners[[0, 1, 3, 2]]))
+        self.assertFalse(tracker._check(np.zeros_like(image), corners))
+
+    def test_lost_pose_is_counted_without_running_the_model(self):
+        examples = trials([None], [{"target": [320, 320], "path": "lost"}], (0, 10))
+        rows = predict(None, examples)
+        self.assertEqual(len(rows), 2)
+        for radius in (0, 10):
+            self.assertEqual(metrics(rows, "combined", 3)["results"][radius]["missed"], 1)
 
     def test_finite_loss_on_removals_only(self):
         torch.set_num_threads(2)
