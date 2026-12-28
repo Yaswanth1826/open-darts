@@ -11,6 +11,7 @@ import torch
 from shaft_model import ShaftNet, objective
 from shaft_detect import load_net
 from shaft_data import CROP
+from shaft_depth import insert_deeper
 
 WINDOW = 96
 ANGLE = np.linspace(0, 2 * np.pi, 72, endpoint=False, dtype=np.float32)
@@ -30,7 +31,7 @@ def shaft_direction(pair, point):
     return RAYS[k]
 
 
-def augment(images, target, rng):
+def augment(images, target, rng, variable_depth=False):
     # No crop centre is provided to the network. The contact can occur anywhere
     # in the central area during training. Inference also works on entire boards.
     positive = target is not None
@@ -43,7 +44,10 @@ def augment(images, target, rng):
     # Restore a randomly offset patch of old board, so the end of the visible
     # shaft no longer coincides with the entry. Avoid encoding the answer in a
     # centred circle. The same operation also occurs on negative examples.
-    if rng.random() < .48:
+    mode = rng.random()
+    if variable_depth and positive and mode < .32:
+        pair[1] = insert_deeper(pair, xy, axis, rng.uniform(4, 16))
+    elif mode < .48:
         mask = np.zeros((WINDOW, WINDOW), np.uint8)
         center = tuple(np.round(xy + rng.uniform(-5, 5, 2)).astype(int))
         cv2.ellipse(mask, center, tuple(rng.integers(4, 18, 2)), rng.uniform(0, 180), 0, 360, 1, -1)
@@ -91,8 +95,8 @@ def train(args):
             rng.shuffle(order)
         losses = []
         for i in range(0, len(order), args.batch):
-            batch = [augment(data[j] if j < len(data) else hard[j-len(data)], targets[j], rng)
-                     for j in order[i:i+args.batch]]
+            batch = [augment(data[j] if j < len(data) else hard[j-len(data)], targets[j], rng,
+                             args.variable_depth) for j in order[i:i+args.batch]]
             pair, xy, positive, axis = [torch.as_tensor(np.stack(v), device=device) for v in zip(*batch)]
             out = net(pair.contiguous(memory_format=torch.channels_last).float().div_(255))
             loss = objective(out, xy, positive, axis)
@@ -109,6 +113,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--variable-depth", action="store_true")
     parser.add_argument("--init", type=Path, help="Local ShaftNet weights")
     parser.add_argument("--hard", type=Path, help="Negative crops from mine_shaft.py")
     parser.add_argument("--epochs", type=int, default=8)

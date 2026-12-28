@@ -10,6 +10,7 @@ from contact_motion import SwingReference, project
 from eval_swing import move
 from sections import nominal_corners
 from shaft_data import CROP, pixel
+from shaft_depth import insert_deeper
 from eval_shaft_fusion import select
 from shaft_detect import decode
 from shaft_model import ShaftNet, grid, objective, NEAR, REACH
@@ -17,6 +18,20 @@ from train_shaft import shaft_direction, augment
 
 
 class ShaftTests(unittest.TestCase):
+    def test_deep_insertion_trims_the_point_and_keeps_other_darts(self):
+        images = np.zeros((2, 96, 96), np.uint8)
+        images[1, 45:52, 48:80] = 180
+        images[1, 45:52, 58:80] = 240
+        images[1, 5:8, 28:50] = 200
+        xy = (48, 48)
+        original = images.copy()
+        changed = insert_deeper(images, xy, (1., 0.), 10)
+        self.assertEqual(changed[48, 49], 240)
+        self.assertEqual(changed[48, 45], 0)
+        np.testing.assert_array_equal(changed[:10], images[1, :10])
+        np.testing.assert_array_equal(insert_deeper(images, xy, (0., 0.), 10), images[1])
+        np.testing.assert_array_equal(images, original)
+
     def test_ray(self):
         pair = np.zeros((2, CROP, CROP), np.uint8)
         np.testing.assert_array_equal(shaft_direction(pair, (71, 72)), [0, 0])
