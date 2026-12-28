@@ -28,6 +28,7 @@ internal class VideoArrival(
     private var previousSide = false
     private var proposal: TemporalArrival? = null
     private var attempted: TemporalArrival? = null
+    private var signature: Signature? = null
     private var disabled = false
     private val recovered = mutableListOf<Signature>()
     val pending get() = proposal != null
@@ -106,8 +107,7 @@ internal class VideoArrival(
         }
         val contact = attempted?.board
         if (contact != null && scored.any { distance(contact, it) < 1 }) {
-            val indices = localChanges(contact)
-            recovered += Signature(contact, indices, ByteArray(indices.size) { current[indices[it]] })
+            signature?.let { recovered += it }
         }
         if (pendingPersonal || pending) return
         current.copyInto(before)
@@ -142,19 +142,26 @@ internal class VideoArrival(
         }
         val p = estimate.board
         val support = estimate.tip + estimate.shaft
-        val allow = support >= 12 && estimate.shaft >= 1.5 && estimate.axisLength >= 10 &&
+        val eligible = support >= 12 && estimate.shaft >= 1.5 && estimate.axisLength >= 10 &&
             hypot(p.x, p.y) <= 170 && BoardGeometry.wireMarginMm(p) >= 2 &&
-            old.none { distance(p, it) <= 20 } && localChanges(p).size >= 32
+            old.none { distance(p, it) <= 20 }
+        val indices = if (eligible) shaftChanges(estimate) else emptyList()
+        val allow = indices.size >= 32
+        signature = if (allow) Signature(p, indices, ByteArray(indices.size) { current[indices[it]] }) else null
         log?.invoke("auto4 shaft ${BoardGeometry.hitInPicture(p)} board=$p support=$support barrel=${estimate.shaft} eligible=$allow ms=$elapsed")
         return if (allow) TemporalArrival(p, now) else null
     }
 
-    private fun localChanges(p: Point): List<Int> {
-        val x = (320 + p.x * 640 * TwoPassDetector.FLAT_SCALE).roundToInt()
-        val y = (320 - p.y * 640 * TwoPassDetector.FLAT_SCALE).roundToInt()
+    /** Check the visible barrel out to 64 pixels along its predicted direction.
+     * A buried contact may have no changed pixels at the entry point itself. */
+    private fun shaftChanges(hit: ShaftContact.Estimate): List<Int> {
+        val x = (320 + hit.board.x * 640 * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (320 - hit.board.y * 640 * TwoPassDetector.FLAT_SCALE).roundToInt()
         val indices = mutableListOf<Int>()
-        for (v in y-26..y+26 step 2) for (u in x-26..x+26 step 2) {
-            val i = v * 640 + u
+        for (dy in -68..68 step 2) for (dx in -68..68 step 2) {
+            val along = dx*hit.axisX + dy*hit.axisY
+            if (along !in 0.0..64.0 || abs(dy*hit.axisX - dx*hit.axisY) > 10) continue
+            val i = (y + dy) * 640 + x + dx
             if (difference(i) >= 40) indices.add(i)
         }
         return indices

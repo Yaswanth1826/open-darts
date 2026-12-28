@@ -15,7 +15,7 @@ class VideoArrivalTest {
     private val blank = ColorFrame(640, 640, ByteArray(640*640*3))
     private fun changed(mirrored: Boolean = false): ColorFrame {
         val bytes = blank.rgb.copyOf()
-        for (row in 228..254) for (col in 315..370) {
+        for (row in 228..254) for (col in 350..378) {
             val i = (row*640 + if (mirrored) 639-col else col)*3
             bytes.fill(-1, i, i+3)
         }
@@ -32,7 +32,7 @@ class VideoArrivalTest {
                 runs++
                 assertEquals(0, before[240*640 + 365].toInt())
                 assertEquals(-1, after[240*640 + 365].toInt())
-                ShaftContact.Estimate(point, 10.0, 4.0, 14.0)
+                ShaftContact.Estimate(point, 10.0, 4.0, 14.0, 1.0, 0.0)
             }, null)
             var now = 0L
             lateinit var tracker: MlDartTracker
@@ -67,7 +67,7 @@ class VideoArrivalTest {
         var runs = 0
         val video = VideoArrival({ _, _ ->
             runs++
-            ShaftContact.Estimate(point, 10.0, 4.0, 13.0)
+            ShaftContact.Estimate(point, 10.0, 4.0, 13.0, 1.0, 0.0)
         }, null)
         video.read(found(blank), emptyList(), false, 1000)
         video.finish(1000, true, false, emptyList())
@@ -81,6 +81,16 @@ class VideoArrivalTest {
         assertNull(video.read(found(changed), emptyList(), false, 1800).temporal)
         assertFalse(video.pending)
         assertEquals(1, runs)
+    }
+
+    @Test fun lateralChangeCannotValidateAnUnrelatedShaft() {
+        val video = VideoArrival({ _, _ ->
+            ShaftContact.Estimate(point, 11.0, 5.0, 13.0, 0.0, 1.0)
+        }, null)
+        video.read(found(blank), emptyList(), false, 1000)
+        video.finish(1000, true, false, emptyList())
+        video.read(found(changed()), emptyList(), false, 1500)
+        assertFalse(video.pending)
     }
 
     @Test fun fullBoardDecoderRequiresSpatiallySeparatedShaftSources() {

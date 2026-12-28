@@ -10,7 +10,8 @@ import kotlin.math.round
 internal object ShaftContact {
     private const val SCALE = 640 * TwoPassDetector.FLAT_SCALE
     data class Crop(val x: Int, val y: Int, val pair: FloatArray)
-    data class Estimate(val board: Point, val tip: Double, val shaft: Double, val axisLength: Double)
+    data class Estimate(val board: Point, val tip: Double, val shaft: Double, val axisLength: Double,
+        val axisX: Double, val axisY: Double)
     private data class Vote(val x: Double, val y: Double, val strength: Double, val shaft: Boolean, val u: Double, val v: Double)
 
     fun crop(before: ByteArray, after: ByteArray, target: Point, mirrored: Boolean): Crop {
@@ -94,6 +95,8 @@ internal object ShaftContact {
             py = sy / total
         }
         val length = if (shaft > 0) kotlin.math.hypot(ax / shaft - px, ay / shaft - py) else 0.0
-        return Estimate(Point((left + px - 320) / SCALE, (320 - top - py) / SCALE), total - shaft, shaft, length)
+        return Estimate(Point((left + px - 320) / SCALE, (320 - top - py) / SCALE), total - shaft, shaft, length,
+            if (length > 0) (ax / shaft - px) / length else 0.0,
+            if (length > 0) (ay / shaft - py) / length else 0.0)
     }
 }
