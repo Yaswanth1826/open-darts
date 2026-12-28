@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class VideoLoop {
     data class Sample(
         val time: Long, val grey: GrayFrame, val pose: BoardFlow.Pose?,
-        val onset: Long?, val sequence: Long, val trackMs: Long,
+        val onset: Long?, val sequence: Long, val trackMs: Long, val interrupted: Boolean,
     )
     private class Anchor(val sample: Sample, val measured: BoardLook)
     private val worker = Executors.newSingleThreadExecutor()
@@ -30,7 +30,7 @@ internal class VideoLoop {
     private var lastTick = 0L
     private var lastDispatch = 0L
     private var sequence = 0L
-    private var lost = false
+    private var interrupted = false
 
     /** Called only by the inference worker, never for a propagated pose. */
     fun measured(sample: Sample, look: BoardLook?) {
@@ -40,6 +40,7 @@ internal class VideoLoop {
 
     fun offer(camera: CameraFrame, now: Long, reset: Boolean, run: (Sample, ColorFrame) -> Unit) {
         if (!reset && now - lastTick in 0..64) return
+        if (sequence > 0 && now - lastTick !in 0..500) interrupted = true
         lastTick = now
         val grey = camera.halfGray()
         val anchor = key
@@ -48,24 +49,24 @@ internal class VideoLoop {
             activity.reset()
             flow = anchor?.let { runCatching { BoardFlow(it.sample.grey, it.measured.corners!!) }.getOrNull() }
         }
-        val pose = if (!reset && anchor != null && now - anchor.sample.time in 1..1800)
-            flow?.track(grey) else null
+        val following = !reset && anchor != null && now - anchor.sample.time in 1..1800
+        val pose = if (following) flow?.track(grey) else null
         // A failed alignment invalidates tracking until independent re-localization.
         if (pose == null) {
+            if (following && flow != null) interrupted = true
             flow = null
             activity.reset()
-            lost = true
         }
         val onset = pose?.let { activity.observe(it.view, now) }
         sequence++
-        val changed = onset != null || pose == null || pose.shift > 2 || lost
+        val changed = onset != null || pose == null || pose.shift > 2 || interrupted
         if (!reset && !urgent && !changed && now - lastDispatch in 0..499) return
-        if (!busy.compareAndSet(false, true)) return
+        if (key !== anchor || !busy.compareAndSet(false, true)) return
         try {
-            val sample = Sample(now, grey, pose, onset, sequence, System.currentTimeMillis() - now)
+            val sample = Sample(now, grey, pose, onset, sequence, System.currentTimeMillis() - now, interrupted)
             val rgb = camera.color()
             lastDispatch = now
-            lost = false
+            interrupted = false
             worker.execute {
                 try {
                     run(sample, rgb)

@@ -8,6 +8,26 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class VideoLoopTest {
+    @Test fun lostAlignmentForcesANewMeasurement() {
+        val loop = VideoLoop()
+        val pixels = ByteArray(400*320)
+        kotlin.random.Random(71).nextBytes(pixels)
+        val grey = GrayFrame(400, 320, pixels)
+        val corners = com.opendarts.geometry.BoardGeometry.MODEL_CALIBRATION_POINTS.map {
+            com.opendarts.geometry.Point(400 + it.x*1.6, 320 - it.y*1.6)
+        }
+        val anchor = VideoLoop.Sample(1000, grey, null, null, 1, 0, false)
+        loop.measured(anchor, com.opendarts.vision.ml.BoardLook(corners, .9, com.opendarts.vision.ml.BoardLook.State.TRACKING))
+        val closed = CountDownLatch(1)
+        var sample: VideoLoop.Sample? = null
+        loop.offer(CameraFrame({ GrayFrame(800, 640, ByteArray(800*640)) },
+            { ColorFrame(800, 640, ByteArray(800*640*3)) }), 1100, false) { s, _ -> sample = s }
+        loop.close { closed.countDown() }
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+        assertTrue(requireNotNull(sample).interrupted)
+        assertNull(sample?.pose)
+    }
+
     @Test fun busyScorerDoesNotBlockVideoOrQueueAnOldFrame() {
         val loop = VideoLoop()
         val entered = CountDownLatch(1)

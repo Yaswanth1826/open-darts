@@ -29,6 +29,9 @@ internal class VideoArrival(
     private var proposal: TemporalArrival? = null
     private var attempted: TemporalArrival? = null
     private var signature: Signature? = null
+    data class Probe(val before: ByteArray, val estimate: ShaftContact.Estimate, val eligible: Boolean)
+    var probe: Probe? = null
+        private set
     private var disabled = false
     private val recovered = mutableListOf<Signature>()
     val pending get() = proposal != null
@@ -45,6 +48,7 @@ internal class VideoArrival(
     }
 
     fun reset(clearDarts: Boolean = false) {
+        probe = null
         if (clearDarts) recovered.clear()
         referenceTime = null
         referenceCorners = null
@@ -53,7 +57,11 @@ internal class VideoArrival(
         attempted = null
     }
 
-    fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long): FrameDetections {
+    fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long): FrameDetections =
+        read(found, known, mirrored, now, capture = false)
+
+    fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long, capture: Boolean): FrameDetections {
+        probe = null
         val aligned = found.aligned
         val corners = found.calibration
         if (disabled || aligned == null || aligned.width != 640 || aligned.height != 640 ||
@@ -84,7 +92,7 @@ internal class VideoArrival(
         val comparable = previous != null && previous.indices.all { distance(previous[it], corners[it]) <= 5 }
         val at = referenceTime
         val next = if (at != null && now-at in 65..2500 && comparable && !newMark && !missing &&
-            old.size < 3 && changed()) search(now, old) else null
+            old.size < 3 && changed()) search(now, old, capture) else null
         val first = proposal
         proposal = next
         if (first != null && next != null && now-first.firstSeen in 100..1200 &&
@@ -126,7 +134,7 @@ internal class VideoArrival(
         return count >= 18
     }
 
-    private fun search(now: Long, old: List<Point>): TemporalArrival? {
+    private fun search(now: Long, old: List<Point>, capture: Boolean): TemporalArrival? {
         val start = System.currentTimeMillis()
         val estimate = try {
             infer(before, current)
@@ -147,6 +155,7 @@ internal class VideoArrival(
             old.none { distance(p, it) <= 20 }
         val indices = if (eligible) shaftChanges(estimate) else emptyList()
         val allow = indices.size >= 32
+        if (capture && support >= 8) probe = Probe(before.copyOf(), estimate, allow)
         signature = if (allow) Signature(p, indices, ByteArray(indices.size) { current[indices[it]] }) else null
         log?.invoke("auto4 shaft ${BoardGeometry.hitInPicture(p)} board=$p support=$support barrel=${estimate.shaft} eligible=$allow ms=$elapsed")
         return if (allow) TemporalArrival(p, now) else null

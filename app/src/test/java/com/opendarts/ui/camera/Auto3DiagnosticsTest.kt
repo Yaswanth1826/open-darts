@@ -39,7 +39,8 @@ class Auto3DiagnosticsTest {
     @Test fun losslessPngPreservesRgbMetadataAndOutput() {
         val rgb = ByteArray(640 * 640 * 3) { (it * 17).toByte() }
         val raw = floatArrayOf(.83f, -.024f)
-        val png = ProbePng.encode(rgb, "{}", raw)
+        val prior = ByteArray(640 * 640) { it.toByte() }
+        val png = ProbePng.encode(rgb, "{}", raw, prior)
         val buffer = ByteBuffer.wrap(png)
         buffer.position(8)
         val chunks = mutableMapOf<String, ByteArray>()
@@ -59,6 +60,7 @@ class Auto3DiagnosticsTest {
         }
         assertArrayEquals(rgb, restored)
         assertEquals("Auto3\u0000{}", String(chunks.getValue("tEXt")))
+        assertArrayEquals(prior, chunks.getValue("odBK"))
         val values = ByteBuffer.wrap(chunks.getValue("odAT")).order(ByteOrder.LITTLE_ENDIAN)
         raw.forEach { assertEquals(it, values.float, 0f) }
     }

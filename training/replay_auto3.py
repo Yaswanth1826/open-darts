@@ -1,4 +1,4 @@
-"""Compare Auto 3 phone outputs with CPU inference on the original lossless inputs."""
+"""Compare Auto 3 and Auto 4 phone outputs with CPU inference on the original lossless inputs."""
 import argparse
 import base64
 import json
@@ -26,15 +26,18 @@ def read_probe(path):
         meta = json.loads(image.info["Auto3"])
     data = path.read_bytes()
     pos = 8
+    raw = prior = None
     while pos < len(data):
         size, tag = struct.unpack_from(">I4s", data, pos)
         end = pos + 8 + size
         if zlib.crc32(data[pos + 4:end]) != struct.unpack_from(">I", data, end)[0]:
             raise ValueError(f"Bad PNG checksum in {path}")
         if tag == b"odAT":
-            return rgb, meta, np.frombuffer(data, dtype="<f4", count=size // 4, offset=pos + 8)
+            raw = np.frombuffer(data, dtype="<f4", count=size // 4, offset=pos + 8)
+        if tag == b"odBK":
+            prior = np.frombuffer(data[pos+8:end], dtype=np.uint8).reshape(640, 640)
         pos = end + 4
-    return rgb, meta, None
+    return rgb, meta, raw, prior
 
 
 def load_net(path):
@@ -70,24 +73,31 @@ def tips(output):
     return pts
 
 
-def replay(path, personal, shaft=None):
-    rgb, meta, raw = read_probe(path)
+def replay(path, personal, shaft=None, video=None):
+    rgb, meta, raw, prior = read_probe(path)
     output = predict(personal, rgb)
     phone = [(x * 640, y * 640, s) for c, s, x, y in meta["marks"] if c == 0]
     result = {k: meta.get(k) for k in ("time", "reason", "decision", "mirrored", "xy",
-                                      "personal", "shaftHit", "shaftXY", "shaftError", "timing")}
+                                      "personal", "shaftHit", "shaftXY", "shaftError", "timing",
+                                      "eligible", "shaftSupport", "tipSupport")}
     result.update(phoneTips=phone, cpuTips=tips(output))
     if raw is not None:
         delta = np.abs(output - raw.reshape(output.shape))
         result.update(maxAbs=float(delta.max()), meanAbs=float(delta.mean()))
-    if shaft is not None and "priorGrey" in meta:
+    model = video if prior is not None else shaft
+    if model is not None and (prior is not None or "priorGrey" in meta):
         from shaft_detect import decode
-        before = np.frombuffer(base64.b64decode(meta["priorGrey"]), np.uint8).reshape(160, 160)
-        x, y = meta["origin"]
+        if prior is not None:
+            before = prior
+            x, y = 0, 0
+        else:
+            before = np.frombuffer(base64.b64decode(meta["priorGrey"]), np.uint8).reshape(160, 160)
+            x, y = meta["origin"]
+        side = before.shape[0]
         view = rgb[:, ::-1] if meta["mirrored"] else rgb
-        patch = view[y:y + 160, x:x + 160].astype(np.int32)
+        patch = view[y:y + side, x:x + side].astype(np.int32)
         after = (patch @ [299, 587, 114] + 500) // 1000
-        out = predict(shaft, np.stack((before, after), axis=-1))
+        out = predict(model, np.stack((before, after), axis=-1))
         contact = decode(out.transpose(2, 0, 1))
         if contact:
             u, v = contact["xy"]
@@ -101,10 +111,12 @@ if __name__ == "__main__":
     parser.add_argument("--personal", type=Path, default=ASSETS / "dartnet_personal.tflite")
     parser.add_argument("--shaft", action="store_true", help="also replay temporal crops (requires torch)")
     args = parser.parse_args()
-    paths = sorted(args.folder.rglob("auto3-*.png"))
+    paths = sorted(args.folder.rglob("auto[34]-*.png"))
     if not paths:
-        parser.error("No Auto 3 PNG probes found")
+        parser.error("No Auto 3 or Auto 4 PNG probes found")
     primary = load_net(args.personal)
     aux = load_net(ASSETS / "shaft_auto3.tflite") if args.shaft else None
+    video = load_net(ASSETS / "shaft_auto4.tflite") if args.shaft and any(
+        p.name.startswith("auto4-") for p in paths) else None
     for path in paths:
-        print(json.dumps(replay(path, primary, aux)))
+        print(json.dumps(replay(path, primary, aux, video)))

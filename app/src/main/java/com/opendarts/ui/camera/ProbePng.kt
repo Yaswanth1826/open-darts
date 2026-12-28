@@ -10,7 +10,7 @@ import java.util.zip.DeflaterOutputStream
 
 /** Lossless RGB with PNG text metadata and optional private little-endian float output. */
 internal object ProbePng {
-    fun encode(rgb: ByteArray, json: String, raw: FloatArray?): ByteArray {
+    fun encode(rgb: ByteArray, json: String, raw: FloatArray?, previous: ByteArray? = null): ByteArray {
         require(rgb.size == 640 * 640 * 3)
         val bytes = ByteArrayOutputStream()
         val out = DataOutputStream(bytes)
@@ -28,6 +28,10 @@ internal object ProbePng {
             val buffer = ByteBuffer.allocate(raw.size * 4).order(ByteOrder.LITTLE_ENDIAN)
             buffer.asFloatBuffer().put(raw)
             chunk("odAT", buffer.array())
+        }
+        if (previous != null) {
+            require(previous.size == 640 * 640)
+            chunk("odBK", previous)
         }
         val compressed = ByteArrayOutputStream()
         val deflater = Deflater(Deflater.BEST_SPEED)

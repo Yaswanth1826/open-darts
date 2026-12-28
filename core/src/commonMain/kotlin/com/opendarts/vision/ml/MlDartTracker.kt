@@ -667,7 +667,7 @@ class MlDartTracker(
 
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
-        history?.clear()
+        if (config.videoRecovery) clearObservations() else history?.clear()
         if (outageSince == null) {
             outageSince = nowMillis
             outageLooks = looks

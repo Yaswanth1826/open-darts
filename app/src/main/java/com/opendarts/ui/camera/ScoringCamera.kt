@@ -149,7 +149,7 @@ class ScoringCamera(
             sharedCorners = corners
             val sample = videoSample
             if (sample != null && arrival != null) {
-                arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time)
+                arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time, detector2.recordFlat)
             } else if (autoSide || corners == null) found else found.withCorners(corners)
         }, trackerConfig)
         else -> null
@@ -476,7 +476,11 @@ class ScoringCamera(
             detector2?.reset()
             comparison?.clearBoard()
         }
-        if (rescan) {
+        if (rescan || sample?.interrupted == true) {
+            if (sample?.interrupted == true) {
+                trackerLog?.invoke("auto4 interrupted video=${sample.sequence} reacquiring")
+                videoSample = sample.copy(pose = null, onset = null)
+            }
             diagnostics?.reset()
             arrival?.reset()
             missedLooks = 0
@@ -513,7 +517,7 @@ class ScoringCamera(
         }
         if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
         if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
-        val unsettled = arrival?.pending == true || tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
+        val unsettled = (video != null && sharedCorners == null) || arrival?.pending == true || tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
         lastCapture = tracker.cornerPixels?.let {
             Capture(colour, it, tracker.boardToPixel, if (unsettled) emptyList() else tracker.dartPixels, unsettled)
         }
@@ -537,10 +541,21 @@ class ScoringCamera(
             missedLooks >= NOT_FOUND_LOOKS -> CameraPhase.NOT_FOUND
             else -> CameraPhase.FINDING_BOARD
         }
-        val stable = ready && !tracker.handInWay && !tracker.cameraMoved
+        val stable = ready && !tracker.handInWay && !tracker.cameraMoved && (video == null || sharedCorners != null)
         if (diagnostics != null && detector2 != null) {
             if (!collecting || !stable || sharedCorners == null) diagnostics.reset()
-            else diagnostics.observe(detector2, tracker.inspection, tracker.hasPendingDart, now, lastTiming, net as? TfliteDartNet)
+            else {
+                val probe = arrival?.probe
+                val target = if (probe == null) tracker.inspection else {
+                    val decision = when {
+                        events.any { it is TrackerEvent.DartLanded } -> "landed"
+                        arrival?.pending == true -> "pending"
+                        else -> "dropped"
+                    }
+                    MlDartTracker.Inspection(probe.estimate.board, 0f, "shaft", decision)
+                }
+                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe)
+            }
         }
         val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
             val i = (y * colour.width + x) * 3
