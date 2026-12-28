@@ -70,7 +70,7 @@ def evaluate(temporal, proposals):
         rows.append(dict(row, direct=as_hit(direct), fused=as_hit(fused), decision=decision))
     for key in ("direct", "fused"):
         print(key, metrics(rows, key, .5))
-    for r in sorted(set(row["radius"] for row in rows)):
+    for r in sorted({row["radius"] for row in rows if row["point"] is not None}):
         print(r, Counter(row["decision"] for row in rows if row["radius"] == r and row["point"] is not None))
     return rows
 

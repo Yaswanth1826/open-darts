@@ -59,7 +59,8 @@ def decode(out, shaft_weight=.45):
 
 @torch.inference_mode()
 def infer(net, images):
-    batch = torch.from_numpy(images).contiguous(memory_format=torch.channels_last).float().div_(255)
+    # A full board may be a read-only view into a memory-mapped archive.
+    batch = torch.from_numpy(np.require(images, requirements=["W"])).contiguous(memory_format=torch.channels_last).float().div_(255)
     return net(batch).numpy()
 
 

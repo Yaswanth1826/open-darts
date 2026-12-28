@@ -76,6 +76,7 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path, default=Path("training/my_photos_all.zip"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=0, help="Random training subset only")
+    parser.add_argument("--include-test", action="store_true", help="Also prepare the independent camera-side replay")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     cv2.setNumThreads(1)
@@ -84,3 +85,7 @@ if __name__ == "__main__":
         training = prepare(source, args.out, "train", args.limit)
         if training & validation:
             raise ValueError("Shared frames across splits")
+        if args.include_test:
+            test = prepare(source, args.out, "test", 0)
+            if test & (training | validation):
+                raise ValueError("Shared test frames")
