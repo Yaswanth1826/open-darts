@@ -11,7 +11,7 @@ import com.opendarts.geometry.Point
 import com.opendarts.vision.TrackerState
 
 /**
- * Draws the board the camera found (rings and the line towards the 20) and the darts it has seen.
+ * Draws the board the camera found (rings and the line towards the 20) and [darts] in board millimetres.
  * The overlay must have the same aspect ratio as the camera frame so frame pixels scale linearly.
  */
 @Composable
@@ -27,7 +27,7 @@ fun BoardOverlay(status: CameraStatus, darts: List<Point>, modifier: Modifier = 
         }
         if (showBoard) drawBoard(status.tracker == TrackerState.READY) { toView(it) }
         darts.forEach { p ->
-            val c = Offset(p.x.toFloat() * sx, p.y.toFloat() * sy)
+            val c = toView(p)
             drawCircle(Color.White, 12f, c, style = Stroke(3f))
             drawCircle(Color(0xFFFF6B6B), 4f, c)
         }

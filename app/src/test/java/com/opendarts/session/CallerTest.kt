@@ -5,6 +5,7 @@ import com.opendarts.billing.EntitlementProvider
 import com.opendarts.game.model.DartHit
 import com.opendarts.game.x01.X01Config
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CallerTest {
@@ -30,6 +31,62 @@ class CallerTest {
         visit(s)
         s.nextPlayer()
         assertEquals(listOf("60"), said)
+    }
+
+    @Test fun editingAnEarlierDartRecallsOnlyTheChangedTotalWithoutAnotherDartBeep() {
+        val (s, said) = session(premium = false, full = false)
+        var beeps = 0
+        s.onDart = { beeps++ }
+        visit(s)
+        val old = s.callout!!.id
+        s.editDart(0, DartHit.treble(20))
+        s.clearCallout(old)
+        assertEquals("100", s.callout?.text)
+        s.editDart(0, DartHit.treble(20))
+        s.editDart(1, DartHit.double(10))
+        s.dartsPulled()
+        assertEquals(listOf("60", "100"), said)
+        assertEquals(3, beeps)
+    }
+
+    @Test fun goingBackToCorrectAVisitCallsTheNewTotalBeforeTheNextRequirement() {
+        val (s, said) = session(premium = true, full = true, start = 141)
+        visit(s)
+        s.nextPlayer()
+        s.goBack()
+        s.editDart(2, DartHit.MISS)
+        s.nextPlayer()
+        assertEquals(listOf("60", "> You need 141", "40", "> You need 141"), said)
+    }
+
+    @Test fun anEditCanBustOrWinEarlyAndReopeningClearsTheOldResult() {
+        val (s, said) = session(premium = true, full = true, start = 40)
+        val effects = ArrayList<SoundEffect>()
+        s.onEffect = { effects += it }
+        s.throwDart(DartHit.single(5))
+        s.throwDart(DartHit.single(20))
+        s.editDart(0, DartHit.single(20))
+        assertEquals("NO SCORE", s.callout?.text)
+        s.editDart(1, DartHit.double(10))
+        assertEquals("GAME SHOT", s.callout?.text)
+        s.editDart(1, DartHit.single(5))
+        assertNull(s.callout)
+        assertEquals(emptyList<String>(), said)
+        s.editDart(2, DartHit.single(5))
+        assertEquals(listOf("30"), said)
+        assertEquals(listOf(SoundEffect.BUST, SoundEffect.GAME_SHOT), effects)
+    }
+
+    @Test fun deletingOrUndoingADartClearsTheTotalUntilTheVisitEndsAgain() {
+        val (s, said) = session(premium = true, full = true)
+        visit(s)
+        s.editDart(0, null)
+        assertNull(s.callout)
+        s.throwDart(DartHit.single(5))
+        s.undo()
+        assertNull(s.callout)
+        s.nextPlayer()
+        assertEquals(listOf("60", "45", "40"), said)
     }
 
     @Test fun aSubscriberInRangeHearsWhatTheyRequireAsTheyStepUp() {

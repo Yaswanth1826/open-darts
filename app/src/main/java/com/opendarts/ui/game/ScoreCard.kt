@@ -19,12 +19,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.opendarts.session.GameSession
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -111,7 +119,8 @@ fun DartSlots(game: DartGame<*>, modifier: Modifier = Modifier, onSlot: ((Int) -
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (i in 0 until game.dartsPerTurn) {
             val hit = game.turnHits.getOrNull(i)
-            val tappable = onSlot != null && i <= game.turnHits.size
+            val tappable = onSlot != null && !game.currentPlayer.isBot &&
+                (hit != null || (i == game.turnHits.size && !game.turnOver))
             val shape = RoundedCornerShape(14.dp)
             Box(
                 Modifier.weight(1f).height(46.dp).clip(shape).background(if (hit != null) Pal.Lime.copy(alpha = 0.14f) else Pal.Surface)
@@ -123,7 +132,7 @@ fun DartSlots(game: DartGame<*>, modifier: Modifier = Modifier, onSlot: ((Int) -
                     Box(Modifier.weight(1f).fillMaxHeight().then(if (tappable) Modifier.clickable { onSlot?.invoke(i) } else Modifier), contentAlignment = Alignment.Center) {
                         Text(hit.label, color = Pal.Lime, fontFamily = Display, fontSize = if (onDelete != null) 17.sp else 20.sp, maxLines = 1)
                     }
-                    if (onDelete != null) {
+                    if (onDelete != null && !game.currentPlayer.isBot) {
                         Box(Modifier.width(36.dp).fillMaxHeight().background(Pal.Coral.copy(alpha = 0.18f)).clickable { onDelete(i) }, contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.Delete, "Delete dart ${i + 1}", tint = Pal.Coral, modifier = Modifier.size(19.dp))
                         }
@@ -189,16 +198,19 @@ fun CurrentCard(game: DartGame<*>, modifier: Modifier = Modifier, fill: Boolean 
  * button is a plain BACK.
  */
 @Composable
-fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onPrevious: (() -> Unit)? = null, onNext: (() -> Unit)? = null) {
+fun NeighbourBar(game: DartGame<*>, session: GameSession, modifier: Modifier = Modifier) {
     ObserveGame()
     val count = game.players.size
     if (count < 1) return
     val current = game.currentPlayerIndex
     val next = (current + 1) % count
-    val previous = (current + count - 1) % count
+    val visit = game.previousVisit()
+    val previous = visit?.first ?: (current + count - 1) % count
     // A bot plays on its own, so going back stays possible while it throws: its darts are simply discarded.
-    val canBack = (game.turnHits.isEmpty() || game.players[current].isBot) && game.canGoBack() && !game.players[previous].isBot
+    val canBack = (game.turnHits.isEmpty() || game.players[current].isBot) && visit != null && !game.players[previous].isBot
     val active = !game.isFinished
+    val onPrevious = session::goBack
+    val onNext = session::handOver
     // With two players the previous and the next player are the same person: the name is shown once, on NEXT, and BACK is a plain button.
     val sameAsNext = previous == next
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -206,6 +218,24 @@ fun NeighbourBar(game: DartGame<*>, modifier: Modifier = Modifier, onPrevious: (
             if (!game.players[previous].isBot) BackChip(Modifier.fillMaxHeight(), dim = !canBack, if (active) onPrevious else null)
         } else {
             NeighbourChip(game, previous, "\u2039 PREVIOUS", Modifier.weight(1f).fillMaxHeight(), highlight = false, dim = !canBack, if (active) onPrevious else null)
+        }
+        if (active && canBack && !game.currentPlayer.isBot && visit.second.isNotEmpty()) {
+            val revision = session.revision
+            var open by remember(revision) { mutableStateOf(false) }
+            var editing by remember(revision) { mutableStateOf<Int?>(null) }
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(Pal.Surface).clickable { open = true }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Edit, "Edit previous visit", tint = Pal.Sky)
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    Text(game.players[previous].name, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    visit.second.forEachIndexed { index, hit ->
+                        DropdownMenuItem(text = { Text("Dart ${index + 1}  \u00B7  ${hit.label}") }, onClick = { open = false; editing = index })
+                    }
+                }
+            }
+            editing?.let { slot ->
+                DartEditor(slot, visit.second[slot], emptyList(), onPick = { session.correctPrevious(revision, slot, it) },
+                    onBehind = {}, onDismiss = { editing = null })
+            }
         }
         NeighbourChip(game, next, "NEXT \u203A", Modifier.weight(1f).fillMaxHeight(), highlight = game.turnHits.isNotEmpty(), dim = false, if (active) onNext else null)
     }

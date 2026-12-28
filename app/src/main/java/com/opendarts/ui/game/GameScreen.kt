@@ -126,10 +126,18 @@ fun GameScreen(session: GameSession, onExit: () -> Unit, onCalibrate: () -> Unit
     DisposableEffect(session, announcer) {
         session.onDart = { announcer.dart() }
         session.onVisit = announcer::say
+        session.onCancelSpeech = announcer::stopSpeech
         session.onEffect = announcer::effect
         session.onTurn = announcer::sayNext
         session.fullCaller = SoundSetting.fullCaller(context)
-        onDispose { session.onDart = null; session.onVisit = null; session.onEffect = null; session.onTurn = null; announcer.release() }
+        onDispose {
+            session.onDart = null
+            session.onVisit = null
+            session.onCancelSpeech = null
+            session.onEffect = null
+            session.onTurn = null
+            announcer.release()
+        }
     }
     val game = session.game ?: return
     BotDriver(session)
@@ -245,14 +253,14 @@ private fun ManualGame(session: GameSession, game: DartGame<*>, onExit: () -> Un
                 Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     card(Modifier.weight(1f), true)
                     MessageLine(status)
-                    NeighbourBar(game, onPrevious = session::goBack, onNext = session::handOver)
+                    NeighbourBar(game, session)
                 }
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 card(Modifier, false)
                 MessageLine(status)
-                NeighbourBar(game, onPrevious = session::goBack, onNext = session::handOver)
+                NeighbourBar(game, session)
             }
             keypad(Modifier.weight(1f))
         }
@@ -290,6 +298,7 @@ fun GameMenu(
 ) {
     ObserveGame()
     var board by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf(false) }
     var confirmQuit by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf<RestartKind?>(null) }
@@ -310,6 +319,7 @@ fun GameMenu(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+                if (session.hasCameraReport) MenuItem("Camera report") { onClose(); report = true }
                 extra(onClose)
                 if (game.players.size > 1 && !game.isFinished) MenuItem("Remove a player") { onClose(); removing = true }
                 if (session.canRestartLeg && game.canUndo) MenuItem("Restart leg") { onClose(); confirmRestart = RestartKind.LEG }
@@ -352,6 +362,14 @@ fun GameMenu(
             confirmButton = { TextButton(onClick = { confirmQuit = false; onExit() }) { Text("Quit game") } },
             dismissButton = { TextButton(onClick = { confirmQuit = false }) { Text("Keep playing") } },
         )
+    }
+    if (report) {
+        ModalBottomSheet(onDismissRequest = { report = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.Surface) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                ObserveGame()
+                CameraReportCard(session.cameraReport, game.isFinished)
+            }
+        }
     }
     if (board) {
         ModalBottomSheet(onDismissRequest = { board = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

@@ -73,6 +73,8 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
     var tips by remember { mutableStateOf(false) }
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
     var accuracyFirst by remember { mutableStateOf(DetectionOptions.accuracyFirstTracker(context)) }
+    val candidatePresent = remember { DetectionOptions.candidatePresent(context) }
+    var detectorMode by remember { mutableStateOf(DetectionOptions.detectorMode(context)) }
     var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
     var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
     var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
@@ -161,7 +163,19 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
             }
             if (entitlements.isDebugBuild) {
                 SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
-                PassSwitch("Accuracy-first tracker (experimental)", "Waits for several stable readings before scoring. May miss more darts. Turn off to use the standard tracker. Applies from the next camera game.", accuracyFirst) {
+                if (candidatePresent) {
+                    Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Detector for the next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+                        Segmented(DetectionOptions.DetectorMode.entries, detectorMode, { it.label }, {
+                            detectorMode = it
+                            DetectionOptions.setDetectorMode(context, it)
+                        })
+                        Text(detectorMode.description, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                    }
+                } else {
+                    Text("Model comparison needs dartnet_personal.tflite in the debug build.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                }
+                PassSwitch("Accuracy-first tracker (experimental)", "Auto checks two stable readings and asks for a third near a wire. Other modes wait for three to five. Doubtful marks can take longer. Turn off to use the standard tracker. Applies from the next camera game.", accuracyFirst) {
                     accuracyFirst = it
                     DetectionOptions.setAccuracyFirstTracker(context, it)
                 }

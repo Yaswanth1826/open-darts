@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opendarts.game.engine.DartGame
 import com.opendarts.game.x01.X01Game
+import com.opendarts.game.x01.X01Config
 import com.opendarts.game.x01.X01Summary
 import com.opendarts.game.x01.summaries
 import com.opendarts.session.GameSession
@@ -41,6 +42,7 @@ import com.opendarts.ui.theme.Pal
 /** Full-screen result shown when a game ends: who won, the numbers, and one tap to play again, share, or leave. */
 @Composable
 fun GameOverScreen(session: GameSession, game: DartGame<*>, onReview: () -> Unit, onExit: () -> Unit) {
+    ObserveGame()
     val context = LocalContext.current
     BackHandler(onBack = onReview)
     val winners = game.winners.orEmpty()
@@ -64,13 +66,22 @@ fun GameOverScreen(session: GameSession, game: DartGame<*>, onReview: () -> Unit
                 }
                 Text(headline, color = Pal.Lime, fontFamily = Display, fontSize = 34.sp, textAlign = TextAlign.Center)
                 Text(subtitle, color = Pal.Muted, fontFamily = Body, fontSize = 16.sp, textAlign = TextAlign.Center)
-                if (x01 != null) x01.forEach { StatsCard(it) }
-                else Column(Modifier.fillMaxWidth().panel(18.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    game.players.indices.forEach { i -> Text(summaryLine(game, i), color = Pal.Text, fontFamily = Body, fontSize = 16.sp) }
+                Column(Modifier.fillMaxWidth().panel(18.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Final scores", color = Pal.Muted, fontFamily = Display, fontSize = 16.sp)
+                    for (i in game.players.indices) {
+                        val ink = if (i in winners) Pal.Lime else Pal.Text
+                        if (x01 == null) Text(summaryLine(game, i), color = ink, fontFamily = Body, fontSize = 16.sp)
+                        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(x01[i].name, modifier = Modifier.weight(1f), color = ink, fontFamily = Body, fontSize = 16.sp)
+                            Text(finalScore(x01[i], session.setup.x01), color = ink, fontFamily = Display, fontSize = 18.sp)
+                        }
+                    }
                 }
+                x01?.forEach { StatsCard(it) }
+                if (session.hasCameraReport) CameraReportCard(session.cameraReport, gameFinished = true)
             }
             OutlineButton("Share result", {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText(headline, subtitle, game, x01))
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText(headline, subtitle, game))
                 context.startActivity(Intent.createChooser(send, null))
             }, Modifier.fillMaxWidth(), height = 48.dp)
             PrimaryButton("Rematch", { session.rematch() }, Modifier.fillMaxWidth())
@@ -88,9 +99,17 @@ private fun resultSubtitle(title: String, x01: List<X01Summary>?, bySets: Boolea
     else "$title \u00B7 " + rows.joinToString("\u2013") { it.legs.toString() } + " legs"
 }
 
-private fun shareText(headline: String, subtitle: String, game: DartGame<*>, x01: List<X01Summary>?): String {
-    val lines = x01?.map { "${it.name}: avg ${"%.1f".format(it.average)}, best visit ${it.highestVisit}" + (if (it.oneEighties > 0) ", ${it.oneEighties}\u00D7180" else "") }
-        ?: game.players.indices.map { summaryLine(game, it) }
+private fun finalScore(row: X01Summary, config: X01Config) = buildList {
+    if (config.setsToWin > 1) add(if (row.sets == 1) "1 set" else "${row.sets} sets")
+    if (config.legsToWin > 1) add(if (row.legs == 1) "1 leg" else "${row.legs} legs")
+    add("${row.remaining} left")
+}.joinToString(" \u00B7 ")
+
+internal fun shareText(headline: String, subtitle: String, game: DartGame<*>): String {
+    val lines = if (game is X01Game) game.summaries().map {
+        "${it.name}: ${finalScore(it, game.config)}, avg ${"%.1f".format(it.average)}, best visit ${it.highestVisit}" +
+            (if (it.oneEighties > 0) ", ${it.oneEighties}\u00D7180" else "")
+    } else game.players.indices.map { summaryLine(game, it) }
     return (listOf("$headline ($subtitle)") + lines + "Scored with Open Darts").joinToString("\n")
 }
 

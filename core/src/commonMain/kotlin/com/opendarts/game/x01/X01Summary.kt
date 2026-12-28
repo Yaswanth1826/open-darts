@@ -16,6 +16,7 @@ data class X01Summary(
     val legs: Int,
     val sets: Int,
     val won: Boolean,
+    val remaining: Int,
 )
 
 fun X01Game.summaries(): List<X01Summary> = players.mapIndexed { i, player ->
@@ -32,5 +33,6 @@ fun X01Game.summaries(): List<X01Summary> = players.mapIndexed { i, player ->
         legs = p.legs,
         sets = p.sets,
         won = winners.orEmpty().contains(i),
+        remaining = p.remaining,
     )
 }

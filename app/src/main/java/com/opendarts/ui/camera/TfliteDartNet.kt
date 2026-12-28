@@ -15,7 +15,7 @@ import java.nio.ByteOrder
 /**
  * The trained dart detector, run with TensorFlow Lite. The model file is `assets/dartnet.tflite`
  * (see the `training` folder); without it the app falls back to the classic detection.
- * Its weights are stored as int8 to halve the download; it still takes and gives floats, so every phone runs it the same way.
+ * The standard and personal exports both accept and return float tensors. Their output layouts may differ.
  */
 class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean, private val threads: Int) : DartNet, AutoCloseable {
     private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
@@ -36,6 +36,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     private val outputShape = interpreter.getOutputTensor(0).shape()
     private val input = ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4).order(ByteOrder.nativeOrder())
     private val output = ByteBuffer.allocateDirect(outputShape.fold(1) { a, b -> a * b } * 4).order(ByteOrder.nativeOrder())
+    private val result = FloatArray(output.capacity() / 4)
     private val scratch = FloatArray(inputSize * inputSize * 3)
 
     @Volatile private var closed = false
@@ -66,7 +67,6 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
             interpreter.run(input, output)
         }
         output.rewind()
-        val result = FloatArray(output.capacity() / 4)
         output.asFloatBuffer().get(result)
         val dims = outputShape.filter { it > 1 }
         return YoloDecoder.decode(result, dims[0], dims[1], inputSize, scoreThreshold = YoloDecoder.WEAK_SCORE, suppressDistance = YoloDecoder.TIP_SEPARATION)
@@ -111,6 +111,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
 
     companion object {
         const val ASSET = "dartnet.tflite"
+        const val CANDIDATE = "dartnet_personal.tflite"
         private val LUT = FloatArray(256) { it / 255f }
 
         private const val PREFS = "opendarts_detector"
@@ -118,16 +119,17 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         /** Evaluation builds can carry several detectors side by side; this is the order they are offered in. */
         private val KNOWN = listOf("dartnet_yolox_tiny.tflite", "dartnet_yolox_nano.tflite")
 
-        /** Every detector file shipped in the app. A release has just [ASSET], so nothing is offered there. */
+        /** The personal export is available only through the debug detector selector. */
         fun available(context: Context): List<String> {
             val found = runCatching { context.assets.list("").orEmpty().filter { it.startsWith("dartnet") && it.endsWith(".tflite") } }.getOrDefault(emptyList())
-            return found.sortedBy { KNOWN.indexOf(it).let { i -> if (i < 0) KNOWN.size else i } }
+            return found.filterNot { it == CANDIDATE }.sortedBy { KNOWN.indexOf(it).let { i -> if (i < 0) KNOWN.size else i } }
         }
 
         fun label(asset: String): String = when (asset) {
             "dartnet_yolox_tiny.tflite" -> "YOLOX-Tiny"
             "dartnet_yolox_nano.tflite" -> "YOLOX-Nano"
             ASSET -> "Standard"
+            CANDIDATE -> "Personal"
             else -> asset.removePrefix("dartnet").removePrefix("_").removeSuffix(".tflite").replace('_', ' ').ifBlank { "Default" }
         }
 

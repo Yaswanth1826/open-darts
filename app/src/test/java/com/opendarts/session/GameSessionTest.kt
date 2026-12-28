@@ -65,6 +65,32 @@ class GameSessionTest {
     }
 
     @Test
+    fun removingTheFrontDartKeepsItsSpotUntilTheHiddenDartIsRemoved() {
+        val s = session()
+        val forgotten = ArrayList<Point>()
+        s.onForget = { forgotten += it }
+        s.throwDart(t20, fromCamera = true, spot = spotA)
+        s.dartBehind(1, 0)
+        s.editDart(0, null)
+        assertEquals(spotA, s.spotOf(0))
+        assertTrue(forgotten.isEmpty())
+        s.editDart(0, null)
+        assertEquals(listOf(spotA), forgotten)
+    }
+
+    @Test
+    fun anEmptySlotAfterABustCannotScoreForTheNextPlayer() {
+        val s = bustedPlayerAtTwoDarts()
+        s.editDart(2, s5)
+        s.dartBehind(2, 0)
+        assertEquals(0, s.game!!.currentPlayerIndex)
+        assertEquals(listOf(t20, t20), s.game!!.turnHits)
+        s.editDart(1, s5)
+        s.dartBehind(2, 1)
+        assertEquals(listOf(t20, s5, s5), s.game!!.turnHits)
+    }
+
+    @Test
     fun aNewTurnForgetsTheSpots() {
         val s = session()
         var forgotten: Point? = null

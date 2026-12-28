@@ -76,6 +76,8 @@ class GameSession : ViewModel() {
 
     /** Where each dart of the turn on screen was seen, and which ones hide behind another. */
     private val trace = TurnTrace()
+    var cameraReport = CameraReport()
+        private set
 
     /** Everything played so far, saved after every change so an unfinished game survives the app being closed. */
     private val log = GameLog()
@@ -93,22 +95,23 @@ class GameSession : ViewModel() {
         game = restored
         // The latest history entry is taken to be this game, finished or not, so it is updated rather than counted twice.
         val last = history?.all()?.firstOrNull()
-        recorded = last != null && last.finished == restored.isFinished
+        recorded = restored.hasDarts && last != null && last.finished == restored.isFinished
         recordedFinished = recorded && restored.isFinished
         gameId = if (recorded) last!!.id else System.currentTimeMillis()
         log.clear()
         savedLog.actions.forEach(log::add)
         trace.sync(restored.turnHits.size)
+        cameraReport = CameraReport().also { it.restore(restored.turnHits) }
         message = "Welcome back \u2013 ${restored.currentPlayer.name} to throw"
         dismissedResult = false
         revision++
     }
 
-    private fun changed() {
+    private fun changed(forceHistory: Boolean = false) {
         revision++
         if (game != null) {
             saver?.save(setup, log)
-            syncHistory()
+            syncHistory(forceHistory)
         }
     }
 
@@ -126,9 +129,9 @@ class GameSession : ViewModel() {
     private fun syncHistory(force: Boolean = false) {
         val g = game ?: return
         val book = history ?: return
-        val throws = log.actions.count { it is GameAction.Throw } - log.actions.count { it is GameAction.Undo }
-        if (throws <= 0) {
+        if (!g.hasDarts) {
             if (recorded) { book.remove(gameId); recorded = false }
+            recordedFinished = false
             return
         }
         if (force || !recorded || g.isFinished || g.turnOver || g.turnHits.isEmpty() || recordedFinished) {
@@ -149,6 +152,7 @@ class GameSession : ViewModel() {
     /** Set by the screen while it is showing: a dart was scored (from the camera or the keypad), and what to say when a visit ends. */
     var onDart: ((DartHit) -> Unit)? = null
     var onVisit: ((String) -> Unit)? = null
+    var onCancelSpeech: (() -> Unit)? = null
     var onEffect: ((SoundEffect) -> Unit)? = null
 
     /** Set by the screen: said after the visit call, as the next player steps up (queued behind it). */
@@ -182,9 +186,22 @@ class GameSession : ViewModel() {
     /** The camera saw darts leave the board, so whatever is thrown next is no longer left over from a bust. */
     fun cameraDartsRemoved() { turnEndedEarly = false }
 
-    private fun scored(g: DartGame<*>, hit: DartHit, outcome: Outcome) {
-        onDart?.invoke(hit)
-        if (g.turnOver) VisitCall.of(g, outcome)?.let { visitEnded(g, it) }
+    private fun completedCall(g: DartGame<*>): String? =
+        if (g.turnOver) VisitCall.of(g, g.lastOutcome) else null
+
+    private fun cancelCall() {
+        callout = null
+        onCancelSpeech?.invoke()
+    }
+
+    /** Replaying an edit may change the result of a later dart. Only a new throw gets a beep. */
+    private fun scored(g: DartGame<*>, newDart: DartHit?, previousCall: String? = null) {
+        turnEndedEarly = g.turnOver && g.turnHits.size < g.dartsPerTurn
+        if (newDart != null) onDart?.invoke(newDart)
+        val call = completedCall(g)
+        if (call == previousCall) return
+        if (previousCall != null) cancelCall()
+        if (call != null) visitEnded(g, call)
     }
 
     /** Decides who may use the camera; null means everything is allowed (tests, keypad-only builds). */
@@ -198,6 +215,7 @@ class GameSession : ViewModel() {
 
     /** The running game already took its free camera game (or the player is subscribed). */
     private var cameraCounted = false
+    val hasCameraReport: Boolean get() = cameraCounted
 
     private fun claimCamera(newGame: Boolean): Boolean {
         if (!newGame && cameraCounted) return true
@@ -230,6 +248,7 @@ class GameSession : ViewModel() {
     private fun begin(newSetup: GameSetup) {
         setup = newSetup
         game = newSetup.buildGame()
+        cameraReport = CameraReport()
         gameId = System.currentTimeMillis()
         recorded = false
         recordedFinished = false
@@ -338,6 +357,7 @@ class GameSession : ViewModel() {
         if ((fresh.gameState as? X01State)?.legPending == true) { fresh.endTurn(); keep += GameAction.NextTurn }
         forgetTurnDarts(g)
         game = fresh
+        cameraReport = CameraReport()
         log.clear()
         keep.forEach(log::add)
         turnEndedEarly = false
@@ -388,7 +408,7 @@ class GameSession : ViewModel() {
         revision++
     }
 
-    fun throwDart(hit: DartHit, fromCamera: Boolean = false, spot: Point? = null, behind: Int? = null, byBot: Boolean = false) {
+    fun throwDart(hit: DartHit, fromCamera: Boolean = false, spot: Point? = null, behind: Int? = null, byBot: Boolean = false, firstSeenMillis: Long? = null) {
         val g = game ?: return
         if (bullOff != null) { if (fromCamera) bullOffDart(hit, spot); return }
         if (g.isFinished) return
@@ -422,7 +442,7 @@ class GameSession : ViewModel() {
         }
         val thrower = g.currentPlayer.name
         val outcome = g.throwDart(hit)
-        turnEndedEarly = (outcome == Outcome.BUST || outcome == Outcome.LEG_WON || outcome == Outcome.SET_WON) && g.turnHits.size < g.dartsPerTurn
+        cameraReport.landed(g.turnHits, fromCamera, firstSeenMillis?.let { System.currentTimeMillis() - it })
         log.add(GameAction.Throw(hit))
         trace.landed(g.turnHits.size, DartTrace(spot, behind))
         val source = if (fromCamera) "Camera: " else ""
@@ -436,7 +456,7 @@ class GameSession : ViewModel() {
             else -> "$thrower: ${hit.label}"
         }
         changed()
-        scored(g, hit, outcome)
+        scored(g, hit)
     }
 
     private fun nextName(g: DartGame<*>): String = g.players[(g.currentPlayerIndex + 1) % g.players.size].name
@@ -452,13 +472,16 @@ class GameSession : ViewModel() {
         if (bullOff != null) return
         turnEndedEarly = false
         val before = g.turnHits.size
+        val reopensVisit = g.turnOver || before == 0
         val seenAt = if (before > 0) trace.spotOf(before - 1) else null
         val undone = g.undo()
+        if (undone) cameraReport.undo(g.turnHits, crossedTurn = before == 0)
+        if (undone && reopensVisit) cancelCall()
         if (undone && g.turnHits.size < before) seenAt?.let { onForget?.invoke(it) }
         message = if (undone) { log.add(GameAction.Undo); "Last dart removed" } else "Nothing to undo"
         trace.sync(g.turnHits.size)
         dismissedResult = false
-        changed()
+        changed(forceHistory = undone)
     }
 
     /** The player to throw has finished (or leaves): hands over to the next one. Not while a bot is throwing. */
@@ -478,14 +501,24 @@ class GameSession : ViewModel() {
     fun goBack() {
         val g = game ?: return
         if (bullOff != null || g.isFinished) return
-        val count = g.players.size
+        val previous = g.previousVisit()
         val refusal = when {
             g.turnHits.isNotEmpty() && !g.currentPlayer.isBot -> "Back only works before the first dart of a turn"
-            !g.canGoBack() -> "Already at the first turn"
-            g.players[(g.currentPlayerIndex + count - 1) % count].isBot -> "The computer's turn cannot be changed"
+            previous == null -> "Already at the first turn"
+            g.players[previous.first].isBot -> "The computer's turn cannot be changed"
             else -> null
         }
         if (refusal == null) previousPlayer() else { message = refusal; changed() }
+    }
+
+    /** Only rewind on save. A new dart arriving while the editor is open invalidates the shortcut. */
+    fun correctPrevious(expectedRevision: Int, slot: Int, hit: DartHit?) {
+        val g = game ?: return
+        if (revision != expectedRevision || bullOff != null || g.isFinished || g.turnHits.isNotEmpty() || g.currentPlayer.isBot) return
+        val (player, hits) = g.previousVisit() ?: return
+        if (g.players[player].isBot || slot !in hits.indices || hits[slot] == hit) return
+        previousPlayer()
+        if (editDart(slot, hit) && g.turnOver && !g.isFinished) advance()
     }
 
     /** One step of the computer opponent: it throws its next dart, or hands over once its visit is over. */
@@ -503,6 +536,7 @@ class GameSession : ViewModel() {
             while (!g.turnOver && g.turnHits.size < g.dartsPerTurn) { g.throwDart(DartHit.MISS); log.add(GameAction.Throw(DartHit.MISS)) }
             VisitCall.of(g, null)?.let { visitEnded(g, it) }
         }
+        cameraReport.close(g.turnHits, setup.input == InputMode.CAMERA && !g.currentPlayer.isBot)
         g.endTurn()
         turnEndedEarly = false
         log.add(GameAction.NextTurn)
@@ -518,6 +552,7 @@ class GameSession : ViewModel() {
         if (bullOff != null) return
         turnEndedEarly = false
         if (g.previousPlayer()) {
+            cameraReport.back(g.turnHits)
             log.add(GameAction.Previous)
             trace.sync(0)
             trace.sync(g.turnHits.size)
@@ -532,31 +567,35 @@ class GameSession : ViewModel() {
 
     /**
      * Sets dart [index] of the turn on screen to [hit], deletes it ([hit] null), or adds it when it is the next empty slot.
-     * A deleted camera dart is also forgotten by the camera, so it no longer counts towards the three on the board.
+     * Returns true if the scorecard changed. A hidden dart inherits the front dart's camera position.
      */
-    fun editDart(index: Int, hit: DartHit?) {
-        val g = game ?: return
-        if (bullOff != null || g.currentPlayer.isBot) return
-        val spot = trace.spotOf(index)
-        var added: Outcome? = null
-        val done = when {
-            index < g.turnHits.size -> g.editDart(index, hit).also { if (it) log.add(GameAction.Edit(index, hit)) }
-            hit != null && index == g.turnHits.size && !g.isFinished -> {
-                added = g.throwDart(hit); log.add(GameAction.Throw(hit)); trace.landed(g.turnHits.size, DartTrace(null)); true
-            }
-            else -> false
+    fun editDart(index: Int, hit: DartHit?, moved: Boolean = false): Boolean {
+        val g = game ?: return false
+        if (bullOff != null || g.currentPlayer.isBot || g.turnHits.getOrNull(index) == hit) return false
+        val forget = if (hit == null && !trace.hasDartBehind(index)) trace.spotOf(index) else null
+        val previousCall = completedCall(g)
+        val adding = index == g.turnHits.size
+        if (adding) {
+            if (hit == null || g.turnOver || g.isFinished) return false
+            g.throwDart(hit)
+            log.add(GameAction.Throw(hit))
+            trace.landed(g.turnHits.size, DartTrace(null))
+        } else {
+            if (!g.editDart(index, hit)) return false
+            log.add(GameAction.Edit(index, hit))
+            if (hit == null) trace.removed(index)
+            trace.sync(g.turnHits.size)
         }
-        if (!done) return
-        if (hit == null) trace.removed(index)
-        trace.sync(g.turnHits.size)
+        cameraReport.edit(index, hit, g.turnHits, setup.input == InputMode.CAMERA, moved)
         message = when {
             hit == null -> "Dart ${index + 1} removed"
             else -> "${g.currentPlayer.name}: dart ${index + 1} is ${hit.label}"
         }
         dismissedResult = false
-        changed()
-        if (hit != null && added != null) scored(g, hit, added)
-        if (hit == null) spot?.let { onForget?.invoke(it) }
+        changed(forceHistory = true)
+        scored(g, if (adding) hit else null, previousCall)
+        forget?.let { onForget?.invoke(it) }
+        return true
     }
 
     /** Takes the player at [index] out of the game for good (their darts and score go with them); if it was their turn the next player is up. */
@@ -566,6 +605,7 @@ class GameSession : ViewModel() {
         val name = g.players.getOrNull(index)?.name ?: return
         val wasCurrent = g.currentPlayerIndex == index
         if (!g.removePlayer(index)) return
+        cameraReport = CameraReport().also { it.restore(g.turnHits) }
         log.add(GameAction.Remove(index))
         if (wasCurrent) turnEndedEarly = false
         trace.sync(g.turnHits.size)
@@ -581,7 +621,7 @@ class GameSession : ViewModel() {
         val index = (0 until g.turnHits.size).filter { trace.spotOf(it) != null }.minByOrNull { hypot(trace.spotOf(it)!!.x - from.x, trace.spotOf(it)!!.y - from.y) } ?: return
         val spot = trace.spotOf(index)!!
         if (hypot(spot.x - from.x, spot.y - from.y) > 12.0 || g.turnHits[index] != com.opendarts.geometry.BoardGeometry.hitInPicture(spot)) return
-        editDart(index, hit)
+        editDart(index, hit, moved = true)
         trace.moved(index, to)
     }
 
@@ -591,14 +631,15 @@ class GameSession : ViewModel() {
         if (bullOff != null) return
         if (g.currentPlayer.isBot) return
         val hit = g.turnHits.getOrNull(front) ?: return
-        if (slot != g.turnHits.size || g.isFinished) return
-        val outcome = g.throwDart(hit)
+        if (slot != g.turnHits.size || g.turnOver || g.isFinished) return
+        g.throwDart(hit)
         log.add(GameAction.Throw(hit))
         trace.landed(g.turnHits.size, DartTrace(null, behind = front))
+        cameraReport.edit(slot, hit, g.turnHits, setup.input == InputMode.CAMERA)
         message = "${g.currentPlayer.name}: dart ${slot + 1} is ${hit.label}, behind dart ${front + 1}"
         dismissedResult = false
         changed()
-        scored(g, hit, outcome)
+        scored(g, hit)
     }
 
     /** Called when the camera sees the board cleared: hands over only if the current player actually threw. */

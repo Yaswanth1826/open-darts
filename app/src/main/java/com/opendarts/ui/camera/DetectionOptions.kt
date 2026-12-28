@@ -26,6 +26,29 @@ object DetectionOptions {
             context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("accuracy_first_tracker", false)
     fun setAccuracyFirstTracker(context: Context, on: Boolean) = set(context, "accuracy_first_tracker", on)
 
+    fun candidatePresent(context: Context) =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            TfliteDartNet.CANDIDATE in context.assets.list("").orEmpty()
+
+    enum class DetectorMode(val label: String, val description: String) {
+        STANDARD("Standard", "Use the regular detector."),
+        PERSONAL("Personal", "Score with the detector trained on your own darts photos."),
+        AUTO("Auto", "Personal follows camera movement and adjusts to the camera side. Experimental. For speed, start with the extra passes off."),
+        COMPARE("Compare", "Run both on the same frames. Standard scores. Check Camera report after a visit. Running both slows the camera."),
+    }
+
+    fun detectorMode(context: Context): DetectorMode {
+        if (!candidatePresent(context)) return DetectorMode.STANDARD
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val mode = prefs.getString("detector_mode", null)
+        return DetectorMode.entries.firstOrNull { it.name == mode }
+            ?: if (prefs.getBoolean("compare_models", false)) DetectorMode.COMPARE else DetectorMode.STANDARD
+    }
+
+    fun setDetectorMode(context: Context, mode: DetectorMode) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("detector_mode", mode.name).apply()
+    }
+
     private fun flag(context: Context, key: String) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(key, true)
     private fun set(context: Context, key: String, on: Boolean) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, on).apply()
 }

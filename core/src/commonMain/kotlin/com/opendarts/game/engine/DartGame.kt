@@ -88,6 +88,8 @@ abstract class DartGame<S : Any>(initialPlayers: List<Player>, val dartsPerTurn:
     val isFinished: Boolean get() = current().winners != null
     val lastOutcome: Outcome get() = current().outcome
     val canUndo: Boolean get() = history.size > 1
+    /** A correction can remove the last dart while leaving hand-overs in the history. */
+    val hasDarts: Boolean get() = history.any { !it.transition && it.turn.isNotEmpty() }
 
     /** Every dart that still counts, in the order thrown: undone darts are gone and edited ones show as edited. */
     val trail: List<Dart<S>>
@@ -169,6 +171,12 @@ abstract class DartGame<S : Any>(initialPlayers: List<Player>, val dartsPerTurn:
 
     /** Whether there is a previous player's turn to go back to. */
     fun canGoBack(): Boolean = history.any { it.transition }
+
+    /** The actual visit Back will reopen, including changes of starting player between legs. */
+    fun previousVisit(): Pair<Int, List<DartHit>>? {
+        val previous = history.getOrNull(history.indexOfLast { it.transition } - 1) ?: return null
+        return previous.player to previous.turn
+    }
 
     /**
      * Goes back to the previous player's turn with their darts still in place, so they can be corrected with [editDart].

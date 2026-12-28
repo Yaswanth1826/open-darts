@@ -38,7 +38,7 @@ class Announcer(context: Context) {
     fun toggle() {
         enabled = !enabled
         prefs.edit().putBoolean("on", enabled).apply()
-        if (!enabled) speech?.stop()
+        if (!enabled) stopSpeech()
     }
 
     fun dart() {
@@ -66,6 +66,8 @@ class Announcer(context: Context) {
             }
         }
     }
+
+    fun stopSpeech() { runCatching { speech?.stop() } }
 
     fun say(text: String) = speak(text, TextToSpeech.QUEUE_FLUSH)
 

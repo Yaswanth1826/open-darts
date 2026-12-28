@@ -71,6 +71,21 @@ class HistoryTest {
     }
 
     @Test
+    fun correctionsAndUndoUpdateStatsEvenWhenTheTurnIsReopened() {
+        val book = Memory()
+        val s = GameSession().also { it.history = book; it.start(setup) }
+        repeat(3) { s.throwDart(DartHit.single(5)) }
+        s.editDart(2, null)
+        assertEquals(10, book.records.single().players.first().points)
+        s.editDart(0, DartHit.single(10))
+        assertEquals(15, book.records.single().players.first().points)
+        s.undo()
+        assertEquals(10, book.records.single().players.first().points)
+        s.editDart(0, null)
+        assertTrue(book.records.isEmpty())
+    }
+
+    @Test
     fun anUndoneWinBecomesAnUnfinishedGameInTheHistoryAndIsFinishedAgainByTheNextDart() {
         val book = Memory()
         val s = finished(book)

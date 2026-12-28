@@ -13,6 +13,7 @@ import com.opendarts.vision.GrayFrame
 import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.TrackerState
 import com.opendarts.vision.ml.BoardCalibrator
+import com.opendarts.vision.ml.BoardLook
 import com.opendarts.vision.ml.BoardNet
 import com.opendarts.vision.ml.BoardView
 import com.opendarts.vision.ml.ColorFrame
@@ -53,6 +54,8 @@ data class CameraStatus(
     val collected: Int = 0,
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
+    val confirming: Boolean = false,
+    val warning: String? = null,
 )
 
 /**
@@ -93,8 +96,12 @@ class ScoringCamera(
     private val accuracyFirst: Boolean = false,
     /** Live-test diagnostics of the experimental tracker (confirmations with fresh/cached sightings and delay, calibration outages); goes to dartnet_log.txt. */
     private val trackerLog: ((String) -> Unit)? = null,
+    private val autoSide: Boolean = false,
+    private val candidateNet: DartNet? = null,
+    private val onComparison: (ComparisonLook?) -> Unit = {},
 ) {
     private val trackerConfig = when {
+        accuracyFirst && autoSide -> MlTrackerConfig.AUTO_ACCURACY
         accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
@@ -102,19 +109,28 @@ class ScoringCamera(
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
-    private val boardCalibrator = boardNet?.let { BoardCalibrator(it) }
+    private var comparison = candidateNet?.let { DetectorComparison(it, trackerConfig, zoomPass, farPass) }
+    private var sharedCorners: List<Point>? = null
+    private val boardCalibrator = boardNet?.let { if (autoSide) BoardCalibrator.live(it) else BoardCalibrator(it) }
     private val jointCalibrator = joint?.let { BoardCalibrator(it) }
     private val mlTracker: MlDartTracker? = when {
         wholeBoard != null && boardCalibrator != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectSections(frame, wholeBoard, boardCalibrator) }, trackerConfig)
         joint != null -> MlDartTracker({ frame: ColorFrame, _: List<Point>? -> detectJoint(frame, joint, jointCalibrator!!) }, trackerConfig)
         detector2 != null -> MlDartTracker({ frame: ColorFrame, hint: List<Point>? ->
-            val found = detector2.detect(frame, hint, forceFresh = mlTracker?.wantsFreshLook == true)
             val look = boardCalibrator?.let { c ->
                 val started = System.currentTimeMillis()
                 runCatching { c.update(frame) }.getOrNull()?.also { boardTiming = "$it, ${System.currentTimeMillis() - started} ms, ${(boardNet as? TfliteBoardNet)?.backend ?: "?"}" }
             }
             val corners = look?.corners
-            if (corners == null) found else FrameDetections(corners, found.darts, found.strengths, found.fresh)
+            val found = if (autoSide && look?.state == BoardLook.State.HELD) {
+                // A held pose belongs to another frame. Preserve scored darts and wait for a valid board.
+                detector2.reset()
+                FrameDetections.NOTHING
+            } else detector2.detect(frame, if (autoSide && boardCalibrator != null) null else hint,
+                forceFresh = mlTracker?.wantsFreshLook == true,
+                autoBoard = corners.takeIf { autoSide })
+            sharedCorners = corners
+            if (autoSide || corners == null) found else found.withCorners(corners)
         }, trackerConfig)
         else -> null
     }.also { it?.log = trackerLog }
@@ -198,6 +214,7 @@ class ScoringCamera(
     @Volatile private var released = false
     private var lastLook = 0L
     private var missedLooks = 0
+    private val health = BoardHealth()
 
     private val main = Handler(Looper.getMainLooper())
     private val detector = Executors.newSingleThreadExecutor()
@@ -287,13 +304,13 @@ class ScoringCamera(
     /** The next calm frame is taken as the empty board. */
     fun boardIsEmpty() {
         resetRequested.set(true)
-        mlTracker?.markBoardEmpty()
+        clearMlBoard.set(true)
     }
 
     /** Takes the next frame as the empty board, however busy the scene is. */
     fun startNow() {
         startRequested.set(true)
-        mlTracker?.markBoardEmpty()
+        clearMlBoard.set(true)
     }
 
     /** Stops the automatic search while the player lines the board up by hand. */
@@ -325,11 +342,9 @@ class ScoringCamera(
     fun resume(earlier: List<RememberedDart>?, adopt: Int) {
         val t = mlTracker ?: return
         if (earlier != null) t.remember(earlier) else t.adopt(adopt)
+        comparison?.resume(earlier, adopt)
         remembered = earlier
     }
-
-    /** Where the board point [board] (millimetres) is in the camera picture, or null while the board is not found. */
-    fun pixelOf(board: Point): Point? = mlTracker?.boardToPixel?.apply(board)
 
     private val ignores = java.util.concurrent.ConcurrentLinkedQueue<Point>()
 
@@ -338,7 +353,7 @@ class ScoringCamera(
         ignores.add(board)
     }
 
-    /** Forgets the board and looks for it again. */
+    /** Reacquire calibration without forgetting the current visit. */
     fun findBoardAgain() {
         mlActive = net != null || joint != null || wholeBoard != null
         missedLooks = 0
@@ -402,14 +417,36 @@ class ScoringCamera(
         if (resetRequested.getAndSet(false)) t.markBoardEmpty()
         if (startRequested.getAndSet(false)) t.startNow()
         val events = t.process(frame)
-        publish(CameraStatus(CameraPhase.TRACKING, t.state, t.darts, fit, frame.width, frame.height))
+        val warning = health.check(fit.takeIf { t.state == TrackerState.READY }, frame.width, frame.height, 0.0, frame::get)
+        publish(CameraStatus(CameraPhase.TRACKING, t.state, t.darts, fit, frame.width, frame.height, warning = warning))
         events.forEach { event -> main.post { onEvent(event) } }
     }
 
+    private val clearMlBoard = AtomicBoolean(false)
+
     private fun look(camera: CameraFrame, tracker: MlDartTracker) {
         val now = System.currentTimeMillis()
-        if (searchAgain.getAndSet(false)) { tracker.markBoardEmpty(); missedLooks = 0 }
-        if (now - lastLook < LOOK_INTERVAL_MS) return
+        val rescan = searchAgain.getAndSet(false)
+        // Avoid spending a full inference on a frame too early for accuracy-first to count.
+        val interval = if (trackerConfig.accuracyFirst && tracker.wantsFreshLook)
+            maxOf(LOOK_INTERVAL_MS, trackerConfig.minSightingGapMs) else LOOK_INTERVAL_MS
+        if (!rescan && now - lastLook < interval) return
+        // Keep all mutable tracker and detector state on the analyzer thread.
+        if (clearMlBoard.getAndSet(false)) {
+            tracker.markBoardEmpty()
+            detector2?.reset()
+            comparison?.clearBoard()
+        }
+        if (rescan) {
+            missedLooks = 0
+            lastCapture = null
+            sharedCorners = null
+            tracker.rescan()
+            detector2?.reset()
+            boardCalibrator?.reset()
+            jointCalibrator?.reset()
+            comparison?.rescan()
+        }
         lastLook = now
         val colour = camera.color()
         val convMs = System.currentTimeMillis() - now
@@ -421,6 +458,13 @@ class ScoringCamera(
         val beforeFrame = tracker.referenceFrame
         val beforeFit = tracker.referenceFit
         val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
+        // Serial in opt-in debug runs so both trackers see every frame selected by the analyzer.
+        // Queue before the game events so a board clear closes the same visit for both.
+        comparison?.let { other ->
+            val pair = runCatching { other.compare(colour, now, sharedCorners, events) }.getOrNull()
+            if (pair == null) comparison = null
+            main.post { if (!released) onComparison(pair) }
+        }
         if (joint != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit} tip=(${"%.1f".format(it.board.x)},${"%.1f".format(it.board.y)})") }
         if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
         val unsettled = tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
@@ -431,8 +475,11 @@ class ScoringCamera(
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
-            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}" + if (boardCalibrator != null) "; $boardTiming" else ""
-            if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
+            lastTiming = "look $lookMs ms: frame $convMs, same? ${spent.changeMs}, detect ${spent.detectMs}, net ${spent.netMs}x${spent.runs}, warp ${spent.warpMs} (map +${spent.mapsBuilt}/=${spent.mapsReused}); skipped ${spent.skipped}/${spent.looks}; model $modelName auto=$autoSide reflected=${detector2?.reflected}, ${(net as? TfliteDartNet)?.backend ?: "?"}, zoom ${zoomPass}, far ${farPass}" + if (boardCalibrator != null) "; $boardTiming" else ""
+            if (debuggable) {
+                android.util.Log.i("OpenDartsLook", "$lastTiming; extra runs zoom=${spent.zoomRuns} far=${spent.farRuns}")
+                if (events.any { it is TrackerEvent.DartLanded }) trackerLog?.invoke("scoring $lastTiming")
+            }
         } else if (joint != null || wholeBoard != null) {
             lastTiming = "look $lookMs ms: frame $convMs; $jointTiming"
             if (debuggable) android.util.Log.i("OpenDartsLook", lastTiming!!)
@@ -444,7 +491,15 @@ class ScoringCamera(
             missedLooks >= NOT_FOUND_LOOKS -> CameraPhase.NOT_FOUND
             else -> CameraPhase.FINDING_BOARD
         }
-        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height, usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved, collected = collected, lookMs = lookMs))
+        val stable = ready && !tracker.handInWay && !tracker.cameraMoved
+        val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
+            val i = (y * colour.width + x) * 3
+            fun channel(offset: Int) = colour.rgb[i + offset].toInt() and 255
+            (77 * channel(0) + 150 * channel(1) + 29 * channel(2)) shr 8
+        }
+        publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
+            usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
+            collected = collected, lookMs = lookMs, confirming = stable && tracker.hasPendingDart, warning = warning))
         events.forEach { event ->
             if (collecting && !unsettled) collect(event, colour, tracker)
             main.post {
@@ -539,6 +594,7 @@ class ScoringCamera(
         released = true
         detector.shutdown()
         (net as? AutoCloseable)?.close()
+        (candidateNet as? AutoCloseable)?.close()
         (sectionNet as? AutoCloseable)?.close()
         (boardNet as? AutoCloseable)?.close()
         (joint as? AutoCloseable)?.close()

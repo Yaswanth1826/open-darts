@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.opendarts.game.model.DartHit
 import com.opendarts.session.GameKind
 import com.opendarts.session.GameSession
 import com.opendarts.session.GameSetup
@@ -15,10 +16,14 @@ import com.opendarts.session.InputMode
 import com.opendarts.ui.game.GameScreen
 import com.opendarts.ui.theme.OpenDartsTheme
 import java.io.File
+import java.util.Locale
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowTextToSpeech
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -113,6 +118,27 @@ class GameScreenTest {
     }
 
     @Test @Config(qualifiers = "w700dp-h360dp-land-xxhdpi")
+    fun correctingACompletedCameraVisitSpeaksTheNewScoreOnce() {
+        com.opendarts.ui.common.CameraGuide.markSeen(rule.activity)
+        val session = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.waitForIdle()
+        val speech = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        rule.runOnIdle {
+            ShadowTextToSpeech.addLanguageAvailability(Locale.getDefault())
+            speech.onInitListener.onInit(android.speech.tts.TextToSpeech.SUCCESS)
+            session.throwDart(DartHit.treble(20), fromCamera = true)
+            repeat(2) { session.throwDart(DartHit.single(20), fromCamera = true) }
+        }
+        rule.onNodeWithText("T-20").performClick()
+        rule.onNodeWithText("5").performClick()
+        rule.runOnIdle {
+            session.dartsPulled()
+            assertEquals(listOf("100", "55"), speech.spokenTextList)
+        }
+    }
+
+    @Test @Config(qualifiers = "w700dp-h360dp-land-xxhdpi")
     fun aDartCanBeRemovedStraightFromThePad() {
         com.opendarts.ui.common.CameraGuide.markSeen(rule.activity)
         val session = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
@@ -144,11 +170,60 @@ class GameScreenTest {
         rule.waitForIdle()
         shot("game-over")
         rule.onNodeWithText("Player 1 wins!").assertExists()
+        rule.onNodeWithText("Final scores").assertExists()
+        rule.onNodeWithText("0 left").assertExists()
+        rule.onNodeWithText("40 left").assertExists()
+        val shared = com.opendarts.ui.game.shareText("Result", "40", session.game!!)
+        check("Player 1: 0 left" in shared && "Player 2: 40 left" in shared)
         rule.onNodeWithText("Share result").assertExists()
         rule.onNodeWithText("Rematch").assertExists()
         rule.onNodeWithText("Review game").performClick()
         rule.waitForIdle()
         check(rule.onAllNodesWithText("Rematch").fetchSemanticsNodes().isEmpty()) { "result screen did not close" }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun previousVisitCanBeCorrectedBeforeTheNextPlayerThrows() {
+        val session = GameSession().also { it.start(GameSetup(input = InputMode.MANUAL)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.runOnIdle {
+            repeat(3) { session.throwDart(DartHit.single(20)) }
+            session.handOver()
+        }
+        rule.onNodeWithContentDescription("Edit previous visit").performClick()
+        rule.onNodeWithText("Dart 2", substring = true).performClick()
+        rule.onNodeWithText("Miss").performClick()
+        rule.runOnIdle {
+            assertEquals(1, session.game!!.currentPlayerIndex)
+            assertEquals(DartHit.MISS, session.game!!.previousVisit()!!.second[1])
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun cameraReportOpensFromTheMenuAndFollowsNewDarts() {
+        com.opendarts.ui.common.CameraGuide.markSeen(rule.activity)
+        val session = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
+        rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Camera report").performClick()
+        rule.runOnIdle { session.throwDart(DartHit.single(20), fromCamera = true, firstSeenMillis = System.currentTimeMillis() - 150) }
+        rule.onNodeWithText("Median delay").assertExists()
+        rule.onNodeWithText("Timed darts · 1", substring = true).assertExists()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h880dp-port-xhdpi")
+    fun comparisonCardShowsBothModelsAndUsesClosedVisits() {
+        val report = com.opendarts.session.CameraReport()
+        val score = DartHit.single(20)
+        val observed = com.opendarts.session.CameraReport.Observation(score, 210)
+        report.compare(listOf(observed), listOf(observed, observed))
+        report.landed(listOf(score), camera = true, delayMs = 320)
+        report.close(listOf(score), camera = true)
+        rule.setContent { OpenDartsTheme { com.opendarts.ui.game.CameraReportCard(report, gameFinished = false) } }
+        rule.onNodeWithText("Standard").assertExists()
+        rule.onNodeWithText("Personal").assertExists()
+        rule.waitForIdle()
+        shot("camera-report")
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
