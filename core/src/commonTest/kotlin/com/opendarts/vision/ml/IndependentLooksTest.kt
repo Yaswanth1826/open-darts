@@ -35,6 +35,43 @@ class IndependentLooksTest {
     }
 
     @Test
+    fun autoCanBridgeOneMissingLookAtAVisibleImpactButCannotScoreTheGap() {
+        val board = Point(20.8, 164.0)
+        val pixel = boardToPixel.apply(board)
+        val changed = ColorFrame(frame.width, frame.height, frame.rgb.copyOf().also { rgb ->
+            for (y in pixel.y.toInt() - 10..pixel.y.toInt() + 10) {
+                val start = (frame.width * y + pixel.x.toInt() - 12) * 3
+                rgb.fill(120, start, start + 72)
+            }
+        })
+        fun run(gaps: Int = 1, visible: Boolean = true, auto: Boolean = true,
+                offset: Double = 0.1, interval: Long = 400, cached: Boolean = false): Int {
+            var reading: Point? = null
+            var real = true
+            val tracker = MlDartTracker({ image, _ ->
+                FrameDetections(corners, listOfNotNull(reading), listOf(0.43f), fresh = real,
+                    aligned = image.takeIf { auto })
+            }, MlTrackerConfig.EXPERIMENTAL)
+            repeat(3) { tracker.process(frame, it * 400L) }
+            val image = if (visible) changed else frame
+            reading = pixel
+            assertTrue(tracker.process(image, 1200).isEmpty())
+            reading = null
+            repeat(gaps) { assertTrue(tracker.process(image, 1200 + interval * (it + 1)).isEmpty()) }
+            reading = boardToPixel.apply(board.x + offset, board.y)
+            real = !cached
+            return tracker.process(image, 1200 + interval * (gaps + 1)).filterIsInstance<TrackerEvent.DartLanded>().size
+        }
+        assertEquals(1, run())
+        assertEquals(0, run(visible = false))
+        assertEquals(0, run(auto = false))
+        assertEquals(0, run(offset = 5.0))
+        assertEquals(0, run(interval = 700))
+        assertEquals(0, run(cached = true))
+        assertEquals(0, run(gaps = 2))
+    }
+
+    @Test
     fun repeatedDetectionsConfirmADartInTheLegacyTrackerButNotInTheIndependentOne() {
         dart = centre
         assertEquals(1, landings(tracker(MlTrackerConfig.LEGACY), 3, false).size)

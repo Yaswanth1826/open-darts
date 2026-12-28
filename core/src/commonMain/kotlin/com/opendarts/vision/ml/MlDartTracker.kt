@@ -140,6 +140,9 @@ class MlDartTracker(
         var freshSightings = 0
         var cachedSightings = 0
         var lastCountMs = bornMs
+        // At most one missed inference per candidate. Neither a gap nor a cached frame is a sighting.
+        var retryLook: Long? = null
+        var usedRetry = false
         var ambiguous = false
         fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
@@ -406,7 +409,8 @@ class MlDartTracker(
             unseen += dart
         }
         val steady = !handInWay && !settling && graceLooks == 0 && off <= config.trustRawFraction
-        val change = if (steady && (unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
+        val retry = aligned && steady && found.fresh && candidates.isNotEmpty()
+        val change = if (steady && (retry || unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
         // No hand has been near a dart that is suddenly read somewhere else a little further off: the same dart, not a new one.
         // Unless the picture changed there: a dart that has just landed next to it also shows up as a new mark, and it is not the old dart moving.
         if (!handInWay) for (dart in unseen) {
@@ -464,14 +468,24 @@ class MlDartTracker(
             log?.invoke("look $fresh known=${known.size} $read $gone".trimEnd())
         }
         val canCount = independent && (found.fresh || !config.freshWhilePending)
+        // Auto can lose a real tip for one frame when the shaft wobbles. Require the
+        // local impact to remain visible and the tip to reappear on the very next look.
         for ((board, pixel, score) in unmatched) {
             if (!canCount) break
-            val candidate = candidates.firstOrNull { dist(it.board, board) <= config.sameDartMm }
+            val candidate = candidates.firstOrNull { c ->
+                if (c.retryLook == null) dist(c.board, board) <= config.sameDartMm
+                else retry && c.retryLook == looks && nowMillis - c.lastCountMs in 0..1200 &&
+                    score >= 0.35f && dist(c.board, board) <= config.stableMm && fresh(pixel)
+            }
             if (candidate != null) candidates.remove(candidate)
             val best = maxOf(score, candidate?.best ?: 0f)
             if (copyOfNewDart(board, best)) continue
             if (candidate != null) {
                 if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
+                if (candidate.retryLook != null) {
+                    candidate.retryLook = null
+                    log?.invoke("recovered pending tip after one missing look")
+                }
                 candidate.lastCountMs = nowMillis
                 candidate.see(board, pixel)
                 candidate.seen++
@@ -488,7 +502,16 @@ class MlDartTracker(
         }
         // A hand, a repeated frame or a queued zoom supplies no evidence either way.
         for (candidate in candidates) {
+            if (candidate.retryLook != null) continue
             if (handInWay || !canCount || hold(candidate.board)) next += candidate
+            else if (retry && !candidate.usedRetry && candidate.best >= 0.35f &&
+                hypot(candidate.board.x, candidate.board.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
+                known.none { dist(it.board, candidate.board) <= config.nearDartMm } &&
+                fresh(fit.apply(candidate.board))) {
+                candidate.usedRetry = true
+                candidate.retryLook = looks + 1
+                next += candidate
+            }
         }
         candidates = next
         val arrived = confirmed.sortedBy { it.born }.toMutableList()
