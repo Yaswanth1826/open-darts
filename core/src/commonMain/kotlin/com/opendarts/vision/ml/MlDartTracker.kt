@@ -100,6 +100,8 @@ data class MlTrackerConfig(
     val wireK: Double = 2.0,
     val geometryFloorMm: Double = 1.0,
     val maxSightings: Int = 5,
+    /** Opt in only for the Auto 3 tracker. */
+    val auto3: Boolean = false,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
@@ -144,6 +146,7 @@ class MlDartTracker(
         var retryLook: Long? = null
         var usedRetry = false
         var ambiguous = false
+        var simultaneous = false
         fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
         private val pixels = arrayListOf(pixel)
@@ -206,6 +209,7 @@ class MlDartTracker(
     private var adoptNext = 0
     private var adoptLooksLeft = 0
     private var movedLooks = 0
+    private val history = if (config.auto3 && !config.accuracyFirst) ImpactHistory() else null
     private val reference = ChangeReference(radius = config.tipChangeRadiusPx)
 
     var state = TrackerState.WAITING_FOR_BOARD
@@ -274,6 +278,7 @@ class MlDartTracker(
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
         known.clear()
+        history?.clear()
         candidates.clear()
         darts.forEach { known += Known(it.board, Point(0.0, 0.0), looks, ignored = it.ignored) }
         graceLooks = config.graceLooks
@@ -289,6 +294,7 @@ class MlDartTracker(
     }
 
     private fun clearObservations() {
+        history?.clear()
         candidates.clear()
         reference.clear()
         referenceFrame = null
@@ -409,6 +415,7 @@ class MlDartTracker(
             unseen += dart
         }
         val steady = !handInWay && !settling && graceLooks == 0 && off <= config.trustRawFraction
+        if (!aligned || !steady || moving) history?.clear()
         val retry = aligned && steady && found.fresh && candidates.isNotEmpty()
         val change = if (steady && (retry || unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
         // No hand has been near a dart that is suddenly read somewhere else a little further off: the same dart, not a new one.
@@ -453,6 +460,15 @@ class MlDartTracker(
         fun stable(c: Candidate): Boolean {
             val outside = hypot(c.board.x, c.board.y) > BoardGeometry.DOUBLE_OUTER_RADIUS
             val sightings = maxOf(if (c.best < config.commitScore) config.commitSightings else 1, if (outside) config.missSightings else 1)
+            if (config.auto3 && aligned) {
+                // A weak echo beside a scored tip must settle. Repeating an
+                // oscillating barrel mark must never bypass the spread check.
+                if (c.best < config.doubtfulScore && known.any { dist(it.board, c.board) <= config.driftMm } &&
+                    (!c.settled(2, 1.5) || c.spread() > config.stableMm)) return false
+                if (c.simultaneous && (c.freshSightings < 3 || !c.settled(2, 1.5))) return false
+                // Spend another look only for an on-board wire call.
+                if (!outside && c.margin() < .8 && c.freshSightings < 2) return false
+            }
             return c.seen >= sightings && (sightings <= 1 || c.seen >= sightings + config.commitExtraSightings || c.spread() <= config.stableMm)
         }
         fun copyOfNewDart(board: Point, best: Float) = best < config.doubtfulScore && known.any { looks - it.since <= config.copyLooks && dist(it.board, board) <= config.nearDartMm }
@@ -479,7 +495,16 @@ class MlDartTracker(
             }
             if (candidate != null) candidates.remove(candidate)
             val best = maxOf(score, candidate?.best ?: 0f)
-            if (copyOfNewDart(board, best)) continue
+            if (copyOfNewDart(board, best)) {
+                if (config.auto3) log?.invoke("auto3 rejected close echo")
+                continue
+            }
+            val isolated = history != null && aligned && steady && !moving && found.fresh &&
+                hypot(board.x, board.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
+                known.none { dist(it.board, board) <= 20.0 } &&
+                unmatched.none { it.first !== board && dist(it.first, board) <= 20.0 }
+            val recovered = isolated && history?.observe(board, score, nowMillis, fresh(pixel)) == true
+            if (recovered) log?.invoke("auto3 recurrent impact at ${fmt(board.x)},${fmt(board.y)}")
             if (candidate != null) {
                 if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
                 if (candidate.retryLook != null) {
@@ -493,11 +518,16 @@ class MlDartTracker(
                 candidate.best = best
                 val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
                     else candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
-                if (!holding && ready && (config.accuracyFirst || stable(candidate))) confirmed += candidate else next += candidate
+                if (!holding && ((ready && (config.accuracyFirst || stable(candidate))) ||
+                        (recovered && candidate.spread() <= 2.0))) confirmed += candidate else next += candidate
             } else {
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
-                if (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)) confirmed += dart else next += dart
+                dart.simultaneous = config.auto3 && aligned && unmatched.any {
+                    it.score > score && dist(it.first, board) <= 18.0
+                }
+                if ((!holding && recovered) || (!config.accuracyFirst && config.confirmLooksWithChange <= 1 &&
+                    fresh(pixel) && stable(dart))) confirmed += dart else next += dart
             }
         }
         // A hand, a repeated frame or a queued zoom supplies no evidence either way.
@@ -523,11 +553,15 @@ class MlDartTracker(
             val boardEmptied = known.isNotEmpty() && known.all { it.misses > 0 }
             val afterHand = if (boardEmptied) config.removeAllAfterMisses else config.removeAfterMisses
             known.removeAll {
-                val limit = if (lastHandLook > it.seenAt || it.vanished) afterHand else config.removeAfterMissesNoHand
+                val partialLoss = config.auto3 && aligned && known.size >= config.maxDartsOnBoard &&
+                    !boardEmptied && lastHandLook <= it.seenAt
+                val limit = if (!partialLoss && (lastHandLook > it.seenAt || it.vanished)) afterHand else config.removeAfterMissesNoHand
                 (it.misses >= limit).also { gone -> if (gone && !it.ignored) removed++ }
             }
         }
+        if (removed > 0) history?.clear()
         for (candidate in arrived) {
+            history?.forget(candidate.board)
             if (darts >= config.maxDartsOnBoard) {
                 // Three darts are on the board, so a new one cannot be. A dart that is gone since a hand was about is either that
                 // dart moved (a hand nudged it) or one that was pulled out: the new dart takes its place, it is never refused.
@@ -586,6 +620,7 @@ class MlDartTracker(
 
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
+        history?.clear()
         if (outageSince == null) {
             outageSince = nowMillis
             outageLooks = looks

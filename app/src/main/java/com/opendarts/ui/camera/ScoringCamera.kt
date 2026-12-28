@@ -109,7 +109,7 @@ class ScoringCamera(
         accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
-    }
+    }.copy(auto3 = auto3)
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
