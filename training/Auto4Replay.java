@@ -1,5 +1,6 @@
 import com.opendarts.geometry.BoardGeometry;
 import com.opendarts.geometry.Point;
+import com.opendarts.vision.GrayFrame;
 import com.opendarts.ui.camera.ShaftContact;
 import com.opendarts.ui.camera.VideoArrival;
 import com.opendarts.vision.ml.*;
@@ -24,8 +25,61 @@ class Auto4Replay {
         return new FrameDetections(corners, tips, List.of(), true, List.of(), new ColorFrame(640,640,rgb), null);
     }
 
+    static void motion(DataInputStream input) throws IOException {
+        BoardFlow flow = null;
+        int reset;
+        while ((reset = input.read()) != -1) {
+            if (reset == 2) {
+                int side = input.readInt();
+                var frame = new ColorFrame(960, 720, input.readNBytes(960*720*3));
+                var net = new BoardNet() {
+                    public int getInputSize() { return side; }
+                    public float[] run(float[] pixels) {
+                        try {
+                            var buffer = ByteBuffer.allocate(pixels.length*4).order(ByteOrder.LITTLE_ENDIAN);
+                            buffer.asFloatBuffer().put(pixels);
+                            System.out.write(buffer.array());
+                            System.out.flush();
+                            var out = new float[side/4 * (side/4) * 3];
+                            ByteBuffer.wrap(input.readNBytes(out.length*4)).order(ByteOrder.LITTLE_ENDIAN)
+                                .asFloatBuffer().get(out);
+                            return out;
+                        } catch (IOException e) { throw new UncheckedIOException(e); }
+                    }
+                };
+                var look = BoardCalibrator.Companion.video(net).update(frame);
+                var line = new StringJoiner(" ");
+                if (look.getCorners() != null) {
+                    for (var p : look.getCorners()) {
+                        line.add(Double.toString(p.getX())).add(Double.toString(p.getY()));
+                    }
+                }
+                System.out.println(line);
+                continue;
+            }
+            var grey = new GrayFrame(480, 360, input.readNBytes(480*360));
+            if (reset != 0) {
+                var corners = new ArrayList<Point>();
+                for (int i=0; i<4; i++) corners.add(new Point(input.readDouble(), input.readDouble()));
+                flow = new BoardFlow(grey, corners);
+            }
+            var pose = flow.track(grey);
+            var line = new StringJoiner(" ");
+            if (pose != null) {
+                for (var p : pose.getCorners()) {
+                    line.add(Double.toString(p.getX())).add(Double.toString(p.getY()));
+                }
+            }
+            System.out.println(line);
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         var input = new DataInputStream(new BufferedInputStream(System.in));
+        if (args.length > 0 && args[0].equals("--motion")) {
+            motion(input);
+            return;
+        }
         int count;
         while ((count = input.read()) != -1) {
             var old = new ArrayList<RememberedDart>();
