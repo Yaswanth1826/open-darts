@@ -10,6 +10,7 @@ from contact_model import CELL_MM, ContactNet, GRID, decode, objective
 from contact_motion import BoardReference
 from sections import nominal_corners
 from train_contact import obscure
+from eval_contact_mask import obscure_contact, summarize
 
 
 class ContactTests(unittest.TestCase):
@@ -37,6 +38,24 @@ class ContactTests(unittest.TestCase):
         np.testing.assert_allclose(got[0].numpy(), tip, atol=1e-4)
         self.assertGreater(probability[0].item(), .99)
         self.assertLess(probability[1].item(), .01)
+
+    def test_mask_study_isolates_the_new_tip_and_counts_negative_pairs_once(self):
+        before = np.zeros((640, 640, 3), np.uint8)
+        after = np.full_like(before, 200)
+        masked = obscure_contact(before, after, (0, 0), 10)
+        self.assertTrue((masked[320, 320] == 0).all())
+        self.assertTrue((masked[320, 331] == 200).all())
+        self.assertTrue((after == 200).all())
+        old = [(0, 0)]
+        rows = [((0, -60), old, 0, [(.98, 1, 0), (.7, 0, -60)]),
+                ((0, -60), old, 5, [(.7, 0, 50)]),
+                ((0, -60), old, 10, [(.08, 0, -60)]),
+                (None, old, 0, [(.8, 2, 0)]), (None, old, 0, [(.1, 0, 50)])]
+        counts, errors, false, negatives = summarize(rows, .35)
+        self.assertEqual((counts[0]["correct"], counts[5]["wrong"], counts[10]["missed"]), (1, 1, 1))
+        self.assertEqual(errors[0], [0])
+        self.assertEqual((false, negatives), (0, 2))
+        self.assertEqual(summarize(rows, .08)[2], 1)
 
     def test_training_with_no_arrivals(self):
         torch.set_num_threads(2)

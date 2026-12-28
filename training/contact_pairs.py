@@ -49,6 +49,12 @@ def frame_key(name):
     return day, ((h * 60 + m) * 60 + s) * 1000 + ms
 
 
+def label_points(archive, name):
+    labels = archive.read(name.replace("images/", "labels/").replace(".jpg", ".txt")).splitlines()
+    return [tuple((float(v) - .5) / SCALE for v in line.split()[1:3])
+            for line in labels if line.startswith(b"0 ")]
+
+
 def pairs(archive, split):
     prefix = f"images/{split}/"
     files = sorted((n for n in archive.namelist() if n.startswith(prefix) and n.endswith("_flat0.jpg")),
@@ -56,9 +62,7 @@ def pairs(archive, split):
     previous = None
     for name in files:
         day, time = frame_key(name)
-        labels = archive.read(name.replace("images/", "labels/").replace(".jpg", ".txt")).splitlines()
-        points = [tuple((float(v) - .5) / SCALE for v in line.split()[1:3])
-                  for line in labels if line.startswith(b"0 ")]
+        points = label_points(archive, name)
         if previous is not None:
             date, start, ref, old = previous
             if date == day and 300 <= time - start <= 10000 and max(len(old), len(points)) <= 3:
