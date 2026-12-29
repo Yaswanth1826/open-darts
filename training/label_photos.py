@@ -157,7 +157,11 @@ class View:
         if p.reasons:
             lines.append("AUDIT: " + ", ".join(p.reasons))
         if fix:
-            lines.append("PLAYER FIX: camera said '%s', the player says '%s'. Orange ring = where the camera saw it, blue diamond = middle of the area the player named. The red circle starts at that diamond: right-click it and click the real tip instead." % (fix.get("was") or "nothing", fix.get("now") or "no dart"))
+            if (p.entry or {}).get("manual_contacts"):
+                lines.append("Player correction %s to %s. Blue is a region estimate. Mark each actual contact or skip." %
+                             (fix.get("was") or "nothing", fix.get("now") or "no dart"))
+            else:
+                lines.append("PLAYER FIX: camera said '%s', the player says '%s'. Orange ring = where the camera saw it, blue diamond = middle of the area the player named. The red circle starts at that diamond: right-click it and click the real tip instead." % (fix.get("was") or "nothing", fix.get("now") or "no dart"))
         for k, line in enumerate(lines):
             cv2.putText(canvas, line, (10, 24 + 24 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
             cv2.putText(canvas, line, (10, 24 + 24 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
