@@ -8,8 +8,9 @@ import cv2
 import numpy as np
 
 from audit_camera_side import horizontal_ratio
-from from_captures import load_meta
-from prepare_v4 import queue_item, save
+from eval_real import apply, to_mm_matrix
+from from_captures import closest_pair_mm, load_meta
+from prepare_v4 import lines, queue_item, save
 
 
 def side(corners):
@@ -28,6 +29,28 @@ def side(corners):
     return "middle"
 
 
+def review_reasons(row):
+    """Heuristics for human review, never corrections to the original labels."""
+    if row["state"] != "reviewed":
+        return ["invalid contact bounds"] if row["state"] == "invalid" else []
+    darts = row["darts"]
+    reasons = []
+    if len(darts) > 3:
+        reasons.append("more than three contacts")
+    contacts = apply(to_mm_matrix(row["corners"]), darts)
+    if len(contacts) and np.linalg.norm(contacts, axis=1).max() > 230:
+        reasons.append("check far mark beyond 230 mm")
+    gap = closest_pair_mm(row["corners"], darts)
+    if gap is not None and gap < 1.5:
+        reasons.append("contacts within 1.5 mm")
+    if row["note"].startswith("fix-"):
+        capture = load_meta(row["path"]) or {}
+        center = (capture.get("fix") or {}).get("nowPixel")
+        if center and any(np.linalg.norm(np.asarray(point) - center) < .01 for point in darts):
+            reasons.append("matches correction center exactly")
+    return reasons
+
+
 def audit(folder):
     def records(name):
         with (folder / name).open(encoding="utf-8") as file:
@@ -43,7 +66,15 @@ def audit(folder):
     counts, pending, recheck, priority = Counter(), Counter(), [], []
     for row in train:
         counts[side(row["corners"])] += 1
+    reserved, verify, sides = [], [], Counter()
     for row in rows:
+        if row["split"] == "reserve" and row["state"] in ("reviewed", "invalid"):
+            reasons = review_reasons(row)
+            if reasons:
+                verify.append(dict(path=row["path"], score=len(reasons), reasons=reasons, manual_contacts=True))
+            else:
+                reserved.append(row)
+                sides[side(row["corners"])] += 1
         if row["state"] == "review":
             meta = load_meta(row["path"]) or {}
             view = side(meta.get("corners"))
@@ -59,7 +90,13 @@ def audit(folder):
             recheck.append(dict(path=row["path"], score=1, reasons=[reason], manual_contacts=True))
     save(folder / "recheck.json", recheck)
     save(folder / "priority.json", sorted(priority, key=lambda x: -x["score"]))
-    summary = dict(reviewed_train=counts, review_camera_estimates=pending, recheck=len(recheck))
+    # This file is still reserved. A future split must consider entire games,
+    # including their video frames and adjacent captures.
+    lines(folder / "reserve_checked.jsonl", reserved)
+    save(folder / "reserve_recheck.json", verify)
+    summary = dict(reviewed_train=counts, review_camera_estimates=pending, recheck=len(recheck),
+                   reserve_checked=len(reserved), reserve_contacts=sum(len(row["darts"]) for row in reserved),
+                   reserve_views=sides, reserve_recheck=len(verify))
     save(folder / "audit.json", summary)
     return summary
 

@@ -61,6 +61,30 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit(folder)
 
+    def test_reserve_keeps_correction_centers_out_and_preserves_originals(self):
+        from audit_v4 import review_reasons
+        folder = self.photo.parent
+        self.labels.write_text(json.dumps(dict(self.meta, reviewed=True, darts=[[50, 20]])))
+        before = self.labels.read_bytes()
+        item = dict(photo_record(self.photo), source="Training-auto7", split="reserve")
+        self.assertIn("matches correction center exactly", review_reasons(item))
+        train = dict(item, pixels="legacy", split="train", source="TrainingV3")
+        clean = dict(item, pixels="new", darts=[[48, 23]])
+        (folder / "train.jsonl").write_text(json.dumps(train))
+        (folder / "photos.jsonl").write_text("\n".join(map(json.dumps, [train, item, clean])))
+        data = audit(folder)
+        self.assertEqual(1, data["reserve_checked"])
+        self.assertEqual(1, data["reserve_recheck"])
+        self.assertEqual(clean, json.loads((folder / "reserve_checked.jsonl").read_text()))
+        self.assertEqual(before, self.labels.read_bytes())
+
+    def test_far_or_repeated_contact_requires_review(self):
+        from audit_v4 import review_reasons
+        item = dict(self.meta, path=str(self.photo), state="reviewed", darts=[[0, 0], [0.1, 0.1]])
+        flags = review_reasons(item)
+        self.assertIn("check far mark beyond 230 mm", flags)
+        self.assertIn("contacts within 1.5 mm", flags)
+
     def test_invalid_point_and_skip(self):
         for state, fields in [("invalid", dict(darts=[[105, 23]])), ("skip", dict(skip=True))]:
             self.labels.write_text(json.dumps(dict(self.meta, reviewed=True, **fields)))
