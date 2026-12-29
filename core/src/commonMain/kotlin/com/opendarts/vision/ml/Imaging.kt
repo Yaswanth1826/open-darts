@@ -134,17 +134,27 @@ class ColorFrame(val width: Int, val height: Int, val rgb: ByteArray) {
  * the byte offset of its top-left source pixel and the blend weights in 1/256. A pixel that does not lie fully inside the frame has
  * index -1 and is sampled the slow way, so the edges behave exactly as in [ColorFrame.warp].
  */
-class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val srcHeight: Int) {
+class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val srcHeight: Int,
+              private val fast: Boolean = false) {
     val matrix: DoubleArray = outToFrame.matrix.copyOf()
     val index = IntArray(outSize * outSize)
     val wx = ByteArray(outSize * outSize)
     val wy = ByteArray(outSize * outSize)
 
-    init {
+    private val nodes = outSize / NODE_STEP + 2
+    private val nodeX = DoubleArray(nodes * nodes)
+    private val nodeY = DoubleArray(nodes * nodes)
+
+    init { project() }
+
+    /** The video detector exclusively owns this table. Keep its buffers through camera motion. */
+    internal fun rebuild(transform: Homography) {
+        transform.matrix.copyInto(matrix)
+        project()
+    }
+
+    private fun project() {
         val m = matrix
-        val nodes = outSize / NODE_STEP + 2
-        val nodeX = DoubleArray(nodes * nodes)
-        val nodeY = DoubleArray(nodes * nodes)
         var smooth = true
         var sign = 0.0
         for (ny in 0 until nodes) for (nx in 0 until nodes) {
@@ -155,6 +165,10 @@ class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val s
             sign = w
             nodeX[ny * nodes + nx] = (m[0] * x + m[1] * y + m[2]) / w - 0.5
             nodeY[ny * nodes + nx] = (m[3] * x + m[4] * y + m[5]) / w - 0.5
+        }
+        if (fast && smooth && nodeX.all { it in -16000.0..16000.0 } && nodeY.all { it in -16000.0..16000.0 }) {
+            scanLines()
+            return
         }
         var i = 0
         for (oy in 0 until outSize) {
@@ -186,6 +200,40 @@ class WarpMap(outToFrame: Homography, val outSize: Int, val srcWidth: Int, val s
                     wy[i] = ((sy - iy) * 256).toInt().coerceIn(0, 255).toByte()
                 } else index[i] = -1
                 i++
+            }
+        }
+    }
+
+    /** Interpolate the same eight-pixel cells using 16 fractional bits. Each
+     * span restarts at its true endpoint, so rounding cannot accumulate across the row. */
+    private fun scanLines() {
+        var i = 0
+        for (y in 0 until outSize) {
+            val row = (y / NODE_STEP) * nodes
+            val v = (y % NODE_STEP).toDouble() / NODE_STEP
+            var leftX = nodeX[row]*(1-v) + nodeX[row+nodes]*v
+            var leftY = nodeY[row]*(1-v) + nodeY[row+nodes]*v
+            for (x in 0 until outSize step NODE_STEP) {
+                val k = row + x / NODE_STEP + 1
+                val rightX = nodeX[k]*(1-v) + nodeX[k+nodes]*v
+                val rightY = nodeY[k]*(1-v) + nodeY[k+nodes]*v
+                var u = (leftX * 65536).toInt()
+                var w = (leftY * 65536).toInt()
+                val du = ((rightX-leftX) * (65536/NODE_STEP)).toInt()
+                val dw = ((rightY-leftY) * (65536/NODE_STEP)).toInt()
+                for (j in 0 until minOf(NODE_STEP, outSize-x)) {
+                    val ix = u shr 16
+                    val iy = w shr 16
+                    index[i] = if (ix >= 0 && iy >= 0 && ix+1 < srcWidth && iy+1 < srcHeight)
+                        (iy * srcWidth + ix) * 3 else -1
+                    wx[i] = (u shr 8).toByte()
+                    wy[i] = (w shr 8).toByte()
+                    u += du
+                    w += dw
+                    i++
+                }
+                leftX = rightX
+                leftY = rightY
             }
         }
     }

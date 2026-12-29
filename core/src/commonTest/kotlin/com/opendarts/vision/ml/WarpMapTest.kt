@@ -31,6 +31,24 @@ class WarpMapTest {
     }
 
     @Test
+    fun videoMapRebuildsInPlaceIncludingReflectionsAndPartialSpans() {
+        val f = frame()
+        val src = listOf(Point(0.0,0.0), Point(67.0,0.0), Point(67.0,67.0), Point(0.0,67.0))
+        val map = WarpMap(outToFrame, 67, f.width, f.height, fast = true)
+        val indices = map.index
+        for (transform in listOf(outToFrame, Homography.fromFourPoints(src,
+            listOf(Point(180.0,5.0), Point(-15.0,35.0), Point(-5.0,155.0), Point(220.0,110.0))))) {
+            map.rebuild(transform)
+            assertEquals(true, indices === map.index)
+            val actual = f.warp(map).rgb
+            val reference = f.warp(WarpMap(transform, 67, f.width, f.height)).rgb
+            assertEquals(true, actual.indices.all { i ->
+                kotlin.math.abs((actual[i].toInt() and 255) - (reference[i].toInt() and 255)) <= 2
+            })
+        }
+    }
+
+    @Test
     fun theOutputBufferIsReused() {
         val f = frame()
         val map = WarpMap(outToFrame, 64, f.width, f.height)

@@ -120,7 +120,9 @@ class ScoringCamera(
     private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null) }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
-    private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
+    private val detector2 = net?.let {
+        TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass).apply { videoWarp = auto5 }
+    }
     private var comparison = candidateNet?.let { DetectorComparison(it, trackerConfig, zoomPass, farPass) }
     private var sharedCorners: List<Point>? = null
     private val boardCalibrator = boardNet?.let { if (video != null) BoardCalibrator.video(it) else if (auto3) BoardCalibrator.fastLive(it) else if (autoSide) BoardCalibrator.live(it) else BoardCalibrator(it) }
@@ -488,7 +490,7 @@ class ScoringCamera(
             missedLooks = 0
             lastCapture = null
             sharedCorners = null
-            tracker.rescan()
+            if (auto5 && !rescan) tracker.interruptVideo() else tracker.rescan()
             detector2?.reset()
             boardCalibrator?.reset()
             jointCalibrator?.reset()
@@ -509,7 +511,7 @@ class ScoringCamera(
         arrival?.finish(now, sharedCorners != null && !tracker.handInWay && !tracker.cameraMoved &&
             tracker.state == TrackerState.READY && events.none { it is TrackerEvent.DartsRemoved },
             tracker.hasPendingDart, events.filterIsInstance<TrackerEvent.DartLanded>().map { it.board })
-        video?.urgent = arrival?.pending == true || tracker.wantsFreshLook || tracker.handInWay || tracker.state != TrackerState.READY
+        video?.urgent = tracker.checkingRemoval || arrival?.pending == true || tracker.wantsFreshLook || tracker.handInWay || tracker.state != TrackerState.READY
         // Serial in opt-in debug runs so both trackers see every frame selected by the analyzer.
         // Queue before the game events so a board clear closes the same visit for both.
         comparison?.let { other ->

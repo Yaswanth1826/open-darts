@@ -77,6 +77,7 @@ class TwoPassDetector(
 
     /** Borrowed RGB, valid only until the next detect. Never populated on cached looks. */
     data class FlatObservation(val image: ColorFrame, val matrix: DoubleArray, val mirrored: Boolean, val marks: List<Detection>)
+    var videoWarp = false
     var recordFlat = false
     var flatObservation: FlatObservation? = null
         private set
@@ -122,7 +123,7 @@ class TwoPassDetector(
         deferredZooms = emptyList()
         checkFarAgain = false
         farLooks = 0
-        warpMap = null
+        if (!videoWarp) warpMap = null
         warpFlat = null
         warpCorners = emptyList()
     }
@@ -260,7 +261,12 @@ class TwoPassDetector(
         }
         spent.mapsBuilt++
         warpFlat = flatToFrame
-        return WarpMap(flatToFrame, size, frame.width, frame.height).also { warpMap = it; warpCorners = corners }
+        if (videoWarp && old != null && old.srcWidth == frame.width && old.srcHeight == frame.height && old.outSize == size) {
+            old.rebuild(flatToFrame)
+            warpCorners = corners
+            return old
+        }
+        return WarpMap(flatToFrame, size, frame.width, frame.height, fast = videoWarp).also { warpMap = it; warpCorners = corners }
     }
 
     private fun flattened(
