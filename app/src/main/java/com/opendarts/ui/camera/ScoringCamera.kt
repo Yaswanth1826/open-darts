@@ -56,6 +56,7 @@ data class CameraStatus(
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
     val confirming: Boolean = false,
+    val needsClearHelp: Boolean = false,
     val warning: String? = null,
     /** Whether Auto reflected its latest board crop. Null outside calibrated Auto. */
     val reflected: Boolean? = null,
@@ -345,8 +346,12 @@ class ScoringCamera(
         capture.save(grey, label, mlTracker?.boardToPixel?.takeIf { mlActive } ?: fit, emptyList(), lastColor) { name -> main.post { onSaved(name) } }
     }
 
+    // A confirmed reset also invalidates scores already queued on the UI thread.
+    @Volatile private var clearGeneration = 0L
+
     /** The next calm frame is taken as the empty board. */
     fun boardIsEmpty() {
+        clearGeneration++
         if (auto5) trackerLog?.invoke("manual board clear at=${System.currentTimeMillis()}")
         remembered = emptyList()
         resetRequested.set(true)
@@ -495,6 +500,7 @@ class ScoringCamera(
         videoSample = if (rescan) sample?.copy(pose = null, onset = null) else sample
         val diagnostics = collector?.diagnostics?.takeIf { (auto3 || auto4 || auto5) && debuggable }
         detector2?.recordFlat = auto7 || (diagnostics != null && collecting)
+        val generation = clearGeneration
         if (clearMlBoard.getAndSet(false)) {
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)
@@ -555,7 +561,7 @@ class ScoringCamera(
                 events.filterIsInstance<TrackerEvent.DartLanded>().map { it.hit.toString() },
                 events.any { it is TrackerEvent.DartsRemoved }))
         }
-        remembered = tracker.remembered()
+        if (generation == clearGeneration) remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
@@ -600,6 +606,7 @@ class ScoringCamera(
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
             collected = collected, clipStatus = recorder?.status, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
+            needsClearHelp = tracker.needsClearHelp,
             auto3 = auto3,
             auto4 = auto4 && video != null,
             auto5 = auto5 && !auto6 && video != null,
@@ -610,7 +617,7 @@ class ScoringCamera(
         events.forEach { event ->
             if (collecting && !unsettled) collect(event, colour, tracker)
             main.post {
-                if (released) return@post
+                if (released || generation != clearGeneration) return@post
                 onEvent(event)
                 if (event is TrackerEvent.DartLanded) event.firstSeenMillis?.let { first ->
                     trackerLog?.invoke("score-delivered ${event.hit} firstSeenToCallbackMs=${System.currentTimeMillis() - first}")

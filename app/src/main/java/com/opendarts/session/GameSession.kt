@@ -643,12 +643,12 @@ class GameSession : ViewModel() {
     }
 
     /** A delayed confirmation must never close a newer visit or discard an intervening score. */
-    internal fun confirmBoardClear(expectedRevision: Int): Boolean {
+    internal fun confirmBoardClear(expectedRevision: Int, resetOnly: Boolean = false): Boolean {
         val g = game ?: return false
         if (revision != expectedRevision || bullOff != null || g.isFinished ||
-            g.currentPlayer.isBot || g.turnHits.isEmpty()) return false
+            g.currentPlayer.isBot || g.turnHits.isEmpty() != resetOnly) return false
         cameraDartsRemoved()
-        dartsPulled()
+        if (!resetOnly) dartsPulled()
         return true
     }
 

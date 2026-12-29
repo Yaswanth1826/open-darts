@@ -247,6 +247,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
 
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
+    val bull = session.bullOff
+    val resetOnly = game.turnHits.isEmpty()
+    val canClear = (status.auto5 || status.auto6 || status.auto7) && bull == null && !game.isFinished &&
+        !game.currentPlayer.isBot && (!resetOnly || status.darts > 0) && editing == null && !pulledWhileEditing
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
       Box(modifier) {
         CameraArea(
@@ -261,12 +265,14 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xB312161C)).padding(horizontal = 12.dp, vertical = 6.dp))
             }
+            if (canClear && status.needsClearHelp && !aligning) {
+                Button(onClick = { confirmClear = true }) { Text("Board empty?") }
+            }
             if (status.usingAi) CaptureMenu(camera)
             OverlayButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu", tint = Color.White) }
         }
       }
     }
-    val bull = session.bullOff
     LaunchedEffect(bull?.next, bull?.round, bull?.tosses?.size, session.bullOffWait) {
         if (bull != null && bull.next != null && bull.next == bull.bot && !session.bullOffWait) {
             kotlinx.coroutines.delay(1000)
@@ -299,9 +305,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     GameMenu(session, game, menu, onClose = { menu = false }, onExit = onExit) { dismiss ->
-        if ((status.auto5 || status.auto6 || status.auto7) && bull == null && !game.isFinished &&
-            !game.currentPlayer.isBot && game.turnHits.isNotEmpty() && editing == null && !pulledWhileEditing) {
-            MenuItem("Confirm clear board and end turn") { dismiss(); confirmClear = true }
+        if (canClear) {
+            MenuItem(if (resetOnly) "Confirm clear board and reset camera" else "Confirm clear board and end turn") { dismiss(); confirmClear = true }
         }
         MenuItem("Rescan board") { dismiss(); camera.findBoardAgain() }
         MenuItem("Board is clear \u2013 start now", enabled = status.phase == CameraPhase.TRACKING) { dismiss(); camera.startNow() }
@@ -337,22 +342,22 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
         MenuItem("Setup tips") { dismiss(); tips = true }
     }
-    if (confirmClear) {
+    if (confirmClear && canClear) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("End ${game.currentPlayer.name}'s turn?") },
-            text = { Text("Only confirm after removing all darts. Check the scores first. Unrecorded throws count as misses.") },
+            title = { Text(if (resetOnly) "Reset camera tracking?" else "End ${game.currentPlayer.name}'s turn?") },
+            text = { Text(if (resetOnly) "Remove all darts first. The same player keeps the turn." else "Only confirm after removing all darts. Check the scores first. Unrecorded throws count as misses.") },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmClear = false
-                    if (session.confirmBoardClear(visitRevision)) {
+                    if (session.confirmBoardClear(visitRevision, resetOnly)) {
                         markers.clear()
                         camera.boardIsEmpty()
                     }
-                }) { Text("Board clear, end turn") }
+                }) { Text(if (resetOnly) "Board clear, reset camera" else "Board clear, end turn") }
             },
         )
     }

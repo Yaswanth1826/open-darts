@@ -18,6 +18,20 @@ class GameSessionTest {
     private fun session() = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
 
     @Test
+    fun cameraOnlyResetCannotPassAnEmptyVisitOrEraseANewScore() {
+        val s = session()
+        val player = s.game!!.currentPlayer
+        val before = s.revision
+        assertTrue(s.confirmBoardClear(before, resetOnly = true))
+        assertEquals(player, s.game!!.currentPlayer)
+        assertTrue(s.game!!.turnHits.isEmpty())
+        s.throwDart(t20)
+        assertFalse(s.confirmBoardClear(before, resetOnly = true))
+        assertFalse(s.confirmBoardClear(s.revision, resetOnly = true))
+        assertEquals(listOf(t20), s.game!!.turnHits)
+    }
+
+    @Test
     fun explicitClearIsValidOnlyOnceForTheVisitOnScreen() {
         val s = session()
         assertFalse(s.confirmBoardClear(s.revision))
