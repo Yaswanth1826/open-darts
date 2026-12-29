@@ -1,20 +1,22 @@
 # Player handover and detection review, 29 December 2026
 
-**Decision.** Withdraw the archived Auto 7 trial from normal play. Keep Auto 2 as the rollback. For the next short check select Auto 5 in the verified-pull APK. Auto 5 had the shortest logged scoring delays of the three main runs and fewer visibly occupied clears. Auto 6 remains a candidate for missed darts. None is validated for release.
+Updated after manual labeling. See [the Personal RGB follow-up](personal_rgb_trial.md) for the latest APK and the corrected color-order results.
+
+**Original trial decision.** Withdraw the archived Auto 7 trial from normal play. Keep Auto 2 as the rollback. For the next short check select Auto 5 in the verified-pull APK. Auto 5 had the shortest logged scoring delays of the three main runs and fewer visibly occupied clears. Auto 6 remains a candidate for missed darts. None is validated for release.
 
 ## What went wrong
 
-The new batch contains 1,241 camera JPEGs, 290 lossless inference inputs, five phone logs and 136 sequence archives. I reviewed the 256 JPEGs tagged `empty` against the surrounding observations. Seventeen still showed at least one dart. A hand obscured the board in another 13. The remaining 226 appeared clear. These are visual classifications of the available photos. A photo can miss a hidden point and a callback can lack a saved photo.
+The new batch contains 1,241 camera JPEGs, 290 lossless inference inputs, five phone logs and 136 sequence archives. The user's manual labels identify 23 of the 256 JPEGs tagged as empty with at least one dart remaining. My initial count was 17. Five of the additional images also contained hands and I had counted one cropped rim dart as a clear. Eight more showed an obscured board. The remaining 225 appeared clear. Identical images with different camera tags were joined by decoded pixels.
 
 | Phone run | Photos tagged empty | Darts visible | Hand obscures view | Apparently clear |
 |---|---:|---:|---:|---:|
-| Auto 5 | 54 | 2 | 5 | 47 |
-| Auto 6 | 60 | 3 | 4 | 53 |
-| Auto 7 | 61 | 7 | 4 | 50 |
-| Collection without clips, mixed Auto 3 and 6 | 49 | 1 | 0 | 48 |
+| Auto 5 | 54 | 3 | 4 | 47 |
+| Auto 6 | 60 | 6 | 1 | 53 |
+| Auto 7 | 61 | 8 | 3 | 50 |
+| Collection without clips, mixed Auto 3 and 6 | 49 | 2 | 0 | 47 |
 | Collection with clips, Auto 6 | 32 | 4 | 0 | 28 |
 
-Auto 7 produced 64 removal callbacks. Of the seven visibly occupied snapshots, six coincide with immediate changes of player. The other callback was deferred during an edit. Six of the seven images were direct views and one was reflected. The defect occurs on both sides. The three callbacks without photos remain unclassified.
+Auto 7 produced 64 removal callbacks. Of eight occupied snapshots, seven coincide with immediate changes of player. The other callback was deferred during an edit. Seven of the images were direct views and one was reflected. The three callbacks without photos remain unclassified.
 
 | Local time | Recorded throws | Blank looks logged | Player change |
 |---|---:|---:|---|
@@ -24,6 +26,7 @@ Auto 7 produced 64 removal callbacks. Of the seven visibly occupied snapshots, s
 | 13:48:04 | 3 | 2 | 0 to 1 |
 | 13:48:55 | 1 | 0 | 0 to 1 |
 | 13:49:12 | 3 | 0 | Deferred |
+| 13:49:30 | 1 | 2 | 0 to 1, hand visible |
 | 13:53:08 | 1 | 0 | 1 to 0 |
 
 At 13:41:53 the tracker lost both known contacts on two views 392 ms apart. It cleared the visit even though three darts were visible. The same contacts appeared again about a second later. At 13:48:04 it dropped all three after two views 309 ms apart. At 13:48:55 and 13:53:08 it could both clear the visit and see another dart on the same look. Requiring three recorded scores before handover would still fail on some incidents and would strand genuine short visits.
@@ -65,7 +68,7 @@ The guard can still fail if the reference starts with a missed dart, the last da
 
 ## Evidence and limits
 
-* **Snapshot check.** Two of the 256 new images served as initial clear references. Two clear frames and one occupied frame had no usable earlier comparison. On the other 251, the visual check allowed 222 of 222 clear examples and blocked 16 of 16 occupied and 13 of 13 obscured examples, including all seven occupied Auto 7 cases. On older Auto 3 / 4 material it allowed 73 of 74 clear examples and blocked the four comparable occupied or obscured examples. The earlier Auto 3 clear at 23:08:12 was rejected. Development examples influenced the check and its thresholds.
+* **Snapshot check.** Two of the 256 new images served as initial clear references. Two clear frames and one occupied frame had no usable earlier comparison. On the other 251, the visual check allowed 221 of 221 clear examples and blocked 21 of 22 occupied and eight of eight obscured examples, including all eight occupied Auto 7 cases. At 14:08:36 the check incorrectly accepted an occupied board with most of the remaining dart beyond the top of the frame. On older Auto 3 / 4 material it allowed 73 of 74 clear examples and blocked the four comparable occupied or obscured examples. The earlier Auto 3 clear at 23:08:12 was rejected. Development examples influenced the check and its thresholds.
 * **Video check.** All 136 archives were valid Auto 6 captures from three camera sessions. The 2,553 stored frames reduced to 2,320 distinct session and frame pairs, with 502 distinct inference hints. There were 82 linked photos, 55 clips with tracking loss, 12 partial clips and 97 clips without a score hint. A scoreless clip may just show motion. One session used its 96-clip budget from 14:18:07 to 14:21:02 while photos continued through 14:26:05.
 * **Timing check.** Eighteen removal photos matched exact archived frames with a preceding inference view. Both images passed for all 15 comparable genuine pulls and both failed for the two occupied events at 14:19:38 and 14:26:49. The remaining clear at 14:26:37 followed a session restart without references. The 15 pairs were 197 to 690 ms apart, median 311 ms. These are historical frame intervals. The new APK has no measured phone latency yet.
 * **Method.** The Java bridge runs the production visual comparison. Snapshot replay uses manually selected references and rectified JPEGs. It resets after reviewed clear frames even if the check rejected them. A same-frame landing cannot supply the prior image. Clip pairs use half-resolution luma and recorded poses. This isolates the image comparison and omits the per-contact clipping test and live tracker scheduling. It cannot establish end-to-end handover success.
@@ -82,7 +85,7 @@ The local APK is `models/personal_v1_155565962/open-darts-verified-pull-debug.ap
 
 ## Dataset V4 and local tools
 
-The new V4 snapshot admits 1,205 photos for review, excluding 23 duplicates and 13 unsettled captures. The Auto 3, 4 and new folders together have 1,603 queued images. The wider queue has 2,456, with 1,147 estimated opposite views. The current 19,588 training images include just 229 with the corresponding left-side geometry estimate. This imbalance is a concrete reason to prioritize those labels.
+The original V4 snapshot before manual labeling admits 1,205 photos for review, excluding 23 duplicates and 13 unsettled captures. The Auto 3, 4 and new folders together have 1,603 queued images. The wider queue has 2,456, with 1,147 estimated opposite views. The current 19,588 training images include just 229 with the corresponding left-side geometry estimate. This imbalance is a concrete reason to prioritize those labels.
 
 Use the local launcher `models/visit_audit/label-auto.cmd` to open the Auto queue. It skips reviewed files and starts unreviewed contacts blank. Check the four corners and mark every actual board contact, including any visible in a photo called empty. Ignore correction centers and avoid guessing a hidden tip from a score. If the contact cannot be located reliably, use X to skip that image. Space saves a verified board, including a genuinely empty board. Keep all bursts from the same visit and their linked frames in one split. Reserve independent complete games before any retraining. The inspected examples belong to development.
 
