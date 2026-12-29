@@ -12,6 +12,17 @@ from audit_v4 import audit, side
 
 
 class CaptureTest(unittest.TestCase):
+    def test_batch_children_are_distinct_reserved_sources(self):
+        from prepare_v4 import sources, SPLITS
+        root = self.photo.parent
+        batch = root / "Training-auto-5-plus"
+        for path in (batch / "Training-auto7", batch / "Training-collection-v4-with-video",
+                     root / "Training-auto6", root / "To_Delete"):
+            path.mkdir(parents=True)
+        self.assertEqual(["Training-auto7", "Training-collection-v4-with-video", "Training-auto6"],
+                         [f.name for f in sources(root) if f.name not in SPLITS])
+
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

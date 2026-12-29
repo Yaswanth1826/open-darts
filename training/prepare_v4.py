@@ -110,9 +110,20 @@ def lines(path, rows):
             print(json.dumps(row, allow_nan=False), file=f)
 
 
+def sources(root):
+    # A phone batch can contain several modes, including a mixed-mode log.
+    # Preserve its subfolders as separate sources without counting the parent again.
+    folders = [root / name for name in SPLITS]
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        if NEW.fullmatch(folder.name):
+            folders.append(folder)
+        elif re.fullmatch(r"Training-auto-?\d+-plus", folder.name, re.I):
+            folders.extend(sorted(p for p in folder.iterdir() if p.is_dir() and p.name.lower().startswith("training-")))
+    return folders
+
+
 def build(root, out, models):
-    folders = [root / name for name in SPLITS] + sorted(
-        p for p in root.iterdir() if p.is_dir() and NEW.fullmatch(p.name))
+    folders = sources(root)
     cv2.setNumThreads(1)
     rows, counts = [], {}
     with ThreadPoolExecutor(6) as pool:
@@ -123,10 +134,11 @@ def build(root, out, models):
             print(folder, len(paths), flush=True)
             for start in range(0, len(paths), 128):
                 for row in pool.map(photo_record, paths[start:start + 128]):
-                    rows.append(dict(row, source=folder.name, split=SPLITS.get(folder.name, "reserve")))
+                    rows.append(dict(row, source=folder.relative_to(root).as_posix(), split=SPLITS.get(folder.name, "reserve")))
     classify(rows)
     for folder in folders:
-        counts[folder.name] = Counter(r["state"] for r in rows if r["source"] == folder.name)
+        name = folder.relative_to(root).as_posix()
+        counts[name] = Counter(r["state"] for r in rows if r["source"] == name)
     train = [r for r in rows if r["state"] == "reviewed" and r["split"] == "train"]
     queue = sorted((queue_item(r) for r in rows if r["state"] == "review"), key=lambda q: -q["score"])
     summary = dict(schema="open-darts-v4-index-1", sources=counts, photos=len(rows),
