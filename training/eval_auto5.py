@@ -1,4 +1,4 @@
-"""Auto 4 vs 5 or Auto 5 vs 6 on paired boards with fixed Personal outputs and repeated after-frames."""
+"""Compare successive modes from Auto 4 to Auto 7 on paired boards with fixed Personal outputs and repeated after-frames."""
 import argparse
 from collections import Counter
 import json
@@ -56,9 +56,11 @@ def run(args):
     results = []
     timing = {160: [], 640: []}
     runner = Path(__file__).with_name("Auto5Replay.java")
-    versions = (5, 6) if args.auto6 else (4, 5)
+    versions = (6, 7) if args.auto7 else (5, 6) if args.auto6 else (4, 5)
     command = [args.java, "-Xmx512m", "-cp", args.classpath, str(runner)]
-    if args.auto6:
+    if args.auto7:
+        command.append("--auto7")
+    elif args.auto6:
         command.append("--auto6")
     with subprocess.Popen(command,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc, args.out.open("w") as out:
@@ -85,6 +87,12 @@ def run(args):
             for mark in points:
                 proc.stdin.write(struct.pack(">ddf", *mark))
             proc.stdin.write(bytes([row["mirror"]]))
+            hints = [] if args.dropout or args.idle_shift else [
+                ((320-x if row["mirror"] else x-320)/SCALE, (320-y)/SCALE)
+                for x, y, score in row["marks"] if .12 <= score < .35]
+            proc.stdin.write(struct.pack(">i", len(hints)))
+            for hint in hints:
+                proc.stdin.write(struct.pack(">dd", *hint))
             if row["mirror"]:
                 before, after = before[:, ::-1], after[:, ::-1]
             proc.stdin.write(before.tobytes())
@@ -145,6 +153,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--java", default="java")
     parser.add_argument("--classpath", required=True)
+    parser.add_argument("--auto7", action="store_true", help="compare Auto 6 with Auto 7")
     parser.add_argument("--auto6", action="store_true", help="compare Auto 5 with Auto 6")
     parser.add_argument("--dropout", action="store_true", help="simulate Personal losing every new mark")
     parser.add_argument("--idle-shift", action="store_true", help="still boards with 2px residual shift and brighter exposure")

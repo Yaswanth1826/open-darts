@@ -18,7 +18,7 @@ def grey(rgb):
     return ((rgb.astype(np.int32) @ [299, 587, 114] + 500) // 1000).astype(np.uint8)
 
 
-def prepare(data, archive, out):
+def prepare(data, archive, out, mask_only=None):
     net = load_net(ASSETS / "dartnet_personal.tflite")
     out.mkdir(exist_ok=False)
     cv2.setNumThreads(1)
@@ -29,6 +29,8 @@ def prepare(data, archive, out):
 
         for split in ("val", "test"):
             for i, record in enumerate(json.loads((data / f"{split}.json").read_text())):
+                if mask_only and not record["target"]:
+                    continue
                 a, b = read(record["before"]), read(record["after"])
                 mirror = split == "test" and opposite(source, record["after"])
                 target = record["target"]
@@ -36,10 +38,13 @@ def prepare(data, archive, out):
                 variants = {"original": b}
                 if target:
                     xy = (np.array(target) - 320) / SCALE
-                    variants["masked"] = obscure_contact(a, b, xy, 10)
-                    pair = (before, grey(b))
-                    axis = shaft_direction(pair, np.asarray(target))
-                    variants["deeper"] = insert_deeper((a, b), target, axis, 10, grey=pair)
+                    if mask_only:
+                        variants = {f"mask{mask_only}": obscure_contact(a, b, xy, mask_only)}
+                    else:
+                        variants["masked"] = obscure_contact(a, b, xy, 10)
+                        pair = (before, grey(b))
+                        axis = shaft_direction(pair, np.asarray(target))
+                        variants["deeper"] = insert_deeper((a, b), target, axis, 10, grey=pair)
                 for variant, rgb in variants.items():
                     view = rgb[:, ::-1] if mirror else rgb
                     raw = predict(net, view)
@@ -58,5 +63,8 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--archive", type=Path, default=Path("training/my_photos_all.zip"))
+    parser.add_argument("--mask-only", type=int, help="only generate positive cases at this masking radius in pixels")
     args = parser.parse_args()
-    prepare(args.data, args.archive, args.out)
+    if args.mask_only is not None and args.mask_only <= 0:
+        parser.error("--mask-only needs a positive pixel radius")
+    prepare(args.data, args.archive, args.out, args.mask_only)

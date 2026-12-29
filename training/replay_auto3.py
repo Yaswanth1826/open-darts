@@ -1,4 +1,4 @@
-"""Compare Auto 3 through Auto 6 phone outputs with CPU inference on the original lossless inputs."""
+"""Compare Auto 3 through Auto 7 phone outputs with CPU inference on the original lossless inputs."""
 import argparse
 import base64
 import json
@@ -111,12 +111,12 @@ if __name__ == "__main__":
     parser.add_argument("--personal", type=Path, default=ASSETS / "dartnet_personal.tflite")
     parser.add_argument("--shaft", action="store_true", help="also replay temporal crops (requires torch)")
     args = parser.parse_args()
-    paths = sorted(args.folder.rglob("auto[3456]-*.png"))
+    paths = sorted(args.folder.rglob("auto[34567]-*.png"))
     if not paths:
-        parser.error("No Auto 3 to 6 PNG probes found")
+        parser.error("No Auto 3 to 7 PNG probes found")
     primary = load_net(args.personal)
     aux = load_net(ASSETS / "shaft_auto3.tflite") if args.shaft else None
     video = load_net(ASSETS / "shaft_auto4.tflite") if args.shaft and any(
-        p.name.startswith(("auto4-", "auto5-", "auto6-")) for p in paths) else None
+        p.name.startswith(("auto4-", "auto5-", "auto6-", "auto7-")) for p in paths) else None
     for path in paths:
         print(json.dumps(replay(path, primary, aux, video)))

@@ -57,6 +57,7 @@ class Auto5Replay {
     long now;
     MlDartTracker tracker;
     FrameDetections observation;
+    static List<Point> hints;
 
     String run(int version, boolean mirrored, List<RememberedDart> old, FrameDetections before, FrameDetections after) {
         boolean fusion = version >= 5;
@@ -65,7 +66,8 @@ class Auto5Replay {
             s -> { notes.add(s); return Unit.INSTANCE; },
             fusion ? c -> ShaftContact.INSTANCE.decode(c, network(c.getX(), c.getY(),160,c.getPair())) : null);
         video.setMotionSearch(version >= 6);
-        tracker = new MlDartTracker((f, hint) -> video.read(observation, tracker.remembered(), mirrored, now),
+        video.setTargeted(version >= 7);
+        tracker = new MlDartTracker((f, hint) -> video.read(observation, tracker.remembered(), mirrored, now, false, observation == after ? hints : List.of()),
             fusion ? MlTrackerConfig.Companion.getAUTO5() : MlTrackerConfig.Companion.getAUTO4());
         tracker.remember(old);
         tracker.setLog(s -> { if (s.startsWith("auto5") || Boolean.getBoolean("trace")) notes.add(s); return Unit.INSTANCE; });
@@ -85,7 +87,7 @@ class Auto5Replay {
                 e -> e instanceof TrackerEvent.DartsRemoved), tracker.getHasPendingDart(), landed);
             if (!scores.isEmpty()) break;
         }
-        if (Boolean.getBoolean("trace") && version == 6) System.err.println(notes);
+        if (Boolean.getBoolean("trace") && version >= 6) System.err.println(notes);
         var mode = notes.stream().anyMatch(s -> s.startsWith("auto5 corrected")) ? "corrected" :
             notes.stream().anyMatch(s -> s.startsWith("auto5 agreement")) ? "fast" :
             notes.stream().anyMatch(s -> s.contains("crop review")) ? "review" : "normal";
@@ -93,7 +95,7 @@ class Auto5Replay {
     }
 
     public static void main(String[] args) throws IOException {
-        int version = Arrays.asList(args).contains("--auto6") ? 6 : 5;
+        int version = Arrays.asList(args).contains("--auto7") ? 7 : Arrays.asList(args).contains("--auto6") ? 6 : 5;
         int count;
         while ((count = input.read()) != -1) {
             var old = new ArrayList<RememberedDart>();
@@ -106,6 +108,8 @@ class Auto5Replay {
                 strengths.add(input.readFloat());
             }
             boolean mirrored = input.readBoolean();
+            hints = new ArrayList<>();
+            for (int i=input.readInt(); i>0; i--) hints.add(new Point(input.readDouble(),input.readDouble()));
             var before = new FrameDetections(corners, old.stream().map(it -> pixel(it.getBoard())).toList(),
                 List.of(),true,List.of(),image(),null,null);
             var after = new FrameDetections(corners, marks, strengths,true,List.of(),image(),null,null);
