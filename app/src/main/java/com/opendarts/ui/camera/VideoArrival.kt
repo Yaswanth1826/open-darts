@@ -164,7 +164,8 @@ internal class VideoArrival(
         // A displacement of 12 mm along the shaft and 3 mm across it cannot
         // change a score more than 12.5 mm from a wire. Skip clear singles.
         val margin = BoardGeometry.wireMarginMm(raw)
-        if (score < .35f || hypot(raw.x, raw.y) > 182 || old.any { distance(raw, it) <= 20 } ||
+        val adjacent = old.any { distance(raw, it) <= 20 }
+        if (score < .35f || hypot(raw.x, raw.y) > 182 || (adjacent && (!motionSearch || score < .75f)) ||
             (score >= .75f && margin > 12.5) || !changed(if (motionSearch) 2600 else 1150)) return null
         val start = System.currentTimeMillis()
         val crop = ShaftContact.videoCrop(before, current, raw, cropValues)
@@ -178,15 +179,24 @@ internal class VideoArrival(
         val across = abs(dx*hit.axisY - dy*hit.axisX)
         val different = BoardGeometry.hitInPicture(raw) != BoardGeometry.hitInPicture(p)
         val clear = support >= 10 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
-            hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= 20 } && shaftChanges(hit).size >= 32
+            hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= (if (adjacent) 8 else 20) } &&
+            shaftChanges(hit).size >= 32
         val marginAtContact = BoardGeometry.wireMarginMm(p)
         // A near-wire correction outside Auto 5's gate needs agreement in
         // both orientations on each of the two fresh observations.
-        val corroborated = motionSearch && clear && different && support >= 12 &&
+        val corroborated = motionSearch && !adjacent && clear && different && support >= 12 &&
             along in 5.0..12.0 && across <= 2 && marginAtContact >= .25 &&
             (along < 6 || marginAtContact < 1) && agrees(crop, hit, 1.5)
         val advice = when {
             !clear -> null
+            // A second tip beside an existing dart can land inside the old
+            // change window. Require both the old mark and a distinct shaft.
+            adjacent && support >= 12 && hit.shaft >= 3 && !different && distance(raw, p) <= 3 ->
+                ContactAdvice(raw, raw, review = true, adjacent = true)
+            adjacent && support >= 12 && hit.shaft >= 3 && different && along in 6.0..12.0 &&
+                across <= 2 && marginAtContact >= 1 && agrees(crop, hit, 2.0) ->
+                ContactAdvice(raw, p, review = true, adjacent = true)
+            adjacent -> null
             corroborated -> ContactAdvice(raw, p, review = true)
             // Small offsets can be a wire or registration error. Require
             // roughly a barrel width of separation along the predicted axis.
@@ -216,14 +226,19 @@ internal class VideoArrival(
     private fun locate(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?, mirrored: Boolean): TemporalArrival? {
         val start = System.currentTimeMillis()
         val retry = first?.takeIf { now-it.firstSeen in 100..1200 }
-        val centre = retry?.board ?: locator.locate(before, current, mirrored)
+        val region = locator.locate(before, current, mirrored)
+        if (locator.broad || locator.residual < 8) return null
+        val centre = retry?.board ?: region
         if (centre != null) {
             val crop = ShaftContact.videoCrop(before, current, centre, cropValues)
             val hit = local(crop)
             if (hit != null) {
                 val p = hit.board
                 val support = hit.tip + hit.shaft
-                val eligible = support >= 9 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
+                // A disjoint flight can have a convincing local peak at the
+                // wrong end. In that case consult the entire board.
+                val facesCamera = if (mirrored) hit.axisX > .2 else hit.axisX < -.2
+                val eligible = (retry != null || locator.concentrated && facesCamera) && support >= 9 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
                     hypot(p.x, p.y) <= 170 && BoardGeometry.wireMarginMm(p) >= 2 &&
                     old.none { distance(p, it) <= 20 } && distance(centre, p) <= 44
                 val indices = if (eligible) shaftChanges(hit) else emptyList()
@@ -234,12 +249,10 @@ internal class VideoArrival(
                     signature = Signature(p, indices, ByteArray(indices.size) { current[indices[it]] })
                     return TemporalArrival(p, now)
                 }
-                // Little evidence in a well-centred patch. A full pass over
-                // the same background would waste an inference.
-                if (retry != null || support < 3 && distance(centre, p) < 20) return null
+                if (retry != null) return null
             }
         }
-        if (locator.broad || !changed()) return null
+        if (!changed()) return null
         return search(now, old, capture, null)
     }
 

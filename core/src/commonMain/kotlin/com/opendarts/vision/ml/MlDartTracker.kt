@@ -554,7 +554,8 @@ class MlDartTracker(
                 config.fusion && !config.accuracyFirst && aligned && found.fresh && steady && !moving && !holding &&
                     unmatched.size == 1 && unseen.isEmpty() && adoptNext == 0 &&
                     dist(it.personal, board) <= .25 && known.none { d ->
-                        dist(d.board, board) <= 20.0 || dist(d.board, it.contact) <= 20.0
+                        val clearance = if (it.adjacent) config.sameDartMm else 20.0
+                        dist(d.board, board) <= clearance || dist(d.board, it.contact) <= clearance
                     }
             }
             val isolated = history != null && aligned && steady && !moving && found.fresh &&
@@ -587,8 +588,10 @@ class MlDartTracker(
                 candidate.seen++
                 candidate.count(found.fresh)
                 candidate.best = best
+                val verifiedPair = advice?.adjacent == true && first?.adjacent == true &&
+                    candidate.correction != null && candidate.settled(2, 1.5)
                 val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
-                    else candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
+                    else verifiedPair || candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
                 if (!holding && (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate)))))
                     confirmed += candidate else next += candidate
             } else {
@@ -600,7 +603,8 @@ class MlDartTracker(
                 dart.review = advice?.takeIf { it.review }
                 val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
                 if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
-                if (dart.review == null && (fast || (!holding && recover(dart)) ||
+                val defer = dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact)
+                if (!defer && (fast || (!holding && recover(dart)) ||
                     (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))
                     confirmed += dart else next += dart
             }
@@ -719,7 +723,7 @@ class MlDartTracker(
             }
             val spread = candidate.spread()
             val original = candidate.board
-            val correction = candidate.correction?.takeIf { candidate.settled(2, 1.5) }
+            val correction = candidate.correction?.takeIf { candidate.settled(2, 1.5) && dist(it, original) > .01 }
             if (correction != null) {
                 log?.invoke("auto5 corrected ${BoardGeometry.hitInPicture(original)} to ${BoardGeometry.hitInPicture(correction)}")
                 candidate.board = correction

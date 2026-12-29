@@ -11,12 +11,18 @@ import kotlin.math.hypot
 internal class ImpactLocator {
     private val grid = BooleanArray(160 * 160)
     private val queue = IntArray(grid.size)
-    private val neighbours = intArrayOf(-1282, -1280, -1278, -2, 2, 1278, 1280, 1282)
+    private val neighbours = IntArray(25) { (it/5 - 2)*640 + it%5 - 2 }
+    var concentrated = false
+        private set
+    var residual = 0
+        private set
     var broad = false
         private set
 
     fun locate(before: ByteArray, after: ByteArray, reflected: Boolean): Point? {
         broad = false
+        concentrated = false
+        residual = 0
         grid.fill(false)
         var raw = 0
         var count = 0
@@ -36,12 +42,14 @@ internal class ImpactLocator {
                 val b = before[i+offset].toInt() and 255
                 lo = minOf(lo, b)
                 hi = maxOf(hi, b)
+                if (v <= hi + 34 && v >= lo - 34) break
             }
             if (v > hi + 34 || v < lo - 34) {
                 grid[y*160+x] = true
                 count++
             }
         }
+        residual = count
         if (count > 750) broad = true
         if (broad || count < 8) return null
 
@@ -80,6 +88,7 @@ internal class ImpactLocator {
             tipX = end*4 + 2
             tipY = sum*4/n + 2
         }
+        concentrated = largest*4 >= count*3
         if (largest < 8 || largest*3 < count) return null
         val scale = 640 * TwoPassDetector.FLAT_SCALE
         val target = Point((tipX-320)/scale, (320-tipY)/scale)
