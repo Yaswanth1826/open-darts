@@ -84,12 +84,12 @@ def replay(path, personal, shaft=None, video=None):
     if raw is not None:
         delta = np.abs(output - raw.reshape(output.shape))
         result.update(maxAbs=float(delta.max()), meanAbs=float(delta.mean()))
-    model = video if prior is not None else shaft
+    model = video if prior is not None and "origin" not in meta else shaft
     if model is not None and (prior is not None or "priorGrey" in meta):
         from shaft_detect import decode
         if prior is not None:
-            before = prior
-            x, y = 0, 0
+            x, y = meta.get("origin", (0, 0))
+            before = prior[y:y+160, x:x+160] if "origin" in meta else prior
         else:
             before = np.frombuffer(base64.b64decode(meta["priorGrey"]), np.uint8).reshape(160, 160)
             x, y = meta["origin"]
@@ -111,12 +111,12 @@ if __name__ == "__main__":
     parser.add_argument("--personal", type=Path, default=ASSETS / "dartnet_personal.tflite")
     parser.add_argument("--shaft", action="store_true", help="also replay temporal crops (requires torch)")
     args = parser.parse_args()
-    paths = sorted(args.folder.rglob("auto[34]-*.png"))
+    paths = sorted(args.folder.rglob("auto[345]-*.png"))
     if not paths:
-        parser.error("No Auto 3 or Auto 4 PNG probes found")
+        parser.error("No Auto 3, 4 or 5 PNG probes found")
     primary = load_net(args.personal)
     aux = load_net(ASSETS / "shaft_auto3.tflite") if args.shaft else None
     video = load_net(ASSETS / "shaft_auto4.tflite") if args.shaft and any(
-        p.name.startswith("auto4-") for p in paths) else None
+        p.name.startswith(("auto4-", "auto5-")) for p in paths) else None
     for path in paths:
         print(json.dumps(replay(path, primary, aux, video)))

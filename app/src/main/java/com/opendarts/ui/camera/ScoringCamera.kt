@@ -60,6 +60,7 @@ data class CameraStatus(
     val reflected: Boolean? = null,
     val auto3: Boolean = false,
     val auto4: Boolean = false,
+    val auto5: Boolean = false,
 )
 
 /**
@@ -103,6 +104,7 @@ class ScoringCamera(
     private val autoSide: Boolean = false,
     private val auto3: Boolean = false,
     private val auto4: Boolean = false,
+    private val auto5: Boolean = false,
     private val candidateNet: DartNet? = null,
     private val onComparison: (ComparisonLook?) -> Unit = {},
 ) {
@@ -111,11 +113,11 @@ class ScoringCamera(
         accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
-    }.copy(auto3 = auto3 || auto4, videoRecovery = auto4)
-    private val video = if (auto4 && boardNet != null && net != null) VideoLoop() else null
+    }.copy(auto3 = auto3 || auto4 || auto5, videoRecovery = auto4 || auto5, fusion = auto5)
+    private val video = if ((auto4 || auto5) && boardNet != null && net != null) VideoLoop(auto5) else null
     private var videoSample: VideoLoop.Sample? = null
     private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
-    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog) }
+    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null) }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let { TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass) }
@@ -467,7 +469,7 @@ class ScoringCamera(
         if (!rescan && (sample == null || trackerConfig.accuracyFirst) && now - lastLook < interval) return
         // All scoring state stays on one thread. Never use an old pose across a reset.
         videoSample = if (rescan) sample?.copy(pose = null, onset = null) else sample
-        val diagnostics = collector?.diagnostics?.takeIf { (auto3 || auto4) && debuggable }
+        val diagnostics = collector?.diagnostics?.takeIf { (auto3 || auto4 || auto5) && debuggable }
         detector2?.recordFlat = diagnostics != null && collecting
         if (clearMlBoard.getAndSet(false)) {
             diagnostics?.reset()
@@ -549,12 +551,13 @@ class ScoringCamera(
                 val target = if (probe == null) tracker.inspection else {
                     val decision = when {
                         events.any { it is TrackerEvent.DartLanded } -> "landed"
-                        arrival?.pending == true -> "pending"
+                        arrival?.pending == true || tracker.hasPendingDart -> "pending"
                         else -> "dropped"
                     }
-                    MlDartTracker.Inspection(probe.estimate.board, 0f, "shaft", decision)
+                    MlDartTracker.Inspection(probe.personal ?: probe.estimate.board, probe.confidence ?: 0f,
+                        if (probe.personal != null) "fusion" else "shaft", decision)
                 }
-                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe)
+                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe, auto5)
             }
         }
         val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
@@ -566,7 +569,8 @@ class ScoringCamera(
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
             collected = collected, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
             auto3 = auto3,
-            auto4 = video != null,
+            auto4 = auto4 && video != null,
+            auto5 = auto5 && video != null,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
                 boardCalibrator?.last?.state != BoardLook.State.HELD }))
         events.forEach { event ->

@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * thread (including the GPU delegates). Never retain a CameraX buffer or queue
  * stale RGB frames while the network is busy.
  */
-internal class VideoLoop {
+internal class VideoLoop(private val fast: Boolean = false) {
     data class Sample(
         val time: Long, val grey: GrayFrame, val pose: BoardFlow.Pose?,
         val onset: Long?, val sequence: Long, val trackMs: Long, val interrupted: Boolean,
@@ -39,7 +39,8 @@ internal class VideoLoop {
     }
 
     fun offer(camera: CameraFrame, now: Long, reset: Boolean, run: (Sample, ColorFrame) -> Unit) {
-        if (!reset && now - lastTick in 0..64) return
+        // Take the first available frame for a pending score or player change.
+        if (!reset && !(fast && urgent && !busy.get()) && now - lastTick in 0..64) return
         if (sequence > 0 && now - lastTick !in 0..500) interrupted = true
         lastTick = now
         val grey = camera.halfGray()

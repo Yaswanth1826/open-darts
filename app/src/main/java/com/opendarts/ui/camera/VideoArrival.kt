@@ -3,6 +3,7 @@ package com.opendarts.ui.camera
 import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Homography
 import com.opendarts.geometry.Point
+import com.opendarts.vision.ml.ContactAdvice
 import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.RememberedDart
 import com.opendarts.vision.ml.TemporalArrival
@@ -13,13 +14,16 @@ import kotlin.math.roundToInt
 
 /**
  * Search the whole aligned board when pixels change without a new Personal tip.
- * A new Personal mark always wins. Two independent frames must support the
+ * Auto 5 can review an isolated Personal mark with a local crop. Two independent frames must support the
  * same isolated contact against the same pre-impact image before proposing it.
  */
 internal class VideoArrival(
     private val infer: (ByteArray, ByteArray) -> ShaftContact.Estimate?,
     private val log: ((String) -> Unit)?,
+    private val cropNet: ((ShaftContact.Crop) -> ShaftContact.Estimate?)? = null,
 ) {
+    private val cropValues by lazy { FloatArray(160 * 160 * 2) }
+    private var cropFailed = false
     private val before = ByteArray(640*640)
     private val current = ByteArray(before.size)
     private var referenceTime: Long? = null
@@ -29,7 +33,8 @@ internal class VideoArrival(
     private var proposal: TemporalArrival? = null
     private var attempted: TemporalArrival? = null
     private var signature: Signature? = null
-    data class Probe(val before: ByteArray, val estimate: ShaftContact.Estimate, val eligible: Boolean)
+    data class Probe(val before: ByteArray, val estimate: ShaftContact.Estimate, val eligible: Boolean,
+        val origin: Pair<Int, Int>? = null, val personal: Point? = null, val confidence: Float? = null)
     var probe: Probe? = null
         private set
     private var disabled = false
@@ -85,15 +90,20 @@ internal class VideoArrival(
         val tips = found.darts.map { inverse.apply(it) }
         recovered.removeAll { sig -> known.none { !it.ignored && distance(it.board, sig.board) <= 8 } }
         val retained = recovered.filter { it.present(current) }.map { it.board }
-        val old = known.map { it.board }
-        val newMark = tips.any { tip -> old.none { distance(it, tip) <= 8 } }
-        val missing = known.any { dart -> !dart.ignored && (tips + retained).none { distance(dart.board, it) <= 8 } }
+        fun matches(dart: RememberedDart, tip: Point) =
+            distance(dart.board, tip) <= 8 || dart.personal?.let { distance(it, tip) <= 3 } == true
+        val old = known.map { it.board } + known.mapNotNull { it.personal }
+        val newMarks = tips.indices.filter { i -> known.none { matches(it, tips[i]) } }
+        val missing = known.any { dart -> !dart.ignored && (tips + retained).none { matches(dart, it) } }
         val previous = referenceCorners
         val comparable = previous != null && previous.indices.all { distance(previous[it], corners[it]) <= 5 }
         val at = referenceTime
-        val next = if (at != null && now-at in 65..2500 && comparable && !newMark && !missing &&
-            old.size < 3 && changed()) search(now, old, capture) else null
+        val ready = at != null && now-at in 65..2500 && comparable && !missing && known.size < 3
         val first = proposal
+        val next = if (ready && newMarks.isEmpty() && changed()) search(now, old, capture, first) else null
+        val index = newMarks.singleOrNull()
+        val advice = if (ready && index != null && cropNet != null && !cropFailed)
+            review(tips[index], found.strengthOf(index), old, capture) else null
         proposal = next
         if (first != null && next != null && now-first.firstSeen in 100..1200 &&
             distance(first.board, next.board) <= 2 &&
@@ -101,9 +111,9 @@ internal class VideoArrival(
             attempted = first
             proposal = null
         }
-        if (retained.isEmpty() && attempted == null) return found
+        if (retained.isEmpty() && attempted == null && advice == null) return found
         return FrameDetections(found.corners, found.darts, found.strengths, true,
-            found.heldDarts + retained.map { fit.apply(it) }, aligned, attempted)
+            found.heldDarts + retained.map { fit.apply(it) }, aligned, attempted, advice)
     }
 
     /** Called after the normal hand, motion, removal and capacity checks. */
@@ -134,10 +144,54 @@ internal class VideoArrival(
         return count >= 18
     }
 
-    private fun search(now: Long, old: List<Point>, capture: Boolean): TemporalArrival? {
+    private fun local(crop: ShaftContact.Crop): ShaftContact.Estimate? = try {
+        cropNet?.invoke(crop)
+    } catch (e: Exception) {
+        cropFailed = true
+        log?.invoke("auto5 crop disabled ${e.javaClass.simpleName}")
+        null
+    }
+
+    private fun review(raw: Point, score: Float, old: List<Point>, capture: Boolean): ContactAdvice? {
+        // A displacement of 12 mm along the shaft and 3 mm across it cannot
+        // change a score more than 12.5 mm from a wire. Skip clear singles.
+        val margin = BoardGeometry.wireMarginMm(raw)
+        if (score < .35f || hypot(raw.x, raw.y) > 182 || old.any { distance(raw, it) <= 20 } ||
+            (score >= .75f && margin > 12.5) || !changed()) return null
         val start = System.currentTimeMillis()
+        val crop = ShaftContact.videoCrop(before, current, raw, cropValues)
+        val hit = local(crop) ?: return null
+        val p = hit.board
+        val support = hit.tip + hit.shaft
+        // Axis coordinates are image pixels (y down), board coordinates have y up.
+        val dx = raw.x - p.x
+        val dy = p.y - raw.y
+        val along = dx*hit.axisX + dy*hit.axisY
+        val across = abs(dx*hit.axisY - dy*hit.axisX)
+        val different = BoardGeometry.hitInPicture(raw) != BoardGeometry.hitInPicture(p)
+        val clear = support >= 10 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
+            hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= 20 } && shaftChanges(hit).size >= 32
+        val advice = when {
+            !clear -> null
+            different && along in 5.0..12.0 && across <= 3 && BoardGeometry.wireMarginMm(p) >= 1.0 ->
+                ContactAdvice(raw, p, review = true)
+            !different && score in .55f..<.75f && support >= 12 && distance(raw, p) <= 2 &&
+                margin >= 3 && BoardGeometry.wireMarginMm(p) >= 3 -> ContactAdvice(raw, p, review = false)
+            else -> null
+        }
+        if (capture && (different || advice != null))
+            probe = Probe(before.copyOf(), hit, advice != null, crop.x to crop.y, raw, score)
+        val decision = if (advice == null) "retain" else if (different) "review" else "agree"
+        log?.invoke("auto5 crop $decision personal=${BoardGeometry.hitInPicture(raw)} shaft=${BoardGeometry.hitInPicture(p)} score=$score support=$support along=$along across=$across ms=${System.currentTimeMillis()-start}")
+        return advice
+    }
+
+    private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?): TemporalArrival? {
+        val start = System.currentTimeMillis()
+        val crop = if (cropNet != null && !cropFailed && first != null && now-first.firstSeen in 100..1200)
+            ShaftContact.videoCrop(before, current, first.board, cropValues) else null
         val estimate = try {
-            infer(before, current)
+            if (crop == null) infer(before, current) else local(crop)
         } catch (e: Exception) {
             disabled = true
             log?.invoke("auto4 shaft disabled ${e.javaClass.simpleName}")
@@ -155,7 +209,7 @@ internal class VideoArrival(
             old.none { distance(p, it) <= 20 }
         val indices = if (eligible) shaftChanges(estimate) else emptyList()
         val allow = indices.size >= 32
-        if (capture && support >= 8) probe = Probe(before.copyOf(), estimate, allow)
+        if (capture && support >= 8) probe = Probe(before.copyOf(), estimate, allow, crop?.let { it.x to it.y })
         signature = if (allow) Signature(p, indices, ByteArray(indices.size) { current[indices[it]] }) else null
         log?.invoke("auto4 shaft ${BoardGeometry.hitInPicture(p)} board=$p support=$support barrel=${estimate.shaft} eligible=$allow ms=$elapsed")
         return if (allow) TemporalArrival(p, now) else null

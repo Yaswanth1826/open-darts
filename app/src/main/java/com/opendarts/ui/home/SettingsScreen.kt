@@ -169,7 +169,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                         val modes = DetectionOptions.DetectorMode.entries
                         val (automatic, other) = modes.partition {
                             it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3 ||
-                                it == DetectionOptions.DetectorMode.AUTO4
+                                it == DetectionOptions.DetectorMode.AUTO4 || it == DetectionOptions.DetectorMode.AUTO5
                         }
                         for (row in listOf(automatic, other)) {
                             Segmented(row, detectorMode, { it.label }, {

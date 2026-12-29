@@ -103,6 +103,7 @@ data class MlTrackerConfig(
     /** Opt in only for the Auto 3 tracker. */
     val auto3: Boolean = false,
     val videoRecovery: Boolean = false,
+    val fusion: Boolean = false,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
@@ -121,7 +122,9 @@ data class MlTrackerConfig(
 }
 
 /** A dart the tracker knew about, kept so a new tracker (the screen was rebuilt, the phone turned) carries on where the old one stopped. */
-data class RememberedDart(val board: Point, val ignored: Boolean)
+data class RememberedDart(val board: Point, val ignored: Boolean, val personal: Point?) {
+    constructor(board: Point, ignored: Boolean) : this(board, ignored, null)
+}
 
 /**
  * Turns network detections into dart events. Every call to [process] is one "look" at the board: darts are
@@ -133,7 +136,7 @@ class MlDartTracker(
     private val config: MlTrackerConfig = MlTrackerConfig(),
 ) {
     /** An [ignored] mark is still matched, so it is not scored again, but it is not a dart: it takes no place of the three and is never reported. */
-    private class Known(var board: Point, var pixel: Point, var seenAt: Long, var misses: Int = 0, var ignored: Boolean = false, var rematched: Boolean = true, var vanished: Boolean = false) {
+    private class Known(var board: Point, var pixel: Point, var seenAt: Long, var misses: Int = 0, var ignored: Boolean = false, var rematched: Boolean = true, var vanished: Boolean = false, var personal: Point? = null) {
         /** The look where the dart became known. */
         val since: Long = seenAt
     }
@@ -148,6 +151,8 @@ class MlDartTracker(
         var usedRetry = false
         var ambiguous = false
         var simultaneous = false
+        var review: ContactAdvice? = null
+        var correction: Point? = null
         fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
         private val pixels = arrayListOf(pixel)
@@ -278,14 +283,14 @@ class MlDartTracker(
     val dartPixels: List<Point> get() = known.filter { !it.ignored }.map { boardToPixel?.apply(it.board) ?: it.pixel }
 
     /** Where the darts known now are, for [remember] on a later tracker. */
-    fun remembered(): List<RememberedDart> = known.map { RememberedDart(it.board, it.ignored) }
+    fun remembered(): List<RememberedDart> = known.map { RememberedDart(it.board, it.ignored, it.personal) }
 
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
         known.clear()
         history?.clear()
         candidates.clear()
-        darts.forEach { known += Known(it.board, Point(0.0, 0.0), looks, ignored = it.ignored) }
+        darts.forEach { known += Known(it.board, Point(0.0, 0.0), looks, ignored = it.ignored, personal = it.personal) }
         graceLooks = config.graceLooks
     }
 
@@ -398,7 +403,13 @@ class MlDartTracker(
         val unseen = ArrayList<Known>()
         // The closest pairs are matched first. Going dart by dart would let a dart take the reading of its neighbour a few mm away,
         // and when that first dart is pulled its mark would live on in the neighbour's reading while the neighbour itself was dropped.
-        val pairs = known.flatMap { dart -> unmatched.map { Triple(dart, it, dist(it.first, dart.board)) } }.filter { it.third <= config.sameDartMm }.sortedBy { it.third }
+        // A corrected contact and the visible barrel end are one physical dart.
+        // Match a repeat of that specific barrel without increasing the normal match radius.
+        val pairs = known.flatMap { dart -> unmatched.map {
+            val raw = dart.personal?.let { p -> dist(p, it.first) } ?: Double.MAX_VALUE
+            val distance = dist(it.first, dart.board)
+            Triple(dart, it, if (raw <= 3.0) minOf(distance, raw) else distance)
+        } }.filter { it.third <= config.sameDartMm }.sortedBy { it.third }
         val taken = HashSet<Known>()
         for ((dart, reading, _) in pairs) {
             if (dart in taken || reading !in unmatched) continue
@@ -432,6 +443,7 @@ class MlDartTracker(
             if (dist(near.first, dart.board) > config.driftMm) continue
             if (change?.around(near.second) == true) continue
             unmatched.remove(near)
+            dart.personal = null
             dart.board = near.first
             dart.pixel = near.second
             dart.misses = 0
@@ -515,6 +527,13 @@ class MlDartTracker(
                 if (config.auto3) log?.invoke("auto3 rejected close echo")
                 continue
             }
+            val advice = found.advice?.takeIf {
+                config.fusion && !config.accuracyFirst && aligned && found.fresh && steady && !moving && !holding &&
+                    unmatched.size == 1 && unseen.isEmpty() && adoptNext == 0 &&
+                    dist(it.personal, board) <= .25 && known.none { d ->
+                        dist(d.board, board) <= 20.0 || dist(d.board, it.contact) <= 20.0
+                    }
+            }
             val isolated = history != null && aligned && steady && !moving && found.fresh &&
                 hypot(board.x, board.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
                 known.none { dist(it.board, board) <= 20.0 } &&
@@ -532,6 +551,14 @@ class MlDartTracker(
                     candidate.retryLook = null
                     log?.invoke("recovered pending tip after one missing look")
                 }
+                val first = candidate.review
+                candidate.correction = null
+                if (first != null && advice?.review == true && nowMillis - candidate.lastCountMs in 100..1200 &&
+                    dist(first.personal, board) <= 3.0 && dist(first.contact, advice.contact) <= 2.0 &&
+                    BoardGeometry.hitInPicture(first.contact) == BoardGeometry.hitInPicture(advice.contact)) {
+                    candidate.correction = advice.contact
+                }
+                candidate.review = advice?.takeIf { it.review }
                 candidate.lastCountMs = nowMillis
                 candidate.see(board, pixel)
                 candidate.seen++
@@ -547,8 +574,12 @@ class MlDartTracker(
                 dart.simultaneous = config.auto3 && aligned && unmatched.any {
                     it.score > score && dist(it.first, board) <= 18.0
                 }
-                if ((!holding && recover(dart)) || (!config.accuracyFirst && config.confirmLooksWithChange <= 1 &&
-                    fresh(pixel) && stable(dart))) confirmed += dart else next += dart
+                dart.review = advice?.takeIf { it.review }
+                val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
+                if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
+                if (dart.review == null && (fast || (!holding && recover(dart)) ||
+                    (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))
+                    confirmed += dart else next += dart
             }
         }
         // A hand, a repeated frame or a queued zoom supplies no evidence either way.
@@ -608,6 +639,7 @@ class MlDartTracker(
                 unseen.remove(moved)
                 if (dist(moved.board, candidate.board) <= config.reanchorMm) {
                     events += TrackerEvent.DartMoved(moved.board, boardToPixel?.apply(moved.board) ?: moved.pixel, BoardGeometry.hitInPicture(candidate.board), candidate.board, candidate.pixel)
+                    moved.personal = null
                     moved.board = candidate.board
                     moved.pixel = candidate.pixel
                     moved.misses = 0
@@ -618,7 +650,14 @@ class MlDartTracker(
                 known.remove(moved)
                 if (darts > 0) events += TrackerEvent.DartsRemoved(darts)
             }
-            known += Known(candidate.board, candidate.pixel, looks)
+            val original = candidate.board
+            val correction = candidate.correction?.takeIf { candidate.settled(2, 1.5) }
+            if (correction != null) {
+                log?.invoke("auto5 corrected ${BoardGeometry.hitInPicture(original)} to ${BoardGeometry.hitInPicture(correction)}")
+                candidate.board = correction
+                candidate.pixel = fit.apply(correction)
+            }
+            known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)
             log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")

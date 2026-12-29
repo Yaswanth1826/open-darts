@@ -6,6 +6,9 @@ import com.opendarts.geometry.Point
 import kotlin.math.hypot
 import kotlin.time.TimeSource
 
+/** Board millimetres. A review needs a second matching pair before it can move a score. */
+data class ContactAdvice(val personal: Point, val contact: Point, val review: Boolean)
+
 /** Independent shaft evidence from two fresh, registered video frames. */
 data class TemporalArrival(val board: Point, val firstSeen: Long)
 
@@ -25,6 +28,7 @@ class FrameDetections(
     /** Auto only. Borrowed until the next detect call, for motion comparison in board coordinates. */
     val aligned: ColorFrame? = null,
     val temporal: TemporalArrival? = null,
+    val advice: ContactAdvice? = null,
 ) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
 

@@ -20,7 +20,7 @@ class DetectionOptionsTest {
         try {
             app.applicationInfo.flags = flags or ApplicationInfo.FLAG_DEBUGGABLE
             val packaged = TfliteDartNet.CANDIDATE in app.assets.list("").orEmpty()
-            for (mode in listOf(DetectorMode.AUTO4, DetectorMode.AUTO3, DetectorMode.AUTO, DetectorMode.COMPARE, DetectorMode.PERSONAL)) {
+            for (mode in listOf(DetectorMode.AUTO5, DetectorMode.AUTO4, DetectorMode.AUTO3, DetectorMode.AUTO, DetectorMode.COMPARE, DetectorMode.PERSONAL)) {
                 DetectionOptions.setDetectorMode(app, mode)
                 assertEquals(if (packaged) mode else DetectorMode.STANDARD, DetectionOptions.detectorMode(app))
             }

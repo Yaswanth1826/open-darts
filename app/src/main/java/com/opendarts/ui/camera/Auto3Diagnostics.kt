@@ -43,7 +43,7 @@ internal class Auto3Diagnostics(
     fun observe(
         detector: TwoPassDetector, target: MlDartTracker.Inspection?, pending: Boolean,
         now: Long, timing: String?, net: TfliteDartNet?,
-        video: Boolean = false, probe: VideoArrival.Probe? = null,
+        video: Boolean = false, probe: VideoArrival.Probe? = null, fusion: Boolean = false,
     ) {
         if (remaining <= 0) return
         val flat = detector.flatObservation ?: return
@@ -74,6 +74,9 @@ internal class Auto3Diagnostics(
                             .put("reason", target.reason).put("decision", target.decision)
                             .put("xy", JSONArray(listOf(target.board.x, target.board.y)))
                         if (probe != null) {
+                            probe.origin?.let { metadata.put("origin", JSONArray(listOf(it.first, it.second))) }
+                            probe.personal?.let { metadata.put("personal", BoardGeometry.hitInPicture(it).toString())
+                                .put("score", probe.confidence?.toDouble()) }
                             val hit = probe.estimate
                             metadata.put("shaftXY", JSONArray(listOf(hit.board.x, hit.board.y)))
                                 .put("tipSupport", hit.tip).put("shaftSupport", hit.shaft)
@@ -83,7 +86,7 @@ internal class Auto3Diagnostics(
                             metadata.put("score", target.score.toDouble())
                                 .put("personal", BoardGeometry.hitInPicture(target.board).toString())
                         }
-                        if (old != null && probe == null) {
+                        if (old != null && probe == null && !fusion) {
                             val crop = ShaftContact.crop(old, rgb, target.board, flat.mirrored)
                             val prior = ByteArray(160 * 160) { (crop.pair[2 * it] * 255).roundToInt().toByte() }
                             metadata.put("priorTime", beforeTime).put("origin", JSONArray(listOf(crop.x, crop.y)))
@@ -96,7 +99,7 @@ internal class Auto3Diagnostics(
                                 }
                             }.onFailure { metadata.put("shaftError", it.javaClass.simpleName) }
                         }
-                        val prefix = if (video) "auto4" else "auto3"
+                        val prefix = if (fusion) "auto5" else if (video) "auto4" else "auto3"
                         write("$prefix-$now.png", ProbePng.encode(rgb, metadata.toString(), raw, probe?.before))
                     } catch (e: Exception) {
                         Log.w("Auto3", "Could not save replay", e)

@@ -35,6 +35,20 @@ internal object ShaftContact {
         return Crop(x, y, pair)
     }
 
+    /** Crop from already unmirrored, aligned video luma, reusing the input array. */
+    fun videoCrop(before: ByteArray, after: ByteArray, target: Point, pair: FloatArray): Crop {
+        fun origin(p: Double) = (round((p - 80) / 8).toInt() * 8).coerceIn(0, 480)
+        val x = origin(320 + SCALE * target.x)
+        val y = origin(320 - SCALE * target.y)
+        var j = 0
+        for (row in y until y + 160) for (col in x until x + 160) {
+            val i = row * 640 + col
+            pair[j++] = (before[i].toInt() and 255) / 255f
+            pair[j++] = (after[i].toInt() and 255) / 255f
+        }
+        return Crop(x, y, pair)
+    }
+
     fun decode(crop: Crop, out: FloatArray) = decode(crop.x, crop.y, 40, out)
     fun fullBoard(out: FloatArray) = decode(0, 0, 160, out)
 
