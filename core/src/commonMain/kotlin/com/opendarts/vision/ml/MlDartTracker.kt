@@ -668,7 +668,13 @@ class MlDartTracker(
                     else -> Int.MAX_VALUE
                 }
                 cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
-                if (found.darts.isNotEmpty() && !cleared) vacantLooks = 0
+                // Keep two proven blanks while a single distant new mark waits
+                // for its second sighting. It cannot itself count as a blank.
+                val awaiting = interruptedWithDarts && counted.size >= 2 && vacantLooks >= 2 &&
+                    found.darts.size == 1 && arrived.isEmpty() && candidates.singleOrNull()?.let { c ->
+                        c.retryLook == null && counted.none { dist(it.board, c.board) <= config.driftMm }
+                    } == true
+                if (found.darts.isNotEmpty() && !cleared && !awaiting) vacantLooks = 0
             }
         }
         if (calmLooks >= config.calmLooksToRemove && graceLooks == 0) {

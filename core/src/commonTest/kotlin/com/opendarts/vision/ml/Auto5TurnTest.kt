@@ -14,10 +14,11 @@ class Auto5TurnTest {
     private inner class Visit {
         var marks = three
         var now = 0L
+        var strength = 1f
         var fresh = true
         var valid = true
         val tracker = MlDartTracker({ view, _ ->
-            if (valid) FrameDetections(corners, marks.map(::pixel), fresh = fresh, aligned = view)
+            if (valid) FrameDetections(corners, marks.map(::pixel), marks.map { strength }, fresh = fresh, aligned = view)
             else FrameDetections.NOTHING
         }, MlTrackerConfig.AUTO5)
         fun look(view: ColorFrame = frame): List<TrackerEvent> {
@@ -70,6 +71,23 @@ class Auto5TurnTest {
         val rgb = frame.rgb.copyOf()
         for (y in 230..256) rgb.fill(100, (y*640+306)*3, (y*640+334)*3)
         val events = v.look(ColorFrame(640,640,rgb))
+        assertEquals(2, events.size)
+        assertEquals(0, assertIs<TrackerEvent.DartsRemoved>(events[0]).remaining)
+        assertEquals("S20", assertIs<TrackerEvent.DartLanded>(events[1]).hit.toString())
+    }
+
+    @Test fun pendingFirstDartOfNextVisitPreservesTwoBlanksUntilConfirmed() {
+        val v = Visit()
+        v.tracker.interruptVideo()
+        v.marks = emptyList()
+        repeat(2) { assertTrue(v.look().isEmpty()) }
+        v.marks = listOf(Point(0.0, 55.0))
+        v.strength = .65f
+        val rgb = frame.rgb.copyOf()
+        for (y in 230..256) rgb.fill(100, (y*640+306)*3, (y*640+334)*3)
+        val view = ColorFrame(640, 640, rgb)
+        assertTrue(v.look(view).isEmpty())
+        val events = v.look(view)
         assertEquals(2, events.size)
         assertEquals(0, assertIs<TrackerEvent.DartsRemoved>(events[0]).remaining)
         assertEquals("S20", assertIs<TrackerEvent.DartLanded>(events[1]).hit.toString())

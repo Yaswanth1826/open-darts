@@ -156,7 +156,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                     }
                     is TrackerEvent.DartsRemoved -> {
                         while (markers.size > event.remaining && markers.isNotEmpty()) markers.removeAt(markers.lastIndex)
-                        if (event.remaining == 0) { session.cameraDartsRemoved(); if (editing != null) pulledWhileEditing = true else session.dartsPulled() }
+                        if (event.remaining == 0) {
+                            val before = session.game?.currentPlayerIndex
+                            val hits = session.game?.turnHits?.size
+                            session.cameraDartsRemoved()
+                            if (editing != null) pulledWhileEditing = true else session.dartsPulled()
+                            if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=$pulledWhileEditing")
+                        }
                     }
                 }
             },
