@@ -27,7 +27,7 @@ def compare(row, output):
     }
     source = quote(Path(os.path.relpath(path, output.parent)).as_posix())
     return dict(src=source, mode=path.stem.split("-")[0], name=path.name, time=row["time"],
-                mirrored=row.get("mirrored"), phone=phone, cpu=cpu, flags=flags)
+                mirrored=row.get("mirrored"), phone=phone, cpu=cpu, flags=flags, manual=row.get("manual"))
 
 
 def build(records, output, focus=None):
