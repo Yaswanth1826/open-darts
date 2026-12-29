@@ -62,6 +62,7 @@ data class CameraStatus(
     val auto4: Boolean = false,
     val auto5: Boolean = false,
     val auto6: Boolean = false,
+    val auto7: Boolean = false,
 )
 
 /**
@@ -107,6 +108,7 @@ class ScoringCamera(
     private val auto4: Boolean = false,
     private val auto5: Boolean = false,
     private val auto6: Boolean = false,
+    private val auto7: Boolean = false,
     private val candidateNet: DartNet? = null,
     private val onComparison: (ComparisonLook?) -> Unit = {},
 ) {
@@ -116,10 +118,15 @@ class ScoringCamera(
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
     }.copy(auto3 = auto3 || auto4 || auto5, videoRecovery = auto4 || auto5, fusion = auto5)
-    private val video = if ((auto4 || auto5) && boardNet != null && net != null) VideoLoop(auto5) else null
+    private val video = if ((auto4 || auto5) && boardNet != null && net != null) VideoLoop(auto5, cacheReference = auto7) else null
     private var videoSample: VideoLoop.Sample? = null
     private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
-    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null).apply { motionSearch = auto6 } }
+    private val arrival = shaft?.let {
+        VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null).apply {
+            motionSearch = auto6
+            targeted = auto7
+        }
+    }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let {
@@ -155,7 +162,8 @@ class ScoringCamera(
             sharedCorners = corners
             val sample = videoSample
             if (sample != null && arrival != null) {
-                arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time, detector2.recordFlat)
+                arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time,
+                    collecting && detector2.recordFlat, arrival.weakHints(detector2.flatObservation))
             } else if (autoSide || corners == null) found else found.withCorners(corners)
         }, trackerConfig)
         else -> null
@@ -474,7 +482,7 @@ class ScoringCamera(
         // All scoring state stays on one thread. Never use an old pose across a reset.
         videoSample = if (rescan) sample?.copy(pose = null, onset = null) else sample
         val diagnostics = collector?.diagnostics?.takeIf { (auto3 || auto4 || auto5) && debuggable }
-        detector2?.recordFlat = diagnostics != null && collecting
+        detector2?.recordFlat = auto7 || (diagnostics != null && collecting)
         if (clearMlBoard.getAndSet(false)) {
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)
@@ -561,7 +569,7 @@ class ScoringCamera(
                     MlDartTracker.Inspection(probe.personal ?: probe.estimate.board, probe.confidence ?: 0f,
                         if (probe.personal != null) "fusion" else "shaft", decision)
                 }
-                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe, auto5, auto6)
+                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe, auto5, auto6, auto7)
             }
         }
         val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
@@ -575,7 +583,8 @@ class ScoringCamera(
             auto3 = auto3,
             auto4 = auto4 && video != null,
             auto5 = auto5 && !auto6 && video != null,
-            auto6 = auto6 && video != null,
+            auto6 = auto6 && !auto7 && video != null,
+            auto7 = auto7 && video != null,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
                 boardCalibrator?.last?.state != BoardLook.State.HELD }))
         events.forEach { event ->

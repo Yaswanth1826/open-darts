@@ -171,7 +171,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                         val (automatic, other) = modes.partition {
                             it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3 ||
                                 it == DetectionOptions.DetectorMode.AUTO4 || it == DetectionOptions.DetectorMode.AUTO5 ||
-                                it == DetectionOptions.DetectorMode.AUTO6
+                                it == DetectionOptions.DetectorMode.AUTO6 || it == DetectionOptions.DetectorMode.AUTO7
                         }
                         for (row in automatic.chunked(3) + listOf(other)) {
                             Segmented(row, detectorMode, { it.label }, {
@@ -191,7 +191,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                 PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
                 PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
                 PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }
-                if (gpu && detectorMode in listOf(DetectionOptions.DetectorMode.AUTO5, DetectionOptions.DetectorMode.AUTO6)) {
+                if (gpu && detectorMode in listOf(DetectionOptions.DetectorMode.AUTO5, DetectionOptions.DetectorMode.AUTO6, DetectionOptions.DetectorMode.AUTO7)) {
                     PassSwitch("Higher GPU precision", "Request higher precision for Personal. This can take longer. Applies from the next camera game.", preciseGpu) {
                         preciseGpu = it
                         DetectionOptions.setPreciseGpu(context, it)

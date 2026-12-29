@@ -43,7 +43,7 @@ internal class Auto3Diagnostics(
     fun observe(
         detector: TwoPassDetector, target: MlDartTracker.Inspection?, pending: Boolean,
         now: Long, timing: String?, net: TfliteDartNet?,
-        video: Boolean = false, probe: VideoArrival.Probe? = null, fusion: Boolean = false, motionSearch: Boolean = false,
+        video: Boolean = false, probe: VideoArrival.Probe? = null, fusion: Boolean = false, motionSearch: Boolean = false, targeted: Boolean = false,
     ) {
         if (remaining <= 0) return
         val flat = detector.flatObservation ?: return
@@ -99,7 +99,7 @@ internal class Auto3Diagnostics(
                                 }
                             }.onFailure { metadata.put("shaftError", it.javaClass.simpleName) }
                         }
-                        val prefix = if (motionSearch) "auto6" else if (fusion) "auto5" else if (video) "auto4" else "auto3"
+                        val prefix = if (targeted) "auto7" else if (motionSearch) "auto6" else if (fusion) "auto5" else if (video) "auto4" else "auto3"
                         write("$prefix-$now.png", ProbePng.encode(rgb, metadata.toString(), raw, probe?.before))
                     } catch (e: Exception) {
                         Log.w("Auto3", "Could not save replay", e)

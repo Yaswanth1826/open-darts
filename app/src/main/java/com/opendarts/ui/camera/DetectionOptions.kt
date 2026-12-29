@@ -42,6 +42,7 @@ object DetectionOptions {
         AUTO4("Auto 4", "Experimental video tracking with independent shaft detection. Use GPU and leave extra passes off."),
         AUTO5("Auto 5", "Video tracking with Personal and shaft scoring. Leave extra passes off for faster scoring."),
         AUTO6("Auto 6", "Search for unseen darts using local motion and both views of the shaft. Leave extra passes off."),
+        AUTO7("Auto 7", "Recheck faint contacts with local motion and a second shaft view. Keep extra passes off."),
         COMPARE("Compare", "Run both on the same frames. Standard scores. Check Camera report after a visit. Running both slows the camera."),
     }
 
