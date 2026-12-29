@@ -8,6 +8,7 @@ import numpy as np
 
 from prepare_v4 import classify, photo_record, queue_item
 from label_photos import Photo
+from audit_v4 import audit, side
 
 
 class CaptureTest(unittest.TestCase):
@@ -35,6 +36,19 @@ class CaptureTest(unittest.TestCase):
         self.meta["note"] += "-unsettled"
         self.write()
         self.assertEqual("unsettled", photo_record(self.photo)["state"])
+
+    def test_audit_guards_training_membership(self):
+        self.labels.write_text(json.dumps(dict(self.meta, reviewed=True)))
+        item = dict(photo_record(self.photo), source="TrainingV3", split="train")
+        self.assertEqual("middle", side(item["corners"]))
+        folder = self.photo.parent
+        for name in ("photos.jsonl", "train.jsonl"):
+            (folder / name).write_text(json.dumps(item))
+        self.assertEqual({"middle": 1}, audit(folder)["reviewed_train"])
+        with (folder / "photos.jsonl").open("a") as out:
+            out.write("\n" + json.dumps(dict(item, split="legacy_val")))
+        with self.assertRaises(ValueError):
+            audit(folder)
 
     def test_invalid_point_and_skip(self):
         for state, fields in [("invalid", dict(darts=[[105, 23]])), ("skip", dict(skip=True))]:
