@@ -347,6 +347,8 @@ class ScoringCamera(
 
     /** The next calm frame is taken as the empty board. */
     fun boardIsEmpty() {
+        if (auto5) trackerLog?.invoke("manual board clear at=${System.currentTimeMillis()}")
+        remembered = emptyList()
         resetRequested.set(true)
         clearMlBoard.set(true)
     }

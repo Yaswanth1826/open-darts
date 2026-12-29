@@ -108,6 +108,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var saved by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
+    val visitRevision = session.revision
+    var confirmClear by remember(visitRevision) { mutableStateOf(false) }
     // The darts came out of the board while a dart was being edited: the turn is passed once the editor is closed, not under the player's hands.
     var pulledWhileEditing by remember { mutableStateOf(false) }
     val showBoard = outline ?: !status.usingAi
@@ -295,6 +297,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     GameMenu(session, game, menu, onClose = { menu = false }, onExit = onExit) { dismiss ->
+        if ((status.auto5 || status.auto6 || status.auto7) && bull == null && !game.isFinished &&
+            !game.currentPlayer.isBot && game.turnHits.isNotEmpty() && editing == null && !pulledWhileEditing) {
+            MenuItem("Confirm clear board and end turn") { dismiss(); confirmClear = true }
+        }
         MenuItem("Rescan board") { dismiss(); camera.findBoardAgain() }
         MenuItem("Board is clear \u2013 start now", enabled = status.phase == CameraPhase.TRACKING) { dismiss(); camera.startNow() }
         MenuItem("Align board by hand") { dismiss(); aligning = true }
@@ -328,6 +334,25 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             }
         }
         MenuItem("Setup tips") { dismiss(); tips = true }
+    }
+    if (confirmClear) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("End ${game.currentPlayer.name}'s turn?") },
+            text = { Text("Only confirm after removing all darts. Check the scores first. Unrecorded throws count as misses.") },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmClear = false
+                    if (session.confirmBoardClear(visitRevision)) {
+                        markers.clear()
+                        camera.boardIsEmpty()
+                    }
+                }) { Text("Board clear, end turn") }
+            },
+        )
     }
     if (tips) SetupTipsDialog { tips = false; CameraGuide.markSeen(context) }
     LaunchedEffect(editing, pulledWhileEditing) {

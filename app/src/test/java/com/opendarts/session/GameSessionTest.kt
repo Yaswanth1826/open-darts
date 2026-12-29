@@ -18,6 +18,35 @@ class GameSessionTest {
     private fun session() = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
 
     @Test
+    fun explicitClearIsValidOnlyOnceForTheVisitOnScreen() {
+        val s = session()
+        assertFalse(s.confirmBoardClear(s.revision))
+        s.throwDart(t20, fromCamera = true, spot = spotA)
+        val beforeNewScore = s.revision
+        s.throwDart(s5, fromCamera = true, spot = spotB)
+        assertFalse(s.confirmBoardClear(beforeNewScore))
+        assertEquals(listOf(t20, s5), s.game!!.turnHits)
+        val revision = s.revision
+        assertTrue(s.confirmBoardClear(revision))
+        assertTrue(s.game!!.turnHits.isEmpty())
+        assertFalse(s.confirmBoardClear(revision))
+        s.throwDart(t20)
+        assertFalse(s.confirmBoardClear(revision))
+        assertEquals(listOf(t20), s.game!!.turnHits)
+    }
+
+    @Test
+    fun automaticPullDuringConfirmationCannotEndTheNextVisit() {
+        val s = session()
+        s.throwDart(t20)
+        val revision = s.revision
+        s.dartsPulled()
+        s.throwDart(s5)
+        assertFalse(s.confirmBoardClear(revision))
+        assertEquals(listOf(s5), s.game!!.turnHits)
+    }
+
+    @Test
     fun deletingACameraDartTellsTheCameraToForgetItButAKeyedInDartHasNothingToForget() {
         val s = session()
         val forgotten = ArrayList<Point>()

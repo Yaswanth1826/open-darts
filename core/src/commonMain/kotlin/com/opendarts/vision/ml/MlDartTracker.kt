@@ -224,6 +224,7 @@ class MlDartTracker(
      * Forget tentative scores, retain the last stable picture and hand evidence.
      * A real pose shift will invalidate the raw reference in process(). */
     fun interruptVideo() {
+        if (proof != null) vacantLooks = 0
         candidates.clear()
         history?.clear()
         if (darts > 0) interruptedWithDarts = true
@@ -675,7 +676,6 @@ class MlDartTracker(
                 }
                 vacantLooks++
                 cleared = vacantLooks >= 2 && nowMillis - vacantSince in 100..2500
-                if (cleared) proof.cleared()
             } else {
                 vacantLooks = 0
             }
@@ -731,6 +731,8 @@ class MlDartTracker(
         }
         if (removed > 0) history?.clear()
         if ((config.fusion || proof != null) && removed > 0 && darts == 0) {
+            // Only rotate images once removal actually commits (including the calm-look gate).
+            if (cleared) proof?.cleared()
             // GameSession must receive the empty board before the new player's throw.
             events += TrackerEvent.DartsRemoved(0)
             log?.invoke("auto5 visit cleared at=$nowMillis blanks=$vacantLooks elapsedMs=${if (vacantLooks > 0) nowMillis-vacantSince else -1}")

@@ -114,6 +114,15 @@ class VerifiedPullTest {
         assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
     }
 
+    @Test fun reacquiringVideoBetweenTwoClearLooksRequiresFreshConfirmation() {
+        val v = Visit()
+        val empty = picture(emptyList())
+        assertTrue(v.look(empty).isEmpty())
+        v.tracker.interruptVideo()
+        assertTrue(v.look(empty).isEmpty())
+        assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+    }
+
     @Test fun oneRetainedDartBlocksEvenAfterARealPullOfTheOtherTwo() {
         val v = Visit()
         v.tracker.markBoardEmpty()
