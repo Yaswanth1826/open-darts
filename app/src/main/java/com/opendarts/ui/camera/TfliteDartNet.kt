@@ -9,6 +9,7 @@ import org.tensorflow.lite.Delegate
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
 import org.tensorflow.lite.gpu.GpuDelegate
+import org.tensorflow.lite.gpu.GpuDelegateFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -17,14 +18,14 @@ import java.nio.ByteOrder
  * (see the `training` folder); without it the app falls back to the classic detection.
  * The standard and personal exports both accept and return float tensors. Their output layouts may differ.
  */
-class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean, private val threads: Int) : DartNet, AutoCloseable {
+class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean, private val threads: Int, private val precise: Boolean) : DartNet, AutoCloseable {
     private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
     private var gpu: Delegate? = null
     private var gpuTried = false
 
     /** What the network is really running on, for the test log: the GPU may have been asked for and refused. */
     val backend: String get() = when {
-        gpu != null -> "gpu"
+        gpu != null -> if (precise) "gpu-precise" else "gpu"
         wantGpu && gpuTried -> "cpu$threads(gpu refused)"
         wantGpu -> "cpu$threads(gpu pending)"
         else -> "cpu$threads"
@@ -80,7 +81,8 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     private fun tryGpu() {
         gpuTried = true
         if (!CompatibilityList().use { it.isDelegateSupportedOnThisDevice }) return
-        val delegate = GpuDelegate()
+        val delegate = if (precise) GpuDelegate(GpuDelegateFactory.Options().setPrecisionLossAllowed(false))
+            else GpuDelegate()
         try {
             val onGpu = Interpreter(model, Interpreter.Options().addDelegate(delegate))
             onGpu.run(input, output)
@@ -146,10 +148,10 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         }
 
         /** The loaded model, or null when the model file is not in the app or cannot be loaded. */
-        fun loadOrNull(context: Context, asset: String = ASSET): TfliteDartNet? = runCatching {
+        fun loadOrNull(context: Context, asset: String = ASSET, precise: Boolean = false): TfliteDartNet? = runCatching {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
-            TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context))
+            TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context), precise)
         }.getOrNull()
     }
 }

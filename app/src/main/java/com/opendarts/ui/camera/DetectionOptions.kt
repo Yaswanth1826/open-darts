@@ -26,6 +26,10 @@ object DetectionOptions {
             context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("accuracy_first_tracker", false)
     fun setAccuracyFirstTracker(context: Context, on: Boolean) = set(context, "accuracy_first_tracker", on)
 
+    fun preciseGpu(context: Context) =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("precise_gpu", false)
+    fun setPreciseGpu(context: Context, on: Boolean) = set(context, "precise_gpu", on)
+
     fun candidatePresent(context: Context) =
         (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
             TfliteDartNet.CANDIDATE in context.assets.list("").orEmpty()

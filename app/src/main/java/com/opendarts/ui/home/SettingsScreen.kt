@@ -77,6 +77,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
     var detectorMode by remember { mutableStateOf(DetectionOptions.detectorMode(context)) }
     var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
     var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
+    var preciseGpu by remember { mutableStateOf(DetectionOptions.preciseGpu(context)) }
     var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
     var threads by remember { mutableStateOf(DetectionOptions.threads(context)) }
     var notices by remember { mutableStateOf(false) }
@@ -189,6 +190,12 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                 PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
                 PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
                 PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }
+                if (gpu && detectorMode == DetectionOptions.DetectorMode.AUTO5) {
+                    PassSwitch("Auto 5 higher GPU precision", "Request higher precision for Personal. This can take longer. Applies from the next camera game.", preciseGpu) {
+                        preciseGpu = it
+                        DetectionOptions.setPreciseGpu(context, it)
+                    }
+                }
                 Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text("Processor threads: $threads", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
                     Text("Tap to change (1, 2, 4, 6). Your phone has 2 fast and 6 slow cores, so 2 may beat 4. Ignored on the GPU. Applies from the next camera game.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)

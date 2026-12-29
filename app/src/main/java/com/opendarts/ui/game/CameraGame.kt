@@ -123,7 +123,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         val auto = auto5 || auto4 || auto3 || detectorMode == DetectionOptions.DetectorMode.AUTO
         val personal = auto || detectorMode == DetectionOptions.DetectorMode.PERSONAL
         var model = if (personal) TfliteDartNet.CANDIDATE else TfliteDartNet.chosen(context)
-        var primary = TfliteDartNet.loadOrNull(context, model)
+        var primary = TfliteDartNet.loadOrNull(context, model, precise = auto5 && DetectionOptions.preciseGpu(context))
         if (personal && primary == null) {
             model = TfliteDartNet.ASSET
             primary = TfliteDartNet.loadOrNull(context, model)
