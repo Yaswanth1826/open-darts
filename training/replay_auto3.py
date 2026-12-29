@@ -80,9 +80,13 @@ def replay(path, personal, shaft=None, video=None):
     result = {k: meta.get(k) for k in ("time", "reason", "decision", "mirrored", "xy",
                                       "personal", "shaftHit", "shaftXY", "shaftError", "timing",
                                       "eligible", "shaftSupport", "tipSupport")}
-    result.update(phoneTips=phone, cpuTips=tips(output))
+    result.update(path=path.as_posix(), phoneTips=phone, cpuTips=tips(output))
     if raw is not None:
-        delta = np.abs(output - raw.reshape(output.shape))
+        raw = raw.reshape(output.shape)
+        decoded = tips(raw)
+        result["rawTipsMatch"] = bool(len(decoded) == len(phone) and np.allclose(
+            sorted(decoded), sorted(phone), atol=.0002, rtol=0))
+        delta = np.abs(output - raw)
         result.update(maxAbs=float(delta.max()), meanAbs=float(delta.mean()))
     model = video if prior is not None and "origin" not in meta else shaft
     if model is not None and (prior is not None or "priorGrey" in meta):
@@ -110,6 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--personal", type=Path, default=ASSETS / "dartnet_personal.tflite")
     parser.add_argument("--shaft", action="store_true", help="also replay temporal crops (requires torch)")
+    parser.add_argument("--jsonl", type=Path, help="Write UTF-8 results for compare_probes.py")
     args = parser.parse_args()
     paths = sorted(args.folder.rglob("auto[34567]-*.png"))
     if not paths:
@@ -118,5 +123,14 @@ if __name__ == "__main__":
     aux = load_net(ASSETS / "shaft_auto3.tflite") if args.shaft else None
     video = load_net(ASSETS / "shaft_auto4.tflite") if args.shaft and any(
         p.name.startswith(("auto4-", "auto5-", "auto6-", "auto7-")) for p in paths) else None
-    for path in paths:
-        print(json.dumps(replay(path, primary, aux, video)))
+    def rows():
+        for path in paths:
+            yield json.dumps(replay(path, primary, aux, video))
+
+    if args.jsonl:
+        with args.jsonl.open("w", encoding="utf-8") as file:
+            for row in rows():
+                print(row, file=file)
+    else:
+        for row in rows():
+            print(row)
