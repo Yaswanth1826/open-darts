@@ -43,11 +43,11 @@ An interrupted optical track forced a rescan, discarding the hand and image evid
 |---|---:|---:|
 | Original contact | 162/165 | 162/165 |
 | Artificially masked contact | 117/165 | 145/165 |
-| Masked, reflected input subset | 31/42 | 38/42 |
+| Masked, reflected input subset | 31/43 | 38/43 |
 | Simulated deeper insertion | 155/165 | 155/165 |
 | No score on steady or removal pair | 215/217 | 215/217 |
 
-The 712 cases use older reviewed validation and test images. The 42 reflected examples are included in the 165. Personal outputs were held constant per case. Desktop CPU inference supplied the requested shaft outputs to the Kotlin video and tracker code. The harness supplies known old dart coordinates and repeats the same after-image up to three times. Thresholds were informed by this replay, including a correct S20 that flipped to S5 with a more permissive threshold. This measures development behavior under synthetic conditions. There is no independent live accuracy estimate. Neither new phone session was used to train or construct this replay.
+The 712 cases use older reviewed validation and test images. The 43 reflected examples are included in the 165. Personal outputs were held constant per case. Desktop CPU inference supplied the requested shaft outputs to the Kotlin video and tracker code. The harness supplies known old dart coordinates and repeats the same after-image up to three times. Thresholds were informed by this replay, including a correct S20 that flipped to S5 with a more permissive threshold. This measures development behavior under synthetic conditions. There is no independent live accuracy estimate. Neither new phone session was used to train or construct this replay.
 
 All 28 score changes fixed masked cases. Both versions missed five masked throws entirely and produced two false scores on negative pairs. Five cases scored one observation earlier, 24 needed one more observation for correction. The 640-pixel calls fell from 63 to 56 and Auto 5 added 424 local calls. Desktop inference medians were 32.9 ms full and 2.6 ms local. Verify actual latency on the phone.
 

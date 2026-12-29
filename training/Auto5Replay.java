@@ -18,9 +18,17 @@ class Auto5Replay {
         .stream().map(Auto5Replay::pixel).toList();
     static Point pixel(Point p) { return new Point(320 + SCALE*p.getX(),320 - SCALE*p.getY()); }
 
-    static float[] network(int x, int y, int side) {
+    static float[] network(int x, int y, int side, float[] crop) {
         try {
             System.out.println("infer " + x + " " + y + " " + side);
+            // Send the production crop itself, including any reflection of
+            // both time channels. Position alone does not identify this input.
+            if (crop != null) {
+                byte[] bytes = new byte[crop.length];
+                for (int i=0; i<crop.length; i++) bytes[i] = (byte)Math.round(crop[i]*255);
+                System.out.write(bytes);
+                System.out.flush();
+            }
             var output = new float[(side/4)*(side/4)*6];
             ByteBuffer.wrap(input.readNBytes(output.length*4)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(output);
             return output;
@@ -53,9 +61,9 @@ class Auto5Replay {
     String run(int version, boolean mirrored, List<RememberedDart> old, FrameDetections before, FrameDetections after) {
         boolean fusion = version >= 5;
         var notes = new ArrayList<String>();
-        var video = new VideoArrival((a,b) -> ShaftContact.INSTANCE.fullBoard(network(0,0,640)),
+        var video = new VideoArrival((a,b) -> ShaftContact.INSTANCE.fullBoard(network(0,0,640,null)),
             s -> { notes.add(s); return Unit.INSTANCE; },
-            fusion ? c -> ShaftContact.INSTANCE.decode(c, network(c.getX(), c.getY(),160)) : null);
+            fusion ? c -> ShaftContact.INSTANCE.decode(c, network(c.getX(), c.getY(),160,c.getPair())) : null);
         video.setMotionSearch(version >= 6);
         tracker = new MlDartTracker((f, hint) -> video.read(observation, tracker.remembered(), mirrored, now),
             fusion ? MlTrackerConfig.Companion.getAUTO5() : MlTrackerConfig.Companion.getAUTO4());
