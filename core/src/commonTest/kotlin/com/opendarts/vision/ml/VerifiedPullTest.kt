@@ -25,12 +25,13 @@ class VerifiedPullTest {
         var marks = darts
         var valid = true
         var fresh = true
+        var shift = 0.0
         val occupied = picture(darts)
         var time = 0L
         val tracker = MlDartTracker({ view, _ ->
             if (!valid) FrameDetections.NOTHING else
-                FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel),
-                    marks.map(::pixel), fresh = fresh, aligned = view)
+                FrameDetections(corners().map { Point(it.x + shift, it.y) },
+                    marks.map(::pixel).map { Point(it.x + shift, it.y) }, fresh = fresh, aligned = view)
         }, MlTrackerConfig.VERIFIED)
         fun look(frame: ColorFrame = occupied): List<TrackerEvent> {
             time += 250
@@ -186,6 +187,77 @@ class VerifiedPullTest {
         proof.landed(view(picture(spots)))
         assertTrue(proof.check(empty, spots).accepted)
         assertFalse(proof.check(view(picture(spots.take(1))), spots).accepted)
+    }
+
+    @Test fun repeatedRejectedBlanksOfferHelpWithoutAdvancing() {
+        val v = Visit()
+        repeat(10) { assertTrue(v.look().isEmpty()) }
+        assertTrue(v.tracker.needsClearHelp)
+        assertEquals(3, v.tracker.darts)
+        v.marks = spots
+        v.look()
+        assertFalse(v.tracker.needsClearHelp)
+        v.marks = emptyList()
+        repeat(8) { v.look() }
+        assertTrue(v.tracker.needsClearHelp)
+        v.tracker.markBoardEmpty()
+        assertFalse(v.tracker.needsClearHelp)
+    }
+
+    @Test fun movedCameraNeedsThreeFreshLooksAndTheNextVisitCanScore() {
+        val v = Visit(spots.take(2))
+        v.tracker.markBoardEmpty()
+        val empty = picture(emptyList())
+        repeat(5) { v.look(empty) }
+        v.marks = v.darts
+        repeat(6) { v.look() }
+        assertEquals(2, v.tracker.darts)
+        v.shift = 160.0
+        v.marks = emptyList()
+        v.tracker.rescan()
+        for (y in 305..330) empty.rgb.fill(125, (640*y + 582)*3, (640*y + 592)*3)
+        for (i in 1..16) {
+            assertTrue(v.look(empty).isEmpty())
+            if (v.tracker.checkingRemoval) break
+        }
+        assertTrue(v.tracker.checkingRemoval)
+        assertTrue(v.look(empty).isEmpty())
+        v.tracker.interruptVideo()
+        assertTrue(v.look(empty).isEmpty())
+        assertTrue(v.look(empty).isEmpty())
+        assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+        assertEquals(0, v.tracker.darts)
+        v.marks = spots.takeLast(1)
+        val next = picture(v.marks)
+        val events = List(6) { v.look(next) }.flatten()
+        assertEquals(1, events.filterIsInstance<TrackerEvent.DartLanded>().size)
+        assertEquals(1, v.tracker.darts)
+    }
+
+    @Test fun shiftedRimRequiresARealMoveAndLocalRemovalOfEveryContact() {
+        val proof = VisitProof()
+        fun view(image: ColorFrame, dx: Double = 0.0) =
+            FrameDetections(corners().map { Point(it.x + dx, it.y) }, emptyList(), aligned = image)
+        proof.baseline(view(picture(emptyList())))
+        proof.landed(view(picture(spots)))
+        fun rim(visible: List<Point>): ColorFrame {
+            val scene = picture(visible)
+            for (y in 305..330) scene.rgb.fill(125, (640*y + 582)*3, (640*y + 592)*3)
+            return scene
+        }
+        val empty = rim(emptyList())
+        assertFalse(proof.check(view(empty), spots).accepted)
+        assertFalse(proof.check(view(rim(spots.take(1)), 160.0), spots).accepted)
+        assertFalse(proof.check(view(empty, 160.0), spots + Point(-60.0, -50.0)).accepted)
+        assertFalse(proof.check(view(empty, 160.0), spots + Point(0.0, -179.0)).accepted)
+        val clear = proof.check(view(empty, 160.0), spots)
+        assertTrue(clear.relocated)
+        assertTrue(clear.accepted)
+        proof.cleared()
+        proof.landed(view(rim(spots), 160.0))
+        val next = proof.check(view(empty, 160.0), spots)
+        assertTrue(next.accepted)
+        assertFalse(next.relocated)
     }
 
     private fun corners() = BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel)

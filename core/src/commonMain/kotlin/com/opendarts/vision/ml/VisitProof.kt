@@ -2,6 +2,7 @@ package com.opendarts.vision.ml
 
 import com.opendarts.geometry.Point
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -11,6 +12,9 @@ import kotlin.math.roundToInt
  */
 internal class VisitProof {
     private var empty: ByteArray? = null
+    private var emptyPose: List<Point>? = null
+    private var sampledPose: List<Point>? = null
+    private var padding = 0
     private var previousEmpty: ByteArray? = null
     private var occupied: ByteArray? = null
     private val current = ByteArray(SIDE * SIDE)
@@ -21,13 +25,18 @@ internal class VisitProof {
 
     fun reset() {
         empty = null
+        emptyPose = null
+        sampledPose = null
         previousEmpty = null
         occupied = null
     }
 
     fun baseline(found: FrameDetections) {
         occupied = null
-        if (empty == null && sample(found)) empty = current.copyOf()
+        if (empty == null && sample(found)) {
+            empty = current.copyOf()
+            emptyPose = sampledPose
+        }
     }
 
     fun landed(found: FrameDetections) {
@@ -37,11 +46,12 @@ internal class VisitProof {
     /** The caller has seen two independent, calm, verified returns to the board. */
     fun cleared() {
         previousEmpty = empty
+        emptyPose = sampledPose
         empty = current.copyOf()
         occupied = null
     }
 
-    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean)
+    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean, val relocated: Boolean = false)
 
     fun check(found: FrameDetections, darts: List<Point>): Check {
         val full = occupied ?: return Check(null, 0, false)
@@ -55,8 +65,23 @@ internal class VisitProof {
         if (remaining != null && remaining >= BLOCKED && prior != null) {
             remaining = minOf(remaining, peak(current, prior))
         }
-        if (remaining != null && remaining >= BLOCKED) return Check(remaining, 0, false)
         if (darts.any { clipped(it) }) return Check(remaining, 0, false)
+        if (remaining != null && remaining >= BLOCKED) {
+            if (baseline == null || !relocated() || padding >= 500 || darts.isEmpty() ||
+                darts.any { hypot(it.x, it.y) > 170.0 }) return Check(remaining, 0, false)
+            // Across camera sides, the old crop can end inside the number ring.
+            // Compare the entire playing surface, with a second guard over the
+            // doubles and adjacent surround. Never use rim motion as a pull.
+            val face = peak(current, baseline, 120)
+            if (face >= BLOCKED || peak(current, baseline, 130) >= 32)
+                return Check(face, 0, false, relocated = true)
+            // Each contact must have had visible structure in the old view and
+            // lost it in the new one. Reject a shifted crop of a blank board.
+            if (peak(full, baseline, 125) < BLOCKED || !darts.all { changedNear(it, extra = 1) })
+                return Check(face, 0, false, relocated = true)
+            val removed = peak(full, current, 125)
+            return Check(face, removed, removed >= BLOCKED && darts.all { changedNear(it, extra = 1) }, relocated = true)
+        }
         // Require an actual disappearance, even when the baseline was acquired late.
         val removed = peak(full, current)
         // A resumed visit may have no empty image. Require a localized disappearance
@@ -64,6 +89,14 @@ internal class VisitProof {
         val gone = if (baseline != null) removed >= 9 else
             removed in 12..255 && darts.all { changedNear(it) } && peak(current, full) < 280
         return Check(remaining, removed, gone)
+    }
+
+    private fun relocated(): Boolean {
+        val old = emptyPose ?: return false
+        val now = sampledPose ?: return false
+        fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+        val diameter = (distance(old[0], old[1]) + distance(old[2], old[3])) / 2
+        return diameter > 0 && old.indices.all { distance(old[it], now[it]) > diameter * 0.18 }
     }
 
     private fun sample(found: FrameDetections): Boolean {
@@ -79,6 +112,8 @@ internal class VisitProof {
             current[k++] = ((77 * (rgb[p].toInt() and 255) + 150 * (rgb[p+1].toInt() and 255) +
                 29 * (rgb[p+2].toInt() and 255) + 128) shr 8).toByte()
         }
+        padding = padded
+        sampledPose = found.corners.filterNotNull().takeIf { it.size == 4 }
         return padded < 3600
     }
 
@@ -95,7 +130,7 @@ internal class VisitProof {
 
     // Count local differences after brightness compensation. Allow an edge
     // (wire, ring, printed number) to move up to four flat pixels in either axis.
-    private fun peak(picture: ByteArray, reference: ByteArray): Int {
+    private fun peak(picture: ByteArray, reference: ByteArray, radius: Int = 137): Int {
         offsets.fill(0)
         var samples = 0
         for (y in 60 until 260 step 8) for (x in 60 until 260 step 8) {
@@ -112,7 +147,7 @@ internal class VisitProof {
             val dy = y - 160
             for (x in 23..297) {
                 val dx = x - 160
-                if (dx * dx + dy * dy >= 137 * 137) continue
+                if (dx * dx + dy * dy >= radius * radius) continue
                 val i = y * SIDE + x
                 val value = picture[i].toInt() and 255
                 if (value == 114) continue // warp padding
@@ -141,11 +176,11 @@ internal class VisitProof {
         return best
     }
 
-    private fun changedNear(p: Point): Boolean {
+    private fun changedNear(p: Point, extra: Int = 0): Boolean {
         val x = ((160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE) / CELL).roundToInt()
         val y = ((160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE) / CELL).roundToInt()
         var sum = 0
-        for (r in maxOf(0, y-1)..minOf(CELLS-1, y)) for (c in maxOf(0, x-1)..minOf(CELLS-1, x)) {
+        for (r in maxOf(0, y-1-extra)..minOf(CELLS-1, y+extra)) for (c in maxOf(0, x-1-extra)..minOf(CELLS-1, x+extra)) {
             sum += blocks[r * CELLS + c]
         }
         return sum >= 6

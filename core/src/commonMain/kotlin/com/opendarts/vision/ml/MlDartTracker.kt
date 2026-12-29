@@ -216,6 +216,9 @@ class MlDartTracker(
     private var calmLooks = 0
     private var interruptedWithDarts = false
     private val proof = if (config.verifyPulls) VisitProof() else null
+    private var rejectedBlanks = 0
+    private var relocatedCheck = false
+    val needsClearHelp: Boolean get() = rejectedBlanks >= 4 && darts > 0
     private var vacantLooks = 0
     private var vacantSince = 0L
     val checkingRemoval: Boolean get() = config.fusion && (vacantLooks > 0 || interruptedWithDarts)
@@ -231,6 +234,7 @@ class MlDartTracker(
     }
 
     private fun finishClearCheck() {
+        rejectedBlanks = 0
         interruptedWithDarts = false
         vacantLooks = 0
     }
@@ -668,20 +672,26 @@ class MlDartTracker(
             if (blank && counted.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
             if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
             val check = if (blank && missing) proof.check(found, counted.map { it.board }) else null
+            // Repeated disagreement should offer help, never act as removal.
+            if (counted.isEmpty() || taken.any { !it.ignored }) rejectedBlanks = 0
+            else if (check?.accepted == false || (stable && missing && arrived.isNotEmpty() &&
+                    counted.size >= config.maxDartsOnBoard)) rejectedBlanks++
             if (check?.accepted == true) {
-                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500) {
+                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || relocatedCheck != check.relocated) {
+                    relocatedCheck = check.relocated
                     vacantSince = nowMillis
                     vacantLooks = 0
                     log?.invoke("auto5 blank start at=$nowMillis darts=$darts interrupted=$interruptedWithDarts")
                 }
                 vacantLooks++
-                cleared = vacantLooks >= 2 && nowMillis - vacantSince in 100..2500
+                val required = if (relocatedCheck) 3 else 2
+                cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
             } else {
                 vacantLooks = 0
             }
             if (stable) interruptedWithDarts = false
             if (check != null && log != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
-                log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks")
+                log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks relocated=${check.relocated}")
             }
         } else if (config.fusion) {
             val counted = known.filterNot { it.ignored }
@@ -770,6 +780,7 @@ class MlDartTracker(
                 candidate.board = correction
                 candidate.pixel = fit.apply(correction)
             }
+            rejectedBlanks = 0
             if (aligned && found.fresh) proof?.landed(found)
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
