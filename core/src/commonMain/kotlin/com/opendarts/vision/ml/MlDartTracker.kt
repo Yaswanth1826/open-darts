@@ -117,7 +117,9 @@ data class MlTrackerConfig(
          * fresh network runs while a dart is pending, and the missing-corner follow with its reliability refusal.
          * Repeats never confirm a dart. Removal still uses the standard timing.
          */
-        val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true,         followMissingCorner = true, missSightings = 2)
+        val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true, followMissingCorner = true, missSightings = 2)
+        val AUTO4 = EXPERIMENTAL.copy(auto3 = true, videoRecovery = true)
+        val AUTO5 = AUTO4.copy(fusion = true)
     }
 }
 
@@ -210,6 +212,24 @@ class MlDartTracker(
     private var graceLooks = 0
     private var scene = SceneMotion(config.handChangeShare)
     private var calmLooks = 0
+    private var interruptedWithDarts = false
+    private var vacantLooks = 0
+    private var vacantSince = 0L
+    val checkingRemoval: Boolean get() = config.fusion && (vacantLooks > 0 || interruptedWithDarts)
+
+    /** Tracking can be interrupted by the very hand that is pulling the darts.
+     * Forget tentative scores, retain the last stable picture and hand evidence.
+     * A real pose shift will invalidate the raw reference in process(). */
+    fun interruptVideo() {
+        candidates.clear()
+        history?.clear()
+        if (darts > 0) interruptedWithDarts = true
+    }
+
+    private fun finishClearCheck() {
+        interruptedWithDarts = false
+        vacantLooks = 0
+    }
     private var looks = 0L
     private var lastHandLook = -1L
     private var adoptNext = 0
@@ -287,6 +307,7 @@ class MlDartTracker(
 
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
+        finishClearCheck()
         known.clear()
         history?.clear()
         candidates.clear()
@@ -313,6 +334,7 @@ class MlDartTracker(
 
     /** Reacquire the camera fit. Scored and ignored tips belong to the board, even if its pixels change. */
     fun rescan() {
+        finishClearCheck()
         clearObservations()
         state = TrackerState.WAITING_FOR_BOARD
         corners = null
@@ -334,6 +356,7 @@ class MlDartTracker(
 
     /** Forgets the darts and takes the board as empty. */
     fun markBoardEmpty() {
+        finishClearCheck()
         adopt(0)
         known.clear()
         clearObservations()
@@ -617,6 +640,37 @@ class MlDartTracker(
         // A weak mark arriving together with a stronger one right beside it is the same dart seen twice (its barrel, its flights).
         val copies = arrived.filter { c -> c.best < config.doubtfulScore && arrived.any { it !== c && it.best > c.best && dist(it.board, c.board) <= config.nearDartMm } }
         arrived.removeAll(copies)
+        // Whole-visit removal is different from briefly losing a single occluded tip.
+        // Count only fresh, registered, calm, genuinely blank looks. An arriving
+        // dart can complete an already established changeover, never start one.
+        var cleared = false
+        if (config.fusion) {
+            val counted = known.filterNot { it.ignored }
+            val allGone = counted.isNotEmpty() && counted.all { it in unseen && it.misses > 0 }
+            if (!aligned || !found.fresh || moving || handInWay || !allGone) {
+                vacantLooks = 0
+                if (found.fresh && !handInWay && !moving && !allGone) interruptedWithDarts = false
+            } else {
+                if (found.darts.isEmpty()) {
+                    if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500) {
+                        vacantSince = nowMillis
+                        vacantLooks = 0
+                        log?.invoke("auto5 blank start at=$nowMillis darts=$darts interrupted=$interruptedWithDarts")
+                    }
+                    vacantLooks++
+                }
+                val evidence = counted.any { it.vanished || lastHandLook > it.seenAt }
+                val required = when {
+                    evidence -> 2
+                    interruptedWithDarts && counted.size >= 2 && found.darts.isNotEmpty() &&
+                        arrived.size == 1 && counted.none { dist(it.board, arrived[0].board) <= config.driftMm } -> 2
+                    interruptedWithDarts && counted.size >= 2 -> 3
+                    else -> Int.MAX_VALUE
+                }
+                cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
+                if (found.darts.isNotEmpty() && !cleared) vacantLooks = 0
+            }
+        }
         if (calmLooks >= config.calmLooksToRemove && graceLooks == 0) {
             val boardEmptied = known.isNotEmpty() && known.all { it.misses > 0 }
             val afterHand = if (boardEmptied) config.removeAllAfterMisses else config.removeAfterMisses
@@ -624,10 +678,17 @@ class MlDartTracker(
                 val partialLoss = config.auto3 && aligned && known.size >= config.maxDartsOnBoard &&
                     !boardEmptied && lastHandLook <= it.seenAt
                 val limit = if (!partialLoss && (lastHandLook > it.seenAt || it.vanished)) afterHand else config.removeAfterMissesNoHand
-                (it.misses >= limit).also { gone -> if (gone && !it.ignored) removed++ }
+                (cleared || it.misses >= limit).also { gone -> if (gone && !it.ignored) removed++ }
             }
         }
         if (removed > 0) history?.clear()
+        if (config.fusion && removed > 0 && darts == 0) {
+            // GameSession must receive the empty board before the new player's throw.
+            events += TrackerEvent.DartsRemoved(0)
+            log?.invoke("auto5 visit cleared at=$nowMillis blanks=$vacantLooks elapsedMs=${if (vacantLooks > 0) nowMillis-vacantSince else -1}")
+            finishClearCheck()
+            removed = 0
+        }
         for (candidate in arrived) {
             history?.forget(candidate.board)
             if (darts >= config.maxDartsOnBoard) {
@@ -650,6 +711,7 @@ class MlDartTracker(
                 known.remove(moved)
                 if (darts > 0) events += TrackerEvent.DartsRemoved(darts)
             }
+            val spread = candidate.spread()
             val original = candidate.board
             val correction = candidate.correction?.takeIf { candidate.settled(2, 1.5) }
             if (correction != null) {
@@ -660,7 +722,7 @@ class MlDartTracker(
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)
-            log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(candidate.spread())}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")
+            log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(spread)}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")
             events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs)
         }
 
@@ -706,6 +768,7 @@ class MlDartTracker(
 
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
+        vacantLooks = 0
         if (config.videoRecovery) clearObservations() else history?.clear()
         if (outageSince == null) {
             outageSince = nowMillis
