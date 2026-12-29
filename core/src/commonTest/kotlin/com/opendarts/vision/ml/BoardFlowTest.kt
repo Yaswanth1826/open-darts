@@ -37,6 +37,21 @@ class BoardFlowTest {
         assertNotNull(flow.track(frame()))
     }
 
+    @Test fun cachedReferenceIsIdenticalDuringMotionLossAndRecovery() {
+        val anchor = frame()
+        val previous = BoardFlow(anchor, corners)
+        val cached = BoardFlow(anchor, corners, cacheReference = true)
+        val sequence = (0..8).map { frame(it) } + listOf(frame(7, hand = true), frame(6), frame(5))
+        for (next in sequence) {
+            val a = previous.track(next)
+            val b = cached.track(next)
+            assertEquals(a?.corners, b?.corners)
+            assertEquals(a?.shift, b?.shift)
+            assertEquals(a?.error, b?.error)
+            assertContentEquals(a?.view, b?.view)
+        }
+    }
+
     @Test fun texturelessSceneCannotSupplyAPose() {
         val blank = GrayFrame(400, 320, ByteArray(400*320))
         assertNull(BoardFlow(blank, corners).track(blank))

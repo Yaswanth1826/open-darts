@@ -14,7 +14,8 @@ import kotlin.math.hypot
  * a covered board or motion beyond the search range require a new BoardNet fit.
  * Input luminance is half resolution, corners are in full camera pixels.
  */
-class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>) {
+class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>, cacheReference: Boolean) {
+    constructor(anchor: GrayFrame, corners: List<Point>) : this(anchor, corners, false)
     data class Pose(val corners: List<Point>, val view: ByteArray, val error: Double, val shift: Double)
     private val map = Homography.fromFourPoints(BoardGeometry.MODEL_CALIBRATION_POINTS, corners)
     private val centre = map.apply(0.0, 0.0)
@@ -32,6 +33,33 @@ class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>)
         Site((p.x - centre.x) / radius, (p.y - centre.y) / radius, 0)
     }
     private val templates = pyramid(anchor)
+
+    // The reference never moves during the life of this flow. Cache each
+    // level on first use, so a stationary camera never builds coarse tables.
+    private class Reference(n: Int) {
+        val value = DoubleArray(n)
+        val dx = DoubleArray(n)
+        val dy = DoubleArray(n)
+        val valid = BooleanArray(n)
+    }
+    private val reference = if (cacheReference) arrayOfNulls<Reference>(templates.size) else null
+    private fun level(index: Int): Reference? {
+        val tables = reference ?: return null
+        tables[index]?.let { return it }
+        val ref = templates[index]
+        val step = (2 shl index).toDouble()
+        val table = Reference(samples.size)
+        for ((i, s) in samples.withIndex()) {
+            val x = (centre.x + radius * s.x) / step - .5
+            val y = (centre.y + radius * s.y) / step - .5
+            table.valid[i] = x >= 1 && y >= 1 && x < ref.width - 2 && y < ref.height - 2
+            table.value[i] = ref.read(x,y)
+            table.dx[i] = ref.read(x+1,y) - ref.read(x-1,y)
+            table.dy[i] = ref.read(x,y+1) - ref.read(x,y-1)
+        }
+        tables[index] = table
+        return table
+    }
     // tx, ty, change of radius, tangential displacement (all in full pixels).
     private var seed = DoubleArray(4)
 
@@ -45,7 +73,7 @@ class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>)
                 val step = (2 shl level).toDouble()
                 if (radius / step < 9) continue
                 for (iteration in 0 until 7) {
-                    val delta = refine(templates[level], images[level], params, step) ?: return null
+                    val delta = refine(templates[level], images[level], params, step, this.level(level)) ?: return null
                     for (i in params.indices) params[i] += delta[i] * step
                     if (delta.all { abs(it) < .035 }) break
                 }
@@ -75,17 +103,19 @@ class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>)
         var visible = 0
         val edges = IntArray(4)
         val bad = IntArray(4)
-        for (s in samples) {
+        val fixed = level(0)
+        for ((i, s) in samples.withIndex()) {
             val x = (centre.x + radius * s.x) / 2 - .5
             val y = (centre.y + radius * s.y) / 2 - .5
-            val a = anchor.read(x, y)
+            val a = fixed?.value?.get(i) ?: anchor.read(x, y)
             val b = frame.read(px(s,p) / 2 - .5, py(s,p) / 2 - .5)
             if (a < 0 || b < 0) continue
             visible++
             val diff = abs(a - b)
             sum += diff
-            if (abs(anchor.read(x+1,y) - anchor.read(x-1,y)) +
-                abs(anchor.read(x,y+1) - anchor.read(x,y-1)) > 40) {
+            val dx = fixed?.dx?.get(i) ?: (anchor.read(x+1,y) - anchor.read(x-1,y))
+            val dy = fixed?.dy?.get(i) ?: (anchor.read(x,y+1) - anchor.read(x,y-1))
+            if (abs(dx) + abs(dy) > 40) {
                 edges[s.quadrant]++
                 if (diff > 25) bad[s.quadrant]++
             }
@@ -96,18 +126,28 @@ class BoardFlow(private val anchor: GrayFrame, private val corners: List<Point>)
     }
 
     /** Robust Lucas-Kanade step. Downweight new darts and other local changes. */
-    private fun refine(ref: GrayFrame, frame: GrayFrame, p: DoubleArray, step: Double): DoubleArray? {
+    private fun refine(ref: GrayFrame, frame: GrayFrame, p: DoubleArray, step: Double, fixed: Reference?): DoubleArray? {
         val a = Array(4) { DoubleArray(5) }
         val j = DoubleArray(4)
-        for (s in samples) {
-            val x = (centre.x + radius * s.x) / step - .5
-            val y = (centre.y + radius * s.y) / step - .5
-            if (x < 1 || y < 1 || x >= ref.width - 2 || y >= ref.height - 2) continue
+        for ((i, s) in samples.withIndex()) {
             val value = frame.read(px(s,p) / step - .5, py(s,p) / step - .5)
             if (value < 0) continue
-            val dx = (ref.read(x+1,y) - ref.read(x-1,y)) * .5
-            val dy = (ref.read(x,y+1) - ref.read(x,y-1)) * .5
-            val residual = ref.read(x,y) - value
+            val dx: Double
+            val dy: Double
+            val residual: Double
+            if (fixed != null) {
+                if (!fixed.valid[i]) continue
+                dx = fixed.dx[i] * .5
+                dy = fixed.dy[i] * .5
+                residual = fixed.value[i] - value
+            } else {
+                val x = (centre.x + radius * s.x) / step - .5
+                val y = (centre.y + radius * s.y) / step - .5
+                if (x < 1 || y < 1 || x >= ref.width - 2 || y >= ref.height - 2) continue
+                dx = (ref.read(x+1,y) - ref.read(x-1,y)) * .5
+                dy = (ref.read(x,y+1) - ref.read(x,y-1)) * .5
+                residual = ref.read(x,y) - value
+            }
             val weight = 24.0 / maxOf(24.0, abs(residual))
             j[0] = dx
             j[1] = dy
