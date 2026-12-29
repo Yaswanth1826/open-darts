@@ -23,7 +23,7 @@ FOLDERS = {"Holdout2": "test", "Holdout": "val", "TrainingV3": "train",
            "Training-a": "train", "Training-b": "train"}
 
 
-def prepare(photo):
+def prepare(photo, split=None):
     sidecar = photo.with_suffix(".labels.json")
     if not sidecar.exists():
         return "missing_label"
@@ -48,7 +48,7 @@ def prepare(photo):
     views = [("whole", whole_frame(img, corners, darts)),
              ("flat0", flattened(img, corners, darts, rng, 0))]
     gap = closest_pair_mm(corners, darts)
-    if FOLDERS[photo.parent.name] == "train" and gap is not None and gap < 10:
+    if (split or FOLDERS[photo.parent.name]) == "train" and gap is not None and gap < 10:
         views.extend((f"close{k}", flattened(img, corners, darts, rng, 0.012)) for k in range(4))
     samples = {}
     for kind, (picture, lines) in views:
