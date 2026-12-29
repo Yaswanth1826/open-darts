@@ -7,8 +7,9 @@ from unittest.mock import patch
 import zipfile
 
 from kaggle_personal_inputs import prepare_inputs
-from pack_personal_update import checked_rows
+from pack_personal_update import checked_rows, defer_for_review
 from personal_update_notebook import notebook
+from screen_personal_update import review_queue, unexplained
 
 
 class PersonalUpdateTest(unittest.TestCase):
@@ -76,6 +77,27 @@ class PersonalUpdateTest(unittest.TestCase):
         checked.write_text("")
         with self.assertRaisesRegex(ValueError, "stale"):
             checked_rows(self.root)
+
+    def test_screen_queues_unexplained_marks_without_replacing_contacts(self):
+        points = [[0, 0]]
+        candidates = [[2, 1, .9], [0, 20, .5], [40, 0, .8]]
+        extra = unexplained(points, candidates)
+        self.assertEqual(extra, [candidates[2]])
+        self.assertEqual(unexplained([], candidates), [candidates[0], candidates[2]])
+        result = review_queue([dict(path="one", pixels="a", extra=[]),
+                               dict(path="two", pixels="b", extra=extra)])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["path"], "two")
+        self.assertNotIn("darts", result[0])
+        self.assertTrue(result[0]["manual_contacts"])
+
+    def test_defer_only_identified_photos_and_keep_originals(self):
+        rows = [dict(path="one", pixels="a"), dict(path="two", pixels="b")]
+        self.assertEqual(defer_for_review(rows, [rows[1]]), rows[:1])
+        self.assertEqual(len(rows), 2)
+        for queue in ([dict(path="one", pixels="b")], [rows[0], rows[0]]):
+            with self.assertRaises(ValueError):
+                defer_for_review(rows, queue)
 
     def test_generated_cells_compile_and_require_verified_weights(self):
         code = "\n".join("".join(c["source"]) for c in notebook()["cells"] if c["cell_type"] == "code")

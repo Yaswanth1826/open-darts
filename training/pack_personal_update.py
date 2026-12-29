@@ -53,13 +53,25 @@ def encode(row):
             if len(pair[1].splitlines()) == 4 + len(row["darts"])}
 
 
-def pack(index, checkpoint, out):
+def defer_for_review(checked, queue):
+    # A model disagreement is a reason to look at the source, never a new label.
+    deferred = {r["path"]: r["pixels"] for r in queue}
+    if len(deferred) != len(queue) or not deferred.items() <= {r["path"]: r["pixels"] for r in checked}.items():
+        raise ValueError("Duplicate or unknown capture in review queue")
+    return [r for r in checked if r["path"] not in deferred]
+
+
+def pack(index, checkpoint, out, defer=None):
     if out.exists():
         raise FileExistsError(out)
     weights = checkpoint.read_bytes()
     if hashlib.sha256(weights).hexdigest() != SHA256:
         raise ValueError("Expected best_ckpt.pth from the 25-epoch Personal v1 run")
     checked, excluded = checked_rows(index)
+    if defer:
+        queue = json.loads(defer.read_bytes())
+        checked = defer_for_review(checked, queue)
+        excluded["deferred"] = len(queue)
     partial = out.with_suffix(".zip.partial")
     counts = defaultdict(Counter)
     cv2.setNumThreads(1)
@@ -97,5 +109,6 @@ if __name__ == "__main__":
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--defer", type=Path, help="Local queue of photos awaiting a contact recheck")
     args = parser.parse_args()
-    pack(args.index, args.checkpoint, args.out)
+    pack(args.index, args.checkpoint, args.out, args.defer)
