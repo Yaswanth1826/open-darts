@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
  */
 internal class VisitProof {
     private var empty: ByteArray? = null
+    private var previousEmpty: ByteArray? = null
     private var occupied: ByteArray? = null
     private val current = ByteArray(SIDE * SIDE)
     private val blocks = IntArray(CELLS * CELLS)
@@ -20,6 +21,7 @@ internal class VisitProof {
 
     fun reset() {
         empty = null
+        previousEmpty = null
         occupied = null
     }
 
@@ -34,6 +36,7 @@ internal class VisitProof {
 
     /** The caller has seen two independent, calm, verified returns to the board. */
     fun cleared() {
+        previousEmpty = empty
         empty = current.copyOf()
         occupied = null
     }
@@ -45,8 +48,15 @@ internal class VisitProof {
         if (!sample(found)) return Check(null, 0, false)
         val baseline = empty
         // New structure on an empty board includes hands and incoming or missed darts.
-        val remaining = baseline?.let { peak(current, it) }
-        if (remaining != null && remaining >= 22) return Check(remaining, 0, false)
+        // An edge of a retreating hand can contaminate the latest reference.
+        // Another verified empty view can still explain the whole current image.
+        var remaining = baseline?.let { peak(current, it) }
+        val prior = previousEmpty
+        if (remaining != null && remaining >= BLOCKED && prior != null) {
+            remaining = minOf(remaining, peak(current, prior))
+        }
+        if (remaining != null && remaining >= BLOCKED) return Check(remaining, 0, false)
+        if (darts.any { clipped(it) }) return Check(remaining, 0, false)
         // Require an actual disappearance, even when the baseline was acquired late.
         val removed = peak(full, current)
         // A resumed visit may have no empty image. Require a localized disappearance
@@ -61,12 +71,26 @@ internal class VisitProof {
         if (view.width != 640 || view.height != 640) return false
         val rgb = view.rgb
         var k = 0
+        var padded = 0
         for (y in 0 until SIDE) for (x in 0 until SIDE) {
             val p = (y * 1280 + if (found.reflected) 639 - 2*x else 2*x) * 3
+            if (rgb[p].toInt() == 114 && rgb[p+1].toInt() == 114 && rgb[p+2].toInt() == 114 &&
+                (x - 160)*(x - 160) + (y - 160)*(y - 160) < 120*120) padded++
             current[k++] = ((77 * (rgb[p].toInt() and 255) + 150 * (rgb[p+1].toInt() and 255) +
                 29 * (rgb[p+2].toInt() and 255) + 128) shr 8).toByte()
         }
-        return true
+        return padded < 3600
+    }
+
+    // Calibration may still return a fit while the camera swings off a dart.
+    // Missing camera pixels can never prove a removal.
+    private fun clipped(p: Point): Boolean {
+        val x = (160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        if (x !in 2 until SIDE - 2 || y !in 2 until SIDE - 2) return true
+        var missing = 0
+        for (j in y-2..y+2) for (i in x-2..x+2) if (current[j*SIDE+i].toInt() == 114) missing++
+        return missing >= 13
     }
 
     // Count local differences after brightness compensation. Allow an edge
@@ -128,6 +152,7 @@ internal class VisitProof {
     }
 
     private companion object {
+        const val BLOCKED = 22
         const val SIDE = 320
         const val CELL = 10
         const val CELLS = SIDE / CELL

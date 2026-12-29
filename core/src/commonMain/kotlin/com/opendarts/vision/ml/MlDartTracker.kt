@@ -655,8 +655,8 @@ class MlDartTracker(
         val copies = arrived.filter { c -> c.best < config.doubtfulScore && arrived.any { it !== c && it.best > c.best && dist(it.board, c.board) <= config.nearDartMm } }
         arrived.removeAll(copies)
         // Whole-visit removal is different from briefly losing a single occluded tip.
-        // Count only fresh, registered, calm, genuinely blank looks. An arriving
-        // dart can complete an already established changeover, never start one.
+        // In the verified modes even a long run of misses cannot end a visit.
+        // The legacy fusion path below remains available for baseline replay.
         var cleared = false
         if (proof != null) {
             val counted = known.filterNot { it.ignored }
@@ -680,7 +680,7 @@ class MlDartTracker(
                 vacantLooks = 0
             }
             if (stable) interruptedWithDarts = false
-            if (check != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
+            if (check != null && log != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
                 log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks")
             }
         } else if (config.fusion) {
@@ -819,6 +819,7 @@ class MlDartTracker(
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
         vacantLooks = 0
+        if (darts == 0) proof?.reset()
         if (config.videoRecovery) clearObservations() else history?.clear()
         if (outageSince == null) {
             outageSince = nowMillis

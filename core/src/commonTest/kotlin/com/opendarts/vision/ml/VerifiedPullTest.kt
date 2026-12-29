@@ -148,5 +148,36 @@ class VerifiedPullTest {
         assertTrue(proof.check(original, spots).accepted)
     }
 
+    @Test fun viewClippedAtKnownDartCannotProveRemoval() {
+        val proof = VisitProof()
+        fun view(image: ColorFrame) = FrameDetections(corners(), emptyList(), aligned = image)
+        proof.baseline(view(picture(emptyList())))
+        proof.landed(view(picture(spots)))
+        val clipped = picture(emptyList())
+        val p = pixel(spots[0])
+        for (y in p.y.toInt()-15..p.y.toInt()+15) {
+            val at = (640*y + p.x.toInt() - 15) * 3
+            clipped.rgb.fill(114, at, at+90)
+        }
+        assertFalse(proof.check(view(clipped), spots).accepted)
+    }
+
+    @Test fun anOlderCleanReferenceCanResolveContaminationNearTheRim() {
+        val proof = VisitProof()
+        fun view(image: ColorFrame) = FrameDetections(corners(), emptyList(), aligned = image)
+        val empty = view(picture(emptyList()))
+        proof.baseline(empty)
+        proof.landed(view(picture(spots)))
+        val edge = picture(emptyList())
+        // A low contrast strip near the bottom edge is accepted in this direction
+        // but the reference must not then permanently lock out the next clear.
+        for (y in 548..569) edge.rgb.fill(114, (640*y + 300)*3, (640*y + 340)*3)
+        assertTrue(proof.check(view(edge), spots).accepted)
+        proof.cleared()
+        proof.landed(view(picture(spots)))
+        assertTrue(proof.check(empty, spots).accepted)
+        assertFalse(proof.check(view(picture(spots.take(1))), spots).accepted)
+    }
+
     private fun corners() = BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel)
 }
