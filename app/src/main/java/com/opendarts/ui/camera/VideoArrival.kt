@@ -22,6 +22,9 @@ internal class VideoArrival(
     private val log: ((String) -> Unit)?,
     private val cropNet: ((ShaftContact.Crop) -> ShaftContact.Estimate?)? = null,
 ) {
+    var motionSearch = false
+    private val locator by lazy { ImpactLocator() }
+    private val mirrorValues by lazy { FloatArray(160 * 160 * 2) }
     private val cropValues by lazy { FloatArray(160 * 160 * 2) }
     private var cropFailed = false
     private val before = ByteArray(640*640)
@@ -100,7 +103,12 @@ internal class VideoArrival(
         val at = referenceTime
         val ready = at != null && now-at in 65..2500 && comparable && !missing && known.size < 3
         val first = proposal
-        val next = if (ready && newMarks.isEmpty() && changed()) search(now, old, capture, first) else null
+        val next = when {
+            !ready || newMarks.isNotEmpty() -> null
+            motionSearch && !cropFailed && cropNet != null -> locate(now, old, capture, first, mirrored)
+            changed() -> search(now, old, capture, first)
+            else -> null
+        }
         val index = newMarks.singleOrNull()
         val advice = if (ready && index != null && cropNet != null && !cropFailed)
             review(tips[index], found.strengthOf(index), old, capture) else null
@@ -133,13 +141,13 @@ internal class VideoArrival(
         referenceTime = now
     }
 
-    private fun changed(): Boolean {
+    private fun changed(limit: Int = 1150): Boolean {
         var count = 0
         // Sparse prefilter prevents running the auxiliary network on idle frames,
         // full-frame exposure changes and large occlusions.
         for (y in 40 until 600 step 4) for (x in 40 until 600 step 4) {
             val i = y * 640 + x
-            if (difference(i) >= 40 && ++count > 1150) return false
+            if (difference(i) >= 40 && ++count > limit) return false
         }
         return count >= 18
     }
@@ -157,7 +165,7 @@ internal class VideoArrival(
         // change a score more than 12.5 mm from a wire. Skip clear singles.
         val margin = BoardGeometry.wireMarginMm(raw)
         if (score < .35f || hypot(raw.x, raw.y) > 182 || old.any { distance(raw, it) <= 20 } ||
-            (score >= .75f && margin > 12.5) || !changed()) return null
+            (score >= .75f && margin > 12.5) || !changed(if (motionSearch) 2600 else 1150)) return null
         val start = System.currentTimeMillis()
         val crop = ShaftContact.videoCrop(before, current, raw, cropValues)
         val hit = local(crop) ?: return null
@@ -171,8 +179,15 @@ internal class VideoArrival(
         val different = BoardGeometry.hitInPicture(raw) != BoardGeometry.hitInPicture(p)
         val clear = support >= 10 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
             hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= 20 } && shaftChanges(hit).size >= 32
+        val marginAtContact = BoardGeometry.wireMarginMm(p)
+        // A near-wire correction outside Auto 5's gate needs agreement in
+        // both orientations on each of the two fresh observations.
+        val corroborated = motionSearch && clear && different && support >= 12 &&
+            along in 5.0..12.0 && across <= 2 && marginAtContact >= .25 &&
+            (along < 6 || marginAtContact < 1) && agrees(crop, hit, 1.5)
         val advice = when {
             !clear -> null
+            corroborated -> ContactAdvice(raw, p, review = true)
             // Small offsets can be a wire or registration error. Require
             // roughly a barrel width of separation along the predicted axis.
             different && along in 6.0..12.0 && across <= 3 && BoardGeometry.wireMarginMm(p) >= 1.0 ->
@@ -186,6 +201,46 @@ internal class VideoArrival(
         val decision = if (advice == null) "retain" else if (different) "review" else "agree"
         log?.invoke("auto5 crop $decision personal=${BoardGeometry.hitInPicture(raw)} shaft=${BoardGeometry.hitInPicture(p)} score=$score support=$support along=$along across=$across ms=${System.currentTimeMillis()-start}")
         return advice
+    }
+
+    private fun agrees(crop: ShaftContact.Crop, hit: ShaftContact.Estimate, tolerance: Double): Boolean {
+        val reflected = local(ShaftContact.reflect(crop, mirrorValues)) ?: return false
+        val other = ShaftContact.unreflect(crop, reflected)
+        return other.tip + other.shaft >= 10 && other.shaft >= 1.5 && other.axisLength >= 10 &&
+            hit.axisX*other.axisX + hit.axisY*other.axisY >= .85 &&
+            distance(hit.board, other.board) <= tolerance &&
+            BoardGeometry.hitInPicture(hit.board) == BoardGeometry.hitInPicture(other.board)
+    }
+
+    /** Motion locates a crop, never a score. A second fresh view is still required. */
+    private fun locate(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?, mirrored: Boolean): TemporalArrival? {
+        val start = System.currentTimeMillis()
+        val retry = first?.takeIf { now-it.firstSeen in 100..1200 }
+        val centre = retry?.board ?: locator.locate(before, current, mirrored)
+        if (centre != null) {
+            val crop = ShaftContact.videoCrop(before, current, centre, cropValues)
+            val hit = local(crop)
+            if (hit != null) {
+                val p = hit.board
+                val support = hit.tip + hit.shaft
+                val eligible = support >= 9 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
+                    hypot(p.x, p.y) <= 170 && BoardGeometry.wireMarginMm(p) >= 2 &&
+                    old.none { distance(p, it) <= 20 } && distance(centre, p) <= 44
+                val indices = if (eligible) shaftChanges(hit) else emptyList()
+                val allow = indices.size >= 32 && (support >= 12 || agrees(crop, hit, 2.0))
+                if (capture && support >= 8) probe = Probe(before.copyOf(), hit, allow, crop.x to crop.y)
+                log?.invoke("auto6 local ${BoardGeometry.hitInPicture(p)} support=$support eligible=$allow ms=${System.currentTimeMillis()-start}")
+                if (allow) {
+                    signature = Signature(p, indices, ByteArray(indices.size) { current[indices[it]] })
+                    return TemporalArrival(p, now)
+                }
+                // Little evidence in a well-centred patch. A full pass over
+                // the same background would waste an inference.
+                if (retry != null || support < 3 && distance(centre, p) < 20) return null
+            }
+        }
+        if (locator.broad || !changed()) return null
+        return search(now, old, capture, null)
     }
 
     private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?): TemporalArrival? {

@@ -49,6 +49,22 @@ internal object ShaftContact {
         return Crop(x, y, pair)
     }
 
+    /** Mirror both temporal channels together. A local pixel u maps to 159-u. */
+    fun reflect(crop: Crop, buffer: FloatArray): Crop {
+        for (row in 0 until 160) for (x in 0 until 160) {
+            val src = (row*160 + x)*2
+            val dst = (row*160 + 159-x)*2
+            buffer[dst] = crop.pair[src]
+            buffer[dst+1] = crop.pair[src+1]
+        }
+        return Crop(crop.x, crop.y, buffer)
+    }
+
+    fun unreflect(crop: Crop, hit: Estimate): Estimate {
+        val x = (2*crop.x + 159 - 640) / SCALE - hit.board.x
+        return hit.copy(board = Point(x, hit.board.y), axisX = -hit.axisX)
+    }
+
     fun decode(crop: Crop, out: FloatArray) = decode(crop.x, crop.y, 40, out)
     fun fullBoard(out: FloatArray) = decode(0, 0, 160, out)
 
