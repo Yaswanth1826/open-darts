@@ -173,7 +173,9 @@ internal class VideoArrival(
             hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= 20 } && shaftChanges(hit).size >= 32
         val advice = when {
             !clear -> null
-            different && along in 5.0..12.0 && across <= 3 && BoardGeometry.wireMarginMm(p) >= 1.0 ->
+            // Small offsets can be a wire or registration error. Require
+            // roughly a barrel width of separation along the predicted axis.
+            different && along in 6.0..12.0 && across <= 3 && BoardGeometry.wireMarginMm(p) >= 1.0 ->
                 ContactAdvice(raw, p, review = true)
             !different && score in .55f..<.75f && support >= 12 && distance(raw, p) <= 2 &&
                 margin >= 3 && BoardGeometry.wireMarginMm(p) >= 3 -> ContactAdvice(raw, p, review = false)
