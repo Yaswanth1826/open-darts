@@ -30,14 +30,16 @@ class FrameDetections(
     val aligned: ColorFrame? = null,
     val temporal: TemporalArrival? = null,
     val advice: ContactAdvice? = null,
+    /** True when the borrowed aligned view was reflected for inference. */
+    val reflected: Boolean = false,
 ) {
     init { require(corners.size == 4) { "exactly four corners expected" } }
 
     /** The same answer again, marked as not a new network run. */
-    fun repeated() = FrameDetections(corners, darts, strengths, fresh = false, heldDarts, aligned)
+    fun repeated() = FrameDetections(corners, darts, strengths, fresh = false, heldDarts, aligned, reflected = reflected)
 
-    fun withCorners(points: List<Point>, view: ColorFrame? = aligned) =
-        FrameDetections(points, darts, strengths, fresh, heldDarts, view)
+    fun withCorners(points: List<Point>, view: ColorFrame? = aligned, mirrored: Boolean = reflected) =
+        FrameDetections(points, darts, strengths, fresh, heldDarts, view, reflected = mirrored)
 
     /** How sure the network was of dart [index] (0..1). */
     fun strengthOf(index: Int): Float = strengths.getOrNull(index) ?: 1f
@@ -175,7 +177,7 @@ class TwoPassDetector(
             val flat = flattened(frame, autoBoard, mirror, deferNewZoom = changed || forceFresh)
             if (flat == null) FrameDetections.NOTHING else {
                 val view = ColorFrame(net.inputSize, net.inputSize, requireNotNull(warpBuffer))
-                withFar(frame, flat.withCorners(autoBoard), null).withCorners(autoBoard, view)
+                withFar(frame, flat.withCorners(autoBoard), null).withCorners(autoBoard, view, mirror)
             }
         } else detectNow(frame, hint)
         return result.also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }

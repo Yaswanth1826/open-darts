@@ -1,0 +1,135 @@
+package com.opendarts.vision.ml
+
+import com.opendarts.geometry.Point
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Independent evidence for a whole-board pull. A missed Personal or ShaftNet
+ * detection is a reason to check the image, never proof that the visit ended.
+ * Keep our own canonical luma grids because the detector reuses its RGB buffer.
+ */
+internal class VisitProof {
+    private var empty: ByteArray? = null
+    private var occupied: ByteArray? = null
+    private val current = ByteArray(SIDE * SIDE)
+    private val blocks = IntArray(CELLS * CELLS)
+    private val offsets = IntArray(511)
+
+    val hasOccupied get() = occupied != null
+
+    fun reset() {
+        empty = null
+        occupied = null
+    }
+
+    fun baseline(found: FrameDetections) {
+        occupied = null
+        if (empty == null && sample(found)) empty = current.copyOf()
+    }
+
+    fun landed(found: FrameDetections) {
+        if (sample(found)) occupied = current.copyOf()
+    }
+
+    /** The caller has seen two independent, calm, verified returns to the board. */
+    fun cleared() {
+        empty = current.copyOf()
+        occupied = null
+    }
+
+    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean)
+
+    fun check(found: FrameDetections, darts: List<Point>): Check {
+        val full = occupied ?: return Check(null, 0, false)
+        if (!sample(found)) return Check(null, 0, false)
+        val baseline = empty
+        // New structure on an empty board includes hands and incoming or missed darts.
+        val remaining = baseline?.let { peak(current, it) }
+        if (remaining != null && remaining >= 22) return Check(remaining, 0, false)
+        // Require an actual disappearance, even when the baseline was acquired late.
+        val removed = peak(full, current)
+        // A resumed visit may have no empty image. Require a localized disappearance
+        // near every counted contact then, and reject broad changes such as a hand.
+        val gone = if (baseline != null) removed >= 9 else
+            removed in 12..255 && darts.all { changedNear(it) } && peak(current, full) < 280
+        return Check(remaining, removed, gone)
+    }
+
+    private fun sample(found: FrameDetections): Boolean {
+        val view = found.aligned ?: return false
+        if (view.width != 640 || view.height != 640) return false
+        val rgb = view.rgb
+        var k = 0
+        for (y in 0 until SIDE) for (x in 0 until SIDE) {
+            val p = (y * 1280 + if (found.reflected) 639 - 2*x else 2*x) * 3
+            current[k++] = ((77 * (rgb[p].toInt() and 255) + 150 * (rgb[p+1].toInt() and 255) +
+                29 * (rgb[p+2].toInt() and 255) + 128) shr 8).toByte()
+        }
+        return true
+    }
+
+    // Count local differences after brightness compensation. Allow an edge
+    // (wire, ring, printed number) to move up to four flat pixels in either axis.
+    private fun peak(picture: ByteArray, reference: ByteArray): Int {
+        offsets.fill(0)
+        var samples = 0
+        for (y in 60 until 260 step 8) for (x in 60 until 260 step 8) {
+            val i = y * SIDE + x
+            offsets[255 + (picture[i].toInt() and 255) - (reference[i].toInt() and 255)]++
+            samples++
+        }
+        var mid = samples / 2
+        var index = 0
+        while (mid >= offsets[index]) mid -= offsets[index++]
+        val shift = index - 255
+        blocks.fill(0)
+        for (y in 23..297) {
+            val dy = y - 160
+            for (x in 23..297) {
+                val dx = x - 160
+                if (dx * dx + dy * dy >= 137 * 137) continue
+                val i = y * SIDE + x
+                val value = picture[i].toInt() and 255
+                if (value == 114) continue // warp padding
+                val expected = value - shift
+                val delta = expected - (reference[i].toInt() and 255)
+                if (abs(delta) <= 32) continue
+                var different = true
+                search@ for (row in -2..2) {
+                    val start = i + row * SIDE
+                    for (j in start-2..start+2) {
+                        val d = expected - (reference[j].toInt() and 255)
+                        if (if (delta > 0) d <= 32 else d >= -32) {
+                            different = false
+                            break@search
+                        }
+                    }
+                }
+                if (different) blocks[y / CELL * CELLS + x / CELL]++
+            }
+        }
+        var best = 0
+        for (y in 1 until CELLS) for (x in 1 until CELLS) {
+            val j = y * CELLS + x
+            best = maxOf(best, blocks[j] + blocks[j-1] + blocks[j-CELLS] + blocks[j-CELLS-1])
+        }
+        return best
+    }
+
+    private fun changedNear(p: Point): Boolean {
+        val x = ((160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE) / CELL).roundToInt()
+        val y = ((160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE) / CELL).roundToInt()
+        var sum = 0
+        for (r in maxOf(0, y-1)..minOf(CELLS-1, y)) for (c in maxOf(0, x-1)..minOf(CELLS-1, x)) {
+            sum += blocks[r * CELLS + c]
+        }
+        return sum >= 6
+    }
+
+    private companion object {
+        const val SIDE = 320
+        const val CELL = 10
+        const val CELLS = SIDE / CELL
+    }
+}

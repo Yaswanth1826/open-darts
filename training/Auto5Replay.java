@@ -111,8 +111,8 @@ class Auto5Replay {
             hints = new ArrayList<>();
             for (int i=input.readInt(); i>0; i--) hints.add(new Point(input.readDouble(),input.readDouble()));
             var before = new FrameDetections(corners, old.stream().map(it -> pixel(it.getBoard())).toList(),
-                List.of(),true,List.of(),image(),null,null);
-            var after = new FrameDetections(corners, marks, strengths,true,List.of(),image(),null,null);
+                List.of(),true,List.of(),image(),null,null,mirrored);
+            var after = new FrameDetections(corners, marks, strengths,true,List.of(),image(),null,null,mirrored);
             var baseline = new Auto5Replay().run(version-1, mirrored, old, before, after);
             System.out.println("next");
             var result = new Auto5Replay().run(version, mirrored, old, before, after);

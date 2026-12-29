@@ -22,7 +22,7 @@ class Auto4Replay {
         for (int i=0; i<rgb.length; i++) rgb[i] = grey[i/3];
         var corners = BoardGeometry.INSTANCE.getMODEL_CALIBRATION_POINTS().stream().map(Auto4Replay::pixel).toList();
         var tips = old.stream().map(it -> pixel(it.getBoard())).toList();
-        return new FrameDetections(corners, tips, List.of(), true, List.of(), new ColorFrame(640,640,rgb), null, null);
+        return new FrameDetections(corners, tips, List.of(), true, List.of(), new ColorFrame(640,640,rgb), null, null, false);
     }
 
     static void motion(DataInputStream input) throws IOException {

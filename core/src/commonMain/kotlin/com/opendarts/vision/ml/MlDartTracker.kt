@@ -104,6 +104,7 @@ data class MlTrackerConfig(
     val auto3: Boolean = false,
     val videoRecovery: Boolean = false,
     val fusion: Boolean = false,
+    val verifyPulls: Boolean = false,
 ) {
     companion object {
         /** The tracker as it was before the replay-tested changes (also the default), for comparing against or switching back. */
@@ -120,6 +121,7 @@ data class MlTrackerConfig(
         val EXPERIMENTAL = MlTrackerConfig(commitSightings = 2, commitScore = 0.75f, freshWhilePending = true, followMissingCorner = true, missSightings = 2)
         val AUTO4 = EXPERIMENTAL.copy(auto3 = true, videoRecovery = true)
         val AUTO5 = AUTO4.copy(fusion = true)
+        val VERIFIED = AUTO5.copy(verifyPulls = true)
     }
 }
 
@@ -213,6 +215,7 @@ class MlDartTracker(
     private var scene = SceneMotion(config.handChangeShare)
     private var calmLooks = 0
     private var interruptedWithDarts = false
+    private val proof = if (config.verifyPulls) VisitProof() else null
     private var vacantLooks = 0
     private var vacantSince = 0L
     val checkingRemoval: Boolean get() = config.fusion && (vacantLooks > 0 || interruptedWithDarts)
@@ -308,6 +311,7 @@ class MlDartTracker(
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
         finishClearCheck()
+        proof?.reset()
         known.clear()
         history?.clear()
         candidates.clear()
@@ -335,6 +339,7 @@ class MlDartTracker(
     /** Reacquire the camera fit. Scored and ignored tips belong to the board, even if its pixels change. */
     fun rescan() {
         finishClearCheck()
+        if (darts == 0) proof?.reset()
         clearObservations()
         state = TrackerState.WAITING_FOR_BOARD
         corners = null
@@ -357,6 +362,7 @@ class MlDartTracker(
     /** Forgets the darts and takes the board as empty. */
     fun markBoardEmpty() {
         finishClearCheck()
+        proof?.reset()
         adopt(0)
         known.clear()
         clearObservations()
@@ -386,6 +392,7 @@ class MlDartTracker(
         val aligned = found.aligned != null
         val moving = aligned && rawShift > config.trustRawFraction * hypot(frame.width.toDouble(), frame.height.toDouble())
         if (moving) {
+            if (darts == 0) proof?.reset()
             // Previous raw pixels cannot prove an impact or removal after a camera shift.
             reference.clear()
             referenceFrame = null
@@ -651,7 +658,32 @@ class MlDartTracker(
         // Count only fresh, registered, calm, genuinely blank looks. An arriving
         // dart can complete an already established changeover, never start one.
         var cleared = false
-        if (config.fusion) {
+        if (proof != null) {
+            val counted = known.filterNot { it.ignored }
+            val missing = counted.isNotEmpty() && counted.all { it in unseen && it.misses > 0 }
+            val stable = aligned && found.fresh && steady && !moving
+            val blank = stable && found.darts.isEmpty() && found.heldDarts.isEmpty() &&
+                arrived.isEmpty() && candidates.isEmpty() && temporal == null
+            if (blank && counted.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
+            if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
+            val check = if (blank && missing) proof.check(found, counted.map { it.board }) else null
+            if (check?.accepted == true) {
+                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500) {
+                    vacantSince = nowMillis
+                    vacantLooks = 0
+                    log?.invoke("auto5 blank start at=$nowMillis darts=$darts interrupted=$interruptedWithDarts")
+                }
+                vacantLooks++
+                cleared = vacantLooks >= 2 && nowMillis - vacantSince in 100..2500
+                if (cleared) proof.cleared()
+            } else {
+                vacantLooks = 0
+            }
+            if (stable) interruptedWithDarts = false
+            if (check != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
+                log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks")
+            }
+        } else if (config.fusion) {
             val counted = known.filterNot { it.ignored }
             val allGone = counted.isNotEmpty() && counted.all { it in unseen && it.misses > 0 }
             if (!aligned || !found.fresh || moving || handInWay || !allGone) {
@@ -691,11 +723,14 @@ class MlDartTracker(
                 val partialLoss = config.auto3 && aligned && known.size >= config.maxDartsOnBoard &&
                     !boardEmptied && lastHandLook <= it.seenAt
                 val limit = if (!partialLoss && (lastHandLook > it.seenAt || it.vanished)) afterHand else config.removeAfterMissesNoHand
-                (cleared || it.misses >= limit).also { gone -> if (gone && !it.ignored) removed++ }
+                // A per-tip timer must never bypass the whole-visit proof. Keep
+                // partially hidden tips so a second dropout cannot end this visit.
+                val expired = (proof == null || it.ignored) && it.misses >= limit
+                (cleared || expired).also { gone -> if (gone && !it.ignored) removed++ }
             }
         }
         if (removed > 0) history?.clear()
-        if (config.fusion && removed > 0 && darts == 0) {
+        if ((config.fusion || proof != null) && removed > 0 && darts == 0) {
             // GameSession must receive the empty board before the new player's throw.
             events += TrackerEvent.DartsRemoved(0)
             log?.invoke("auto5 visit cleared at=$nowMillis blanks=$vacantLooks elapsedMs=${if (vacantLooks > 0) nowMillis-vacantSince else -1}")
@@ -705,6 +740,7 @@ class MlDartTracker(
         for (candidate in arrived) {
             history?.forget(candidate.board)
             if (darts >= config.maxDartsOnBoard) {
+                if (proof != null) continue
                 // Three darts are on the board, so a new one cannot be. A dart that is gone since a hand was about is either that
                 // dart moved (a hand nudged it) or one that was pulled out: the new dart takes its place, it is never refused.
                 val gone = unseen.filter { it in known && !it.ignored && lastHandLook > it.seenAt }
@@ -732,6 +768,7 @@ class MlDartTracker(
                 candidate.board = correction
                 candidate.pixel = fit.apply(correction)
             }
+            if (aligned && found.fresh) proof?.landed(found)
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)

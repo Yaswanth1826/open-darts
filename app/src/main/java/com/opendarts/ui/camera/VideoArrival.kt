@@ -140,7 +140,7 @@ internal class VideoArrival(
         }
         if (retained.isEmpty() && attempted == null && advice == null) return found
         return FrameDetections(found.corners, found.darts, found.strengths, true,
-            found.heldDarts + retained.map { fit.apply(it) }, aligned, attempted, advice)
+            found.heldDarts + retained.map { fit.apply(it) }, aligned, attempted, advice, mirrored)
     }
 
     /** Called after the normal hand, motion, removal and capacity checks. */

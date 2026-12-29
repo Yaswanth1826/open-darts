@@ -118,7 +118,7 @@ class ScoringCamera(
         accuracyFirst -> MlTrackerConfig.ACCURACY_FIRST
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
-    }.copy(auto3 = auto3 || auto4 || auto5, videoRecovery = auto4 || auto5, fusion = auto5)
+    }.copy(auto3 = auto3 || auto4 || auto5, videoRecovery = auto4 || auto5, fusion = auto5, verifyPulls = auto5)
     private val useVideo = (auto4 || auto5) && boardNet != null && net != null
     private val recorder = if (debuggable && useVideo) collector?.sequences(when {
         auto7 -> "auto7"
