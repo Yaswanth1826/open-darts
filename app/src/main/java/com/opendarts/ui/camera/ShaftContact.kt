@@ -40,6 +40,10 @@ internal object ShaftContact {
         fun origin(p: Double) = (round((p - 80) / 8).toInt() * 8).coerceIn(0, 480)
         val x = origin(320 + SCALE * target.x)
         val y = origin(320 - SCALE * target.y)
+        return fill(before, after, x, y, pair)
+    }
+
+    private fun fill(before: ByteArray, after: ByteArray, x: Int, y: Int, pair: FloatArray): Crop {
         var j = 0
         for (row in y until y + 160) for (col in x until x + 160) {
             val i = row * 640 + col
@@ -47,6 +51,14 @@ internal object ShaftContact {
             pair[j++] = (after[i].toInt() and 255) / 255f
         }
         return Crop(x, y, pair)
+    }
+
+    /** Centre the local net on an integer pixel without stride snapping. This
+     * changes the sampling phase of its 4-pixel output grid on a second look. */
+    fun centered(before: ByteArray, after: ByteArray, target: Point, pair: FloatArray): Crop {
+        val x = round(320 + SCALE*target.x - 80).toInt().coerceIn(0, 480)
+        val y = round(320 - SCALE*target.y - 80).toInt().coerceIn(0, 480)
+        return fill(before, after, x, y, pair)
     }
 
     /** Mirror both temporal channels together. A local pixel u maps to 159-u. */

@@ -7,10 +7,11 @@ import kotlin.math.hypot
 import kotlin.time.TimeSource
 
 /** Board millimetres. A review needs a second matching pair before it can move a score. */
-data class ContactAdvice(val personal: Point, val contact: Point, val review: Boolean, val adjacent: Boolean = false)
+data class ContactAdvice(val personal: Point, val contact: Point, val review: Boolean, val adjacent: Boolean = false,
+                         val remote: Boolean = false)
 
 /** Independent shaft evidence from two fresh, registered video frames. */
-data class TemporalArrival(val board: Point, val firstSeen: Long)
+data class TemporalArrival(val board: Point, val firstSeen: Long, val crossChecked: Boolean = false)
 
 /**
  * Where the network found the four calibration points (in frame pixels; null where one is missing) and the darts.

@@ -552,7 +552,9 @@ class MlDartTracker(
             }
             val advice = found.advice?.takeIf {
                 config.fusion && !config.accuracyFirst && aligned && found.fresh && steady && !moving && !holding &&
-                    unmatched.size == 1 && unseen.isEmpty() && adoptNext == 0 &&
+                    (unmatched.size == 1 && unseen.isEmpty() || it.remote && it.review && score >= .8f &&
+                        unmatched.none { other -> other.first !== board && dist(other.first, board) <= 40 } &&
+                        known.none { d -> dist(d.board, board) <= 40 }) && adoptNext == 0 &&
                     dist(it.personal, board) <= .25 && known.none { d ->
                         val clearance = if (it.adjacent) config.sameDartMm else 20.0
                         dist(d.board, board) <= clearance || dist(d.board, it.contact) <= clearance
@@ -632,7 +634,8 @@ class MlDartTracker(
             nowMillis - temporal.firstSeen in 100..1200 &&
             known.none { dist(it.board, temporal.board) <= 20.0 }) {
             val p = temporal.board
-            if (hypot(p.x, p.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS && BoardGeometry.wireMarginMm(p) >= 2.0) {
+            val clearance = if (config.fusion && temporal.crossChecked) 1.0 else 2.0
+            if (hypot(p.x, p.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS && BoardGeometry.wireMarginMm(p) >= clearance) {
                 val recovered = Candidate(p, fit.apply(p), looks, seen = 2, best = 0f, bornMs = temporal.firstSeen)
                 recovered.freshSightings = 2
                 confirmed += recovered

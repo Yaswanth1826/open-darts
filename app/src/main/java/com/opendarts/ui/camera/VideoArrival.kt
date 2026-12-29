@@ -23,6 +23,9 @@ internal class VideoArrival(
     private val cropNet: ((ShaftContact.Crop) -> ShaftContact.Estimate?)? = null,
 ) {
     var motionSearch = false
+    var targeted = false
+    // Reuse a successful search window on the confirmation frame only.
+    private var retryCentre: Point? = null
     private val locator by lazy { ImpactLocator() }
     private val mirrorValues by lazy { FloatArray(160 * 160 * 2) }
     private val cropValues by lazy { FloatArray(160 * 160 * 2) }
@@ -62,13 +65,15 @@ internal class VideoArrival(
         referenceCorners = null
         currentCorners = null
         proposal = null
+        retryCentre = null
         attempted = null
     }
 
     fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long): FrameDetections =
         read(found, known, mirrored, now, capture = false)
 
-    fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long, capture: Boolean): FrameDetections {
+    fun read(found: FrameDetections, known: List<RememberedDart>, mirrored: Boolean, now: Long,
+             capture: Boolean, hints: List<Point> = emptyList()): FrameDetections {
         probe = null
         val aligned = found.aligned
         val corners = found.calibration
@@ -105,18 +110,32 @@ internal class VideoArrival(
         val first = proposal
         val next = when {
             !ready || newMarks.isNotEmpty() -> null
-            motionSearch && !cropFailed && cropNet != null -> locate(now, old, capture, first, mirrored)
+            motionSearch && !cropFailed && cropNet != null -> locate(now, old, capture, first, mirrored, hints)
             changed() -> search(now, old, capture, first)
             else -> null
         }
         val index = newMarks.singleOrNull()
-        val advice = if (ready && index != null && cropNet != null && !cropFailed)
-            review(tips[index], found.strengthOf(index), old, capture) else null
+        val advice = when {
+            cropNet == null || cropFailed -> null
+            ready && index != null -> review(tips[index], found.strengthOf(index), old, capture)
+            targeted && known.size < 3 && comparable && at != null && now-at in 65..2500 &&
+                newMarks.size in 1..2 -> {
+                // A weak mark far from the landing can be an old dart read
+                // differently. It must not block checking an isolated wire call.
+                val strong = newMarks.singleOrNull { found.strengthOf(it) >= .8f }
+                if (strong != null && newMarks.all { i -> i == strong ||
+                        found.strengthOf(i) < .6f && distance(tips[i], tips[strong]) > 40 } &&
+                    old.none { distance(it, tips[strong]) <= 40 })
+                    review(tips[strong], found.strengthOf(strong), old, capture, remote = true)
+                else null
+            }
+            else -> null
+        }
         proposal = next
         if (first != null && next != null && now-first.firstSeen in 100..1200 &&
             distance(first.board, next.board) <= 2 &&
             BoardGeometry.hitInPicture(first.board) == BoardGeometry.hitInPicture(next.board)) {
-            attempted = first
+            attempted = if (first.crossChecked && !next.crossChecked) first.copy(crossChecked = false) else first
             proposal = null
         }
         if (retained.isEmpty() && attempted == null && advice == null) return found
@@ -160,7 +179,7 @@ internal class VideoArrival(
         null
     }
 
-    private fun review(raw: Point, score: Float, old: List<Point>, capture: Boolean): ContactAdvice? {
+    private fun review(raw: Point, score: Float, old: List<Point>, capture: Boolean, remote: Boolean = false): ContactAdvice? {
         // A displacement of 12 mm along the shaft and 3 mm across it cannot
         // change a score more than 12.5 mm from a wire. Skip clear singles.
         val margin = BoardGeometry.wireMarginMm(raw)
@@ -178,17 +197,23 @@ internal class VideoArrival(
         val along = dx*hit.axisX + dy*hit.axisY
         val across = abs(dx*hit.axisY - dy*hit.axisX)
         val different = BoardGeometry.hitInPicture(raw) != BoardGeometry.hitInPicture(p)
+        // Clear high-confidence agreements need no shaft corridor scan.
+        if (targeted && !different && score !in .55f..<.75f && !adjacent) return null
         val clear = support >= 10 && hit.shaft >= 1.5 && hit.axisLength >= 10 &&
             hypot(p.x, p.y) <= 170 && old.none { distance(p, it) <= (if (adjacent) 8 else 20) } &&
             shaftChanges(hit).size >= 32
         val marginAtContact = BoardGeometry.wireMarginMm(p)
         // A near-wire correction outside Auto 5's gate needs agreement in
         // both orientations on each of the two fresh observations.
-        val corroborated = motionSearch && !adjacent && clear && different && support >= 12 &&
+        val corroborated = !remote && motionSearch && !adjacent && clear && different && support >= 12 &&
             along in 5.0..12.0 && across <= 2 && marginAtContact >= .25 &&
             (along < 6 || marginAtContact < 1) && agrees(crop, hit, 1.5)
         val advice = when {
             !clear -> null
+            remote && different && along in 6.0..12.0 && across <= 2 && support >= 13 &&
+                marginAtContact >= .5 && agrees(crop, hit, 1.25) ->
+                ContactAdvice(raw, p, review = true, remote = true)
+            remote -> null
             // A second tip beside an existing dart can land inside the old
             // change window. Require both the old mark and a distinct shaft.
             adjacent && support >= 12 && hit.shaft >= 3 && !different && distance(raw, p) <= 3 ->
@@ -223,11 +248,25 @@ internal class VideoArrival(
     }
 
     /** Motion locates a crop, never a score. A second fresh view is still required. */
-    private fun locate(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?, mirrored: Boolean): TemporalArrival? {
+    private fun locate(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?,
+                       mirrored: Boolean, hints: List<Point>): TemporalArrival? {
         val start = System.currentTimeMillis()
         val retry = first?.takeIf { now-it.firstSeen in 100..1200 }
         val region = locator.locate(before, current, mirrored)
         if (locator.broad || locator.residual < 8) return null
+        val previous = retryCentre.takeIf { retry != null }
+        retryCentre = null
+        // Faint motion blur may resemble a complete shaft. Require a
+        // footprint of at least two dozen registration-resistant grid sites
+        // before letting weaker evidence augment the Auto 6 path.
+        val canRetry = targeted && locator.residual >= 24
+        if (canRetry) {
+            // A sub-threshold Personal mark only aims a new shaft search.
+            // It is never passed to the tracker as a detected dart.
+            val hint = hints.filter { h -> old.none { distance(it, h) <= 20 } }.singleOrNull()
+            if (hint != null) hinted(hint, old, capture, now, mirrored)?.let { return it }
+            if (previous != null) return refine(previous, old, capture, now, mirrored)
+        }
         val centre = retry?.board ?: region
         if (centre != null) {
             val crop = ShaftContact.videoCrop(before, current, centre, cropValues)
@@ -249,11 +288,69 @@ internal class VideoArrival(
                     signature = Signature(p, indices, ByteArray(indices.size) { current[indices[it]] })
                     return TemporalArrival(p, now)
                 }
+                if (canRetry && support >= 6 && hit.shaft >= 1 && facesCamera && distance(p, centre) <= 48) {
+                    refine(p, old, capture, now, mirrored)?.let { return it }
+                }
                 if (retry != null) return null
             }
         }
         if (!changed()) return null
         return search(now, old, capture, null)
+    }
+
+    /** Raw Personal peaks can guide a crop, but cannot create or retain a dart.
+     * Use the original detector orientation only to map the aim point. */
+    fun weakHints(flat: TwoPassDetector.FlatObservation?): List<Point> {
+        if (!targeted || flat == null) return emptyList()
+        return flat.marks.filter { it.cls == com.opendarts.vision.ml.DartClass.DART && it.score in .12f..<.35f }
+            .map {
+                val x = if (flat.mirrored) 1.0 - it.x else it.x
+                Point((x-.5)/TwoPassDetector.FLAT_SCALE, (.5-it.y)/TwoPassDetector.FLAT_SCALE)
+            }
+    }
+
+    private fun hinted(hint: Point, old: List<Point>, capture: Boolean, now: Long, mirrored: Boolean): TemporalArrival? {
+        val crop = ShaftContact.videoCrop(before, current, hint, cropValues)
+        val hit = local(crop) ?: return null
+        val p = hit.board
+        if (hit.axisLength < 10 || hit.shaft < .5 || hit.tip < 3 || hit.tip+hit.shaft < 4 ||
+            (if (mirrored) hit.axisX < .3 else hit.axisX > -.3) ||
+            distance(hint, p) > 3 || hypot(p.x, p.y) > 170 || old.any { distance(p,it) <= 20 } ||
+            BoardGeometry.wireMarginMm(p) < 2 || BoardGeometry.hitInPicture(p) != BoardGeometry.hitInPicture(hint)) return null
+        return proposalFrom(crop, hit, capture, now, "hint", 64)
+    }
+
+    /** Retry a displaced or uncertain peak at a different sampling phase.
+     * Both time channels are flipped together for the orientation check.
+     * They are still one observation. Only a new frame can confirm it. */
+    private fun refine(aim: Point, old: List<Point>, capture: Boolean, now: Long, mirrored: Boolean): TemporalArrival? {
+        val crop = ShaftContact.centered(before, current, aim, cropValues)
+        val hit = local(crop) ?: return null
+        val p = hit.board
+        if (distance(p,aim) > 14 || hypot(p.x,p.y) > 170 || old.any { distance(p,it) <= 20 } ||
+            hit.axisLength < 10 || hit.tip+hit.shaft < 8 || hit.shaft < 1.5 ||
+            (if (mirrored) hit.axisX < .2 else hit.axisX > -.2)) return null
+        val margin = BoardGeometry.wireMarginMm(p)
+        if (margin < 1 || margin < 2 && hit.tip+hit.shaft < 12) return null
+        val reverse = local(ShaftContact.reflect(crop, mirrorValues)) ?: return null
+        val second = ShaftContact.unreflect(crop, reverse)
+        if (second.axisLength < 10 || second.shaft < 1.5 || second.tip+second.shaft < 8 ||
+            hit.axisX*second.axisX + hit.axisY*second.axisY < .9 ||
+            distance(p,second.board) > 1.5 || BoardGeometry.wireMarginMm(second.board) < 1 ||
+            BoardGeometry.hitInPicture(p) != BoardGeometry.hitInPicture(second.board)) return null
+        val result = proposalFrom(crop, hit, capture, now, "phase", 40) ?: return null
+        retryCentre = aim
+        return result.copy(crossChecked = true)
+    }
+
+    private fun proposalFrom(crop: ShaftContact.Crop, hit: ShaftContact.Estimate, capture: Boolean,
+                             now: Long, source: String, required: Int): TemporalArrival? {
+        val indices = shaftChanges(hit)
+        if (indices.size < required) return null
+        if (capture) probe = Probe(before.copyOf(), hit, true, crop.x to crop.y)
+        signature = Signature(hit.board, indices, ByteArray(indices.size) { current[indices[it]] })
+        log?.invoke("auto7 $source ${BoardGeometry.hitInPicture(hit.board)} pixels=${indices.size} support=${hit.tip+hit.shaft}")
+        return TemporalArrival(hit.board, now)
     }
 
     private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?): TemporalArrival? {
