@@ -61,6 +61,7 @@ data class CameraStatus(
     val auto3: Boolean = false,
     val auto4: Boolean = false,
     val auto5: Boolean = false,
+    val auto6: Boolean = false,
 )
 
 /**
@@ -105,6 +106,7 @@ class ScoringCamera(
     private val auto3: Boolean = false,
     private val auto4: Boolean = false,
     private val auto5: Boolean = false,
+    private val auto6: Boolean = false,
     private val candidateNet: DartNet? = null,
     private val onComparison: (ComparisonLook?) -> Unit = {},
 ) {
@@ -117,7 +119,7 @@ class ScoringCamera(
     private val video = if ((auto4 || auto5) && boardNet != null && net != null) VideoLoop(auto5) else null
     private var videoSample: VideoLoop.Sample? = null
     private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
-    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null) }
+    private val arrival = shaft?.let { VideoArrival(it::estimate, trackerLog, if (auto5) it::crop else null).apply { motionSearch = auto6 } }
     private val sectionReader = sectionNet?.let { SectionReader(it) }
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let {
@@ -559,7 +561,7 @@ class ScoringCamera(
                     MlDartTracker.Inspection(probe.personal ?: probe.estimate.board, probe.confidence ?: 0f,
                         if (probe.personal != null) "fusion" else "shaft", decision)
                 }
-                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe, auto5)
+                diagnostics.observe(detector2, target, unsettled, now, lastTiming, net as? TfliteDartNet, video != null, probe, auto5, auto6)
             }
         }
         val warning = health.check(tracker.boardToPixel.takeIf { stable }, colour.width, colour.height, tracker.cornerUncertaintyMm) { x, y ->
@@ -572,7 +574,8 @@ class ScoringCamera(
             collected = collected, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
             auto3 = auto3,
             auto4 = auto4 && video != null,
-            auto5 = auto5 && video != null,
+            auto5 = auto5 && !auto6 && video != null,
+            auto6 = auto6 && video != null,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
                 boardCalibrator?.last?.state != BoardLook.State.HELD }))
         events.forEach { event ->
