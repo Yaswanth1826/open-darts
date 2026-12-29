@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
 import com.opendarts.ui.camera.DetectionOptions
+import com.opendarts.ui.camera.SequenceRecorder
 import com.opendarts.ui.camera.TrainingCollector
 import com.opendarts.ui.common.SectionLabel
 import com.opendarts.ui.common.findActivity
@@ -71,6 +72,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
     var requirement by remember { mutableStateOf(SoundSetting.fullCaller(context)) }
     var simulate by remember { mutableStateOf(entitlements.simulateFreePlan) }
     var tips by remember { mutableStateOf(false) }
+    var sequences by remember { mutableStateOf(SequenceRecorder.enabled(context)) }
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
     var accuracyFirst by remember { mutableStateOf(DetectionOptions.accuracyFirstTracker(context)) }
     val candidatePresent = remember { DetectionOptions.candidatePresent(context) }
@@ -163,6 +165,21 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                 }
             }
             if (entitlements.isDebugBuild) {
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Save impact sequences", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+                            Text(
+                                "Auto 4 to 7, starting next camera game. Saves short grayscale bursts of the full camera view around motion, including people in view. No audio or uploads. Up to 96 ZIP files per session in Download/OpenDarts/Sequences. Delete them in Files. Independent of photos.",
+                                color = Pal.Muted, fontFamily = Body, fontSize = 13.sp,
+                            )
+                        }
+                        Switch(
+                            checked = sequences, onCheckedChange = { sequences = it; SequenceRecorder.setEnabled(context, it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Pal.Lime, checkedThumbColor = Pal.OnLime, uncheckedTrackColor = Pal.Raised, uncheckedThumbColor = Pal.Muted, uncheckedBorderColor = Pal.Line),
+                        )
+                    }
+                }
                 SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
                 if (candidatePresent) {
                     Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

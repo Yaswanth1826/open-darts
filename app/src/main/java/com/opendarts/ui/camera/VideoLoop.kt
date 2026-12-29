@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * thread (including the GPU delegates). Never retain a CameraX buffer or queue
  * stale RGB frames while the network is busy.
  */
-internal class VideoLoop(private val fast: Boolean = false, private val cacheReference: Boolean = false) {
+internal class VideoLoop(private val fast: Boolean = false, private val cacheReference: Boolean = false, private val recorder: SequenceRecorder? = null) {
     data class Sample(
         val time: Long, val grey: GrayFrame, val pose: BoardFlow.Pose?,
         val onset: Long?, val sequence: Long, val trackMs: Long, val interrupted: Boolean,
@@ -60,6 +60,7 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
         }
         val onset = pose?.let { activity.observe(it.view, now) }
         sequence++
+        recorder?.observe(sequence, now, grey, pose, interrupted, onset)
         val changed = onset != null || pose == null || pose.shift > 2 || interrupted
         if (!reset && !urgent && !changed && now - lastDispatch in 0..499) return
         if (key !== anchor || !busy.compareAndSet(false, true)) return
@@ -84,7 +85,10 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
     }
 
     fun close(cleanup: () -> Unit) {
-        worker.execute(cleanup)
+        worker.execute {
+            recorder?.close()
+            cleanup()
+        }
         worker.shutdown()
     }
 }

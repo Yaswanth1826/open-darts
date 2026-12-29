@@ -52,6 +52,7 @@ data class CameraStatus(
     val moved: Boolean = false,
     /** Training photos stored on the phone. */
     val collected: Int = 0,
+    val clipStatus: String? = null,
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
     val confirming: Boolean = false,
@@ -118,7 +119,14 @@ class ScoringCamera(
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
     }.copy(auto3 = auto3 || auto4 || auto5, videoRecovery = auto4 || auto5, fusion = auto5)
-    private val video = if ((auto4 || auto5) && boardNet != null && net != null) VideoLoop(auto5, cacheReference = auto7) else null
+    private val useVideo = (auto4 || auto5) && boardNet != null && net != null
+    private val recorder = if (debuggable && useVideo) collector?.sequences(when {
+        auto7 -> "auto7"
+        auto6 -> "auto6"
+        auto5 -> "auto5"
+        else -> "auto4"
+    }) else null
+    private val video = if (useVideo) VideoLoop(auto5, cacheReference = auto7, recorder = recorder) else null
     private var videoSample: VideoLoop.Sample? = null
     private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
     private val arrival = shaft?.let {
@@ -280,6 +288,7 @@ class ScoringCamera(
         val fit: Homography?,
         val darts: List<Point>,
         val unsettled: Boolean,
+        val sequence: Long?,
     ) {
         val suffix get() = if (unsettled) "-unsettled" else ""
     }
@@ -299,7 +308,8 @@ class ScoringCamera(
         val fix = org.json.JSONObject().put("was", was?.toString() ?: "").put("now", now?.toString() ?: "")
         seenAt?.let { toPixel.apply(it).let { p -> fix.put("wasPixel", org.json.JSONArray().put(p.x).put(p.y)) } }
         now?.let { toPixel.apply(BoardGeometry.centreOf(it)).let { p -> fix.put("nowPixel", org.json.JSONArray().put(p.x).put(p.y)) } }
-        collector?.save(shot.frame, shot.corners, shot.darts, TrainingCollector.fixNote(was?.toString(), now?.toString()) + shot.suffix, fix) { n ->
+        collector?.save(shot.frame, shot.corners, shot.darts, TrainingCollector.fixNote(was?.toString(), now?.toString()) + shot.suffix, fix,
+            sequenceSession = recorder?.session, sequenceFrame = shot.sequence) { n ->
             if (n >= 0) {
                 collected = n
                 lastStatus?.let { publish(it.copy(collected = n)) }
@@ -533,7 +543,15 @@ class ScoringCamera(
         if (wholeBoard != null) events.forEach { if (it is TrackerEvent.DartLanded) dartNetLog?.invoke("dart ${it.hit}") }
         val unsettled = (video != null && sharedCorners == null) || arrival?.pending == true || tracker.hasPendingDart || tracker.handInWay || tracker.state != com.opendarts.vision.TrackerState.READY
         lastCapture = tracker.cornerPixels?.let {
-            Capture(colour, it, tracker.boardToPixel, if (unsettled) emptyList() else tracker.dartPixels, unsettled)
+            Capture(colour, it, tracker.boardToPixel, if (unsettled) emptyList() else tracker.dartPixels, unsettled, sample?.sequence)
+        }
+        if (sample != null && recorder != null) {
+            recorder.result(ImpactWindows.Hint(sample.sequence,
+                sharedCorners?.takeUnless { boardCalibrator?.last?.state == BoardLook.State.HELD },
+                detector2?.reflected, tracker.handInWay, tracker.cameraMoved,
+                tracker.hasPendingDart || arrival?.pending == true,
+                events.filterIsInstance<TrackerEvent.DartLanded>().map { it.hit.toString() },
+                events.any { it is TrackerEvent.DartsRemoved }))
         }
         remembered = tracker.remembered()
         val lookMs = System.currentTimeMillis() - now
@@ -579,7 +597,7 @@ class ScoringCamera(
         }
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
-            collected = collected, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
+            collected = collected, clipStatus = recorder?.status, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
             auto3 = auto3,
             auto4 = auto4 && video != null,
             auto5 = auto5 && !auto6 && video != null,
@@ -627,7 +645,8 @@ class ScoringCamera(
             else -> return
         }
         lastSample = System.currentTimeMillis()
-        collector?.save(colour, corners, tracker.dartPixels, note, timing = lastTiming) { n ->
+        collector?.save(colour, corners, tracker.dartPixels, note, timing = lastTiming,
+            sequenceSession = recorder?.session, sequenceFrame = videoSample?.sequence) { n ->
             if (n >= 0) {
                 collected = n
                 lastStatus?.let { publish(it.copy(collected = n)) }

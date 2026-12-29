@@ -451,7 +451,7 @@ private fun StatusPill(status: CameraStatus, message: String, debug: Boolean, mo
             false -> "$mode \u00b7 "
             null -> ""
         }
-        "  \u00b7  $side${status.lookMs} ms"
+        (status.clipStatus?.let { "  $it" } ?: "") + "  \u00b7  $side${status.lookMs} ms"
     } else ""
     Box(modifier.clip(RoundedCornerShape(50)).background(Color(0xB3000000)).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(text, color = when {
