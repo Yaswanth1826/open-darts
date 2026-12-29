@@ -34,24 +34,40 @@ class Auto5Replay {
         return new ColorFrame(640,640,rgb);
     }
 
+    // Personal can see a reflected board, while the tracker samples changes
+    // in the original camera coordinates. Our camera is a canonical flat board.
+    static ColorFrame camera(ColorFrame aligned, boolean reflected) {
+        if (!reflected) return aligned;
+        byte[] source = aligned.getRgb(), result = new byte[source.length];
+        for (int i=0; i<640*640; i++) {
+            int j = (i/640)*640 + 639-i%640;
+            result[i*3] = result[i*3+1] = result[i*3+2] = source[j*3];
+        }
+        return new ColorFrame(640, 640, result);
+    }
+
     long now;
     MlDartTracker tracker;
     FrameDetections observation;
 
-    String run(boolean fusion, List<RememberedDart> old, FrameDetections before, FrameDetections after) {
+    String run(int version, boolean mirrored, List<RememberedDart> old, FrameDetections before, FrameDetections after) {
+        boolean fusion = version >= 5;
         var notes = new ArrayList<String>();
         var video = new VideoArrival((a,b) -> ShaftContact.INSTANCE.fullBoard(network(0,0,640)),
             s -> { notes.add(s); return Unit.INSTANCE; },
             fusion ? c -> ShaftContact.INSTANCE.decode(c, network(c.getX(), c.getY(),160)) : null);
-        tracker = new MlDartTracker((f, hint) -> video.read(observation, tracker.remembered(), false, now),
+        video.setMotionSearch(version >= 6);
+        tracker = new MlDartTracker((f, hint) -> video.read(observation, tracker.remembered(), mirrored, now),
             fusion ? MlTrackerConfig.Companion.getAUTO5() : MlTrackerConfig.Companion.getAUTO4());
         tracker.remember(old);
-        tracker.setLog(s -> { if (s.startsWith("auto5")) notes.add(s); return Unit.INSTANCE; });
+        tracker.setLog(s -> { if (s.startsWith("auto5") || Boolean.getBoolean("trace")) notes.add(s); return Unit.INSTANCE; });
+        var cameraBefore = camera(before.getAligned(), mirrored);
+        var cameraAfter = camera(after.getAligned(), mirrored);
         var scores = new ArrayList<String>();
         for (int i = 0; i < 7; i++) {
             observation = i<4 ? before : after;
             now = 1000 + 350L*i;
-            var events = tracker.process(observation.getAligned(), now);
+            var events = tracker.process(i<4 ? cameraBefore : cameraAfter, now);
             var landed = new ArrayList<Point>();
             for (var event : events) if (event instanceof TrackerEvent.DartLanded hit) {
                 scores.add(hit.getHit().toString() + "@" + (i-3));
@@ -61,6 +77,7 @@ class Auto5Replay {
                 e -> e instanceof TrackerEvent.DartsRemoved), tracker.getHasPendingDart(), landed);
             if (!scores.isEmpty()) break;
         }
+        if (Boolean.getBoolean("trace") && version == 6) System.err.println(notes);
         var mode = notes.stream().anyMatch(s -> s.startsWith("auto5 corrected")) ? "corrected" :
             notes.stream().anyMatch(s -> s.startsWith("auto5 agreement")) ? "fast" :
             notes.stream().anyMatch(s -> s.contains("crop review")) ? "review" : "normal";
@@ -68,6 +85,7 @@ class Auto5Replay {
     }
 
     public static void main(String[] args) throws IOException {
+        int version = Arrays.asList(args).contains("--auto6") ? 6 : 5;
         int count;
         while ((count = input.read()) != -1) {
             var old = new ArrayList<RememberedDart>();
@@ -79,12 +97,13 @@ class Auto5Replay {
                 marks.add(new Point(input.readDouble(),input.readDouble()));
                 strengths.add(input.readFloat());
             }
+            boolean mirrored = input.readBoolean();
             var before = new FrameDetections(corners, old.stream().map(it -> pixel(it.getBoard())).toList(),
                 List.of(),true,List.of(),image(),null,null);
             var after = new FrameDetections(corners, marks, strengths,true,List.of(),image(),null,null);
-            var baseline = new Auto5Replay().run(false, old, before, after);
+            var baseline = new Auto5Replay().run(version-1, mirrored, old, before, after);
             System.out.println("next");
-            var result = new Auto5Replay().run(true, old, before, after);
+            var result = new Auto5Replay().run(version, mirrored, old, before, after);
             System.out.println("target");
             var point = new Point(input.readDouble(), input.readDouble());
             System.out.println("result " + baseline + " " + result + " " + BoardGeometry.INSTANCE.hitInPicture(point));

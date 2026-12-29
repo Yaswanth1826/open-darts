@@ -1,4 +1,4 @@
-"""Auto 4 vs 5 on paired boards with fixed Personal outputs and repeated after-frames."""
+"""Auto 4 vs 5 or Auto 5 vs 6 on paired boards with fixed Personal outputs and repeated after-frames."""
 import argparse
 from collections import Counter
 import json
@@ -35,11 +35,17 @@ def run(args):
     counts = Counter()
     timing = {160: [], 640: []}
     runner = Path(__file__).with_name("Auto5Replay.java")
-    with subprocess.Popen([args.java, "-Xmx512m", "-cp", args.classpath, str(runner)],
+    versions = (5, 6) if args.auto6 else (4, 5)
+    command = [args.java, "-Xmx512m", "-cp", args.classpath, str(runner)]
+    if args.auto6:
+        command.append("--auto6")
+    with subprocess.Popen(command,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc, args.out.open("w") as out:
         for line in (args.folder / "pairs.jsonl").read_text().splitlines():
             row = json.loads(line)
-            points = marks(row)
+            # Withhold *all* new marks in the dropout run, including weak hints.
+            points = ([(320+x*SCALE, 320+y*SCALE, 1.) for x, y in row["old"]]
+                      if args.dropout else marks(row))
             with np.load(args.folder / (row["key"] + ".npz")) as data:
                 before, after = data["before"], data["after"]
             proc.stdin.write(bytes([len(row["old"])]))
@@ -48,8 +54,13 @@ def run(args):
             proc.stdin.write(struct.pack(">i", len(points)))
             for mark in points:
                 proc.stdin.write(struct.pack(">ddf", *mark))
+            proc.stdin.write(bytes([row["mirror"]]))
+            if row["mirror"]:
+                before, after = before[:, ::-1], after[:, ::-1]
             proc.stdin.write(before.tobytes())
             proc.stdin.write(after.tobytes())
+            if row["mirror"]:
+                before, after = before[:, ::-1], after[:, ::-1]
             proc.stdin.flush()
             calls = [[], []]
             index = 0
@@ -76,16 +87,18 @@ def run(args):
                     proc.stdin.write(struct.pack(">dd", (x-320)/SCALE, (320-y)/SCALE))
                     proc.stdin.flush()
                 elif fields[0] == "result":
-                    _, auto4, _, auto5, action, truth = fields
+                    _, base, _, trial, action, truth = fields
                     if not row["target"]:
                         truth = "-"
                     label = row["variant"] if row["target"] else "negative"
-                    for version, score in enumerate([auto4, auto5], 4):
+                    for version, score in zip(versions, [base, trial]):
                         status = "same" if score.split("@")[0] == truth and "," not in score else (
                             "miss" if score == "-" else "other")
                         counts[version, label, status] += 1
-                    print(json.dumps(dict(key=row["key"], auto4=auto4, auto5=auto5, truth=truth,
-                                          decision=action, calls=calls)), file=out, flush=True)
+                    result = {f"auto{v}": s for v, s in zip(versions, [base, trial])}
+                    result.update(key=row["key"], truth=truth, decision=action, calls=calls,
+                                  mirror=row["mirror"], dropout=args.dropout)
+                    print(json.dumps(result), file=out, flush=True)
                     break
                 else:
                     raise ValueError(fields)
@@ -104,4 +117,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--java", default="java")
     parser.add_argument("--classpath", required=True)
+    parser.add_argument("--auto6", action="store_true", help="compare Auto 5 with Auto 6")
+    parser.add_argument("--dropout", action="store_true", help="simulate Personal losing every new mark")
     run(parser.parse_args())
