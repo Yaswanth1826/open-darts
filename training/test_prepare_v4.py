@@ -1,0 +1,52 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import cv2
+import numpy as np
+
+from prepare_v4 import classify, photo_record, queue_item
+from label_photos import Photo
+
+
+class CaptureTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.photo = Path(folder.name) / "photo.jpg"
+        self.labels = self.photo.with_suffix(".labels.json")
+        self.meta = {"corners": [[42, 4], [58, 96], [4, 58], [96, 42]], "darts": [[23, 45]],
+                     "note": "fix-missed-T20", "fix": {"now": "T20", "nowPixel": [50, 20]}}
+        self.write()
+
+    def write(self):
+        data = cv2.imencode(".jpg", np.zeros((100, 100, 3), np.uint8))[1].tobytes()
+        comment = json.dumps(self.meta).encode()
+        self.photo.write_bytes(data[:2] + b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment + data[2:])
+
+    def test_requires_human_contacts(self):
+        record = dict(photo_record(self.photo), source="Training-auto7")
+        self.assertEqual("review", record["state"])
+        self.assertNotIn("darts", record)
+        self.assertEqual([], Photo(str(self.photo), queue_item(record)).darts)
+        self.labels.write_text(json.dumps(dict(self.meta, reviewed=True)))
+        self.assertEqual("reviewed", photo_record(self.photo)["state"])
+        self.meta["note"] += "-unsettled"
+        self.write()
+        self.assertEqual("unsettled", photo_record(self.photo)["state"])
+
+    def test_invalid_point_and_skip(self):
+        for state, fields in [("invalid", dict(darts=[[105, 23]])), ("skip", dict(skip=True))]:
+            self.labels.write_text(json.dumps(dict(self.meta, reviewed=True, **fields)))
+            self.assertEqual(state, photo_record(self.photo)["state"])
+
+    def test_identical_pixels_excluded_across_splits(self):
+        first = dict(photo_record(self.photo), source="TrainingV3", split="train", state="reviewed")
+        self.meta["note"] = "sample"
+        self.write()
+        second = dict(photo_record(self.photo), source="Holdout", split="legacy_val", state="skip")
+        new = dict(first, source="Training-auto7", split="reserve")
+        classify([first, second, new])
+        self.assertEqual(("duplicate", "skip", "legacy_overlap"),
+                         (first["state"], second["state"], new["state"]))

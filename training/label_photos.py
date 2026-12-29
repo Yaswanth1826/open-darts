@@ -65,6 +65,9 @@ class Photo:
         if "unsettled" in self.note:
             self.darts = []
             self.model = []
+        elif (entry or {}).get("manual_contacts") and not self.extra.get("reviewed"):
+            # V4 starts with no contacts. A corrected score is only a region.
+            self.darts = []
         elif saved is None and self.fix:
             self.apply_fix()
 
@@ -240,7 +243,8 @@ def main():
         key = cv2.waitKey(30) & 0xFF
         photo = view.photo
         if key in (ord("q"), 27):
-            photo.save() if len(photo.corners) == 4 else None
+            if len(photo.corners) == 4 and not (photo.entry or {}).get("manual_contacts"):
+                photo.save()
             break
         elif key == ord("z"):
             view.toggle_zoom(*state["mouse"])
