@@ -9,7 +9,7 @@ import numpy as np
 
 from audit_camera_side import horizontal_ratio
 from from_captures import load_meta
-from prepare_v4 import save
+from prepare_v4 import queue_item, save
 
 
 def side(corners):
@@ -40,18 +40,25 @@ def audit(folder):
     if len(keys) != len(train) or keys.intersection(
             r.get("pixels") for r in rows if r["split"] != "train" and r["state"] != "legacy_overlap"):
         raise ValueError("Duplicate training pixels or split overlap")
-    counts, pending, recheck = Counter(), Counter(), []
+    counts, pending, recheck, priority = Counter(), Counter(), [], []
     for row in train:
         counts[side(row["corners"])] += 1
     for row in rows:
         if row["state"] == "review":
             meta = load_meta(row["path"]) or {}
-            pending[side(meta.get("corners"))] += 1
+            view = side(meta.get("corners"))
+            pending[view] += 1
+            item = queue_item(row)
+            # Fixes first, then geometry. Older versions could miss the mirror flag.
+            item["score"] = 1 + 4 * row["note"].startswith("fix-") + 2 * view.startswith("left_")
+            item["reasons"].append("camera estimate " + view)
+            priority.append(item)
         if row["split"] == "train" and (row["state"] == "invalid" or (
                 row["state"] == "reviewed" and len(row["darts"]) > 3)):
             reason = "check contact bounds" if row["state"] == "invalid" else "check more than three marks"
             recheck.append(dict(path=row["path"], score=1, reasons=[reason], manual_contacts=True))
     save(folder / "recheck.json", recheck)
+    save(folder / "priority.json", sorted(priority, key=lambda x: -x["score"]))
     summary = dict(reviewed_train=counts, review_camera_estimates=pending, recheck=len(recheck))
     save(folder / "audit.json", summary)
     return summary
