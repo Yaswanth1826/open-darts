@@ -13,7 +13,8 @@ the rings. Your work is saved next to each photo as <photo>.labels.json, so you 
     1 2 3 4       then click: move that corner. They sit where the outer edge of the double ring meets the wire between
                   1 = the 5 and the 20, 2 = the 17 and the 3, 3 = the 8 and the 11, 4 = the 13 and the 6
     SPACE / n     photo is right, next        b   previous photo        x   leave this photo out of training
-    u             undo the last added dart    m   hide / show the network's own finds (cyan, with scores)    q / Esc   save and quit
+    u             undo the last added dart    m   hide / show the network's own finds (cyan, with scores)
+    q / Esc       quit. In V4 manual queues the current photo remains unsaved until SPACE or X.
 
 To re-check labels that were made before: python audit_labels.py <folders>, then python label_photos.py --queue audit.json
 goes through the photos where the network disagrees with the label, most suspicious first.
@@ -154,6 +155,8 @@ class View:
             lines.append("set corner %d: click it" % pending_corner)
         elif self.show_help:
             lines.append("LMB add tip   RMB remove   z zoom   1-4 corner   SPACE next   b back   x skip   u undo   m model marks   h hide this help   q quit")
+        if self.show_help and (p.entry or {}).get("manual_contacts"):
+            lines.append("Check even 'empty' photos. Mark each board contact. SPACE saves, X skips, Q leaves this photo unsaved.")
         if p.reasons:
             lines.append("AUDIT: " + ", ".join(p.reasons))
         if fix:
@@ -271,7 +274,10 @@ def main():
         elif key == ord("b") and state["i"] > 0:
             open_photo(state["i"] - 1)
     cv2.destroyAllWindows()
-    print("Now run: python from_captures.py %s --out my_photos" % (args.folder or "<each photo folder>"))
+    if any(entry.get("manual_contacts") for entry in entries.values()):
+        print("Reopen the same queue to continue. Reviewed photos will be skipped.")
+    else:
+        print("Now run: python from_captures.py %s --out my_photos" % (args.folder or "<each photo folder>"))
 
 
 if __name__ == "__main__":
