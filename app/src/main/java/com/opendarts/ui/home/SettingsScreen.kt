@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
 import com.opendarts.ui.camera.DetectionOptions
+import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.SequenceRecorder
 import com.opendarts.ui.camera.TrainingCollector
 import com.opendarts.ui.common.SectionLabel
@@ -197,6 +198,10 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                             })
                         }
                         Text(detectorMode.description, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                        if (remember(detectorMode) { DetectionOptions.personalAsset(context, detectorMode) } == TfliteDartNet.RGB_CANDIDATE) {
+                            Text(if (gpu) "Personal RGB checks the GPU against the processor once when the camera starts."
+                                else "Personal RGB runs on the processor.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                        }
                     }
                 } else {
                     Text("Model comparison needs dartnet_personal.tflite in the debug build.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)

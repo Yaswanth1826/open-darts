@@ -46,6 +46,18 @@ object DetectionOptions {
         COMPARE("Compare", "Run both on the same frames. Standard scores. Check Camera report after a visit. Running both slows the camera."),
     }
 
+    /** Keep the archived Auto 2 through 4 model available for direct comparison. */
+    fun personalAsset(context: Context, mode: DetectorMode): String {
+        val trial = when (mode) {
+            DetectorMode.PERSONAL, DetectorMode.COMPARE, DetectorMode.AUTO5,
+            DetectorMode.AUTO6, DetectorMode.AUTO7 -> true
+            else -> false
+        }
+        return if (trial && candidatePresent(context) &&
+            TfliteDartNet.RGB_CANDIDATE in context.assets.list("").orEmpty()) TfliteDartNet.RGB_CANDIDATE
+        else TfliteDartNet.CANDIDATE
+    }
+
     fun detectorMode(context: Context): DetectorMode {
         if (!candidatePresent(context)) return DetectorMode.STANDARD
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

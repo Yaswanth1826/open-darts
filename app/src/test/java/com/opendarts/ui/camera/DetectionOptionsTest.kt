@@ -13,6 +13,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DetectionOptionsTest {
     @Test
+    fun rgbExportIsLimitedToOptInModesAndCannotReplaceTheRollback() {
+        val app = RuntimeEnvironment.getApplication()
+        val flags = app.applicationInfo.flags
+        try {
+            app.applicationInfo.flags = flags or ApplicationInfo.FLAG_DEBUGGABLE
+            val assets = app.assets.list("").orEmpty()
+            val both = TfliteDartNet.CANDIDATE in assets && TfliteDartNet.RGB_CANDIDATE in assets
+            for (mode in DetectorMode.entries) {
+                val trial = mode in listOf(DetectorMode.AUTO5, DetectorMode.AUTO6, DetectorMode.AUTO7,
+                    DetectorMode.PERSONAL, DetectorMode.COMPARE)
+                assertEquals(if (both && trial) TfliteDartNet.RGB_CANDIDATE else TfliteDartNet.CANDIDATE,
+                    DetectionOptions.personalAsset(app, mode))
+            }
+            app.applicationInfo.flags = flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
+            assertEquals(TfliteDartNet.CANDIDATE, DetectionOptions.personalAsset(app, DetectorMode.AUTO5))
+        } finally {
+            app.applicationInfo.flags = flags
+        }
+    }
+
+    @Test
     fun personalAndComparisonAreOptInAndRequireADebugAsset() {
         val app = RuntimeEnvironment.getApplication()
         assertEquals(DetectorMode.STANDARD, DetectionOptions.detectorMode(app))

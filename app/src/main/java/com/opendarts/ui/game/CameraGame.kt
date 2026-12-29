@@ -126,20 +126,22 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         val auto7 = detectorMode == DetectionOptions.DetectorMode.AUTO7
         val auto = auto7 || auto6 || auto5 || auto4 || auto3 || detectorMode == DetectionOptions.DetectorMode.AUTO
         val personal = auto || detectorMode == DetectionOptions.DetectorMode.PERSONAL
-        var model = if (personal) TfliteDartNet.CANDIDATE else TfliteDartNet.chosen(context)
-        var primary = TfliteDartNet.loadOrNull(context, model, precise = (auto5 || auto6 || auto7) && DetectionOptions.preciseGpu(context))
+        val personalAsset = DetectionOptions.personalAsset(context, detectorMode)
+        var model = if (personal) personalAsset else TfliteDartNet.chosen(context)
+        var primary = TfliteDartNet.loadOrNull(context, model,
+            precise = (auto5 || auto6 || auto7) && DetectionOptions.preciseGpu(context), log = log::write)
         if (personal && primary == null) {
             model = TfliteDartNet.ASSET
             primary = TfliteDartNet.loadOrNull(context, model)
             saved = if (primary != null) "Personal could not load. Using Standard." else "Detector unavailable. Using classic detection."
         }
         val compare = detectorMode == DetectionOptions.DetectorMode.COMPARE && model == TfliteDartNet.ASSET
-        val autoSide = auto && model == TfliteDartNet.CANDIDATE && primary != null
+        val autoSide = auto && model == personalAsset && primary != null
         if (DetectionOptions.candidatePresent(context)) {
-            session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (Personal)" else TfliteDartNet.label(model)
+            session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (" + TfliteDartNet.label(model) + ")" else TfliteDartNet.label(model)
         }
         log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto3=$auto3 auto4=$auto4 auto5=$auto5 auto6=$auto6 auto7=$auto7")
-        val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, TfliteDartNet.CANDIDATE) else null
+        val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, personalAsset, log = log::write) else null
         if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")
         ScoringCamera(
             store,

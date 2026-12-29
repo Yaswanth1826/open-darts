@@ -18,14 +18,23 @@ import java.nio.ByteOrder
  * (see the `training` folder); without it the app falls back to the classic detection.
  * The standard and personal exports both accept and return float tensors. Their output layouts may differ.
  */
-class TfliteDartNet private constructor(private val model: ByteBuffer, private val wantGpu: Boolean, private val threads: Int, private val precise: Boolean) : DartNet, AutoCloseable {
+class TfliteDartNet private constructor(
+    private val model: ByteBuffer,
+    private val wantGpu: Boolean,
+    private val threads: Int,
+    private val precise: Boolean,
+    private val checkRgb: Boolean,
+    private val log: ((String) -> Unit)?,
+) : DartNet, AutoCloseable {
     private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
     private var gpu: Delegate? = null
     private var gpuTried = false
+    private var rejected = false
 
     /** What the network is really running on, for the test log: the GPU may have been asked for and refused. */
     val backend: String get() = when {
         gpu != null -> if (precise) "gpu-precise" else "gpu"
+        rejected -> "cpu$threads(gpu parity failed)"
         wantGpu && gpuTried -> "cpu$threads(gpu refused)"
         wantGpu -> "cpu$threads(gpu pending)"
         else -> "cpu$threads"
@@ -57,43 +66,77 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
             for (i in rgb.indices) values[i] = LUT[rgb[i].toInt() and 0xFF]
         }
         input.asFloatBuffer().put(values)
-        input.rewind()
-        output.rewind()
-        if (wantGpu && !gpuTried) tryGpu()
-        try {
-            interpreter.run(input, output)
-        } catch (e: Throwable) {
-            if (gpu == null) throw e
-            useProcessor()
-            output.rewind()
-            interpreter.run(input, output)
+        val haveOutput = wantGpu && !gpuTried && tryGpu()
+        if (!haveOutput) {
+            try {
+                infer(interpreter)
+            } catch (e: Throwable) {
+                if (gpu == null) throw e
+                useProcessor()
+                log?.invoke("GPU runtime failure, falling back to $backend")
+                infer(interpreter)
+            }
         }
-        output.rewind()
-        output.asFloatBuffer().get(result)
         val dims = outputShape.filter { it > 1 }
         return YoloDecoder.decode(result, dims[0], dims[1], inputSize, scoreThreshold = YoloDecoder.WEAK_SCORE, suppressDistance = YoloDecoder.TIP_SEPARATION)
     }
 
-    /**
-     * The graphics chip is much faster on phones that support it. Its delegate must be made on the thread that runs the network, so it is
-     * made on the first look, not when the model is loaded. A phone or model it cannot handle stays on the processor.
-     */
-    private fun tryGpu() {
-        gpuTried = true
-        if (!CompatibilityList().use { it.isDelegateSupportedOnThisDevice }) return
-        val delegate = if (precise) GpuDelegate(GpuDelegateFactory.Options().setPrecisionLossAllowed(false))
-            else GpuDelegate()
-        try {
-            val onGpu = Interpreter(model, Interpreter.Options().addDelegate(delegate))
-            onGpu.run(input, output)
-            interpreter.close()
-            interpreter = onGpu
-            gpu = delegate
-        } catch (e: Throwable) {
-            runCatching { delegate.close() }
-        }
+    private fun infer(engine: Interpreter) {
         input.rewind()
         output.rewind()
+        engine.run(input, output)
+        output.rewind()
+        output.asFloatBuffer().get(result)
+    }
+
+    /** Create and use the delegate on the analyzer thread. Returns true if the
+     * first frame already has a usable result, including a rejected GPU trial. */
+    private fun tryGpu(): Boolean {
+        gpuTried = true
+        var pending: GpuDelegate? = null
+        var trial: Interpreter? = null
+        var reference: FloatArray? = null
+        try {
+            if (!CompatibilityList().use { it.isDelegateSupportedOnThisDevice }) {
+                log?.invoke("GPU unavailable, using $backend")
+                return false
+            }
+            if (checkRgb) {
+                // Both interpreters see the identical normalized RGB bytes. Retain
+                // the CPU result until the delegate passes, even if it throws.
+                infer(interpreter)
+                reference = result.copyOf()
+            }
+            val delegate = if (precise) GpuDelegate(GpuDelegateFactory.Options().setPrecisionLossAllowed(false))
+                else GpuDelegate()
+            pending = delegate
+            val accelerated = Interpreter(model, Interpreter.Options().addDelegate(delegate))
+            trial = accelerated
+            infer(accelerated)
+            if (reference != null) {
+                val check = PersonalParity.compare(reference, result)
+                log?.invoke("Personal RGB parity precise=$precise meanXY=${check.meanXY} maxScoreDelta=${check.maxScoreDelta} accepted=${check.accepted}")
+                if (!check.accepted) {
+                    rejected = true
+                    reference.copyInto(result)
+                    return true
+                }
+            }
+            interpreter.close()
+            interpreter = accelerated
+            gpu = delegate
+            trial = null
+            pending = null
+            // Reuse the checked frame. Preserve the existing warm-up for other models.
+            return checkRgb
+        } catch (e: Throwable) {
+            log?.invoke("GPU startup failed (${e.javaClass.simpleName}), using CPU")
+            reference?.copyInto(result)
+            return reference != null
+        } finally {
+            runCatching { trial?.close() }
+            runCatching { pending?.close() }
+        }
     }
 
     private fun useProcessor() {
@@ -115,6 +158,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
     companion object {
         const val ASSET = "dartnet.tflite"
         const val CANDIDATE = "dartnet_personal.tflite"
+        const val RGB_CANDIDATE = "personal_rgb.tflite"
         private val LUT = FloatArray(256) { it / 255f }
 
         private const val PREFS = "opendarts_detector"
@@ -133,6 +177,7 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
             "dartnet_yolox_nano.tflite" -> "YOLOX-Nano"
             ASSET -> "Standard"
             CANDIDATE -> "Personal"
+            RGB_CANDIDATE -> "Personal RGB"
             else -> asset.removePrefix("dartnet").removePrefix("_").removeSuffix(".tflite").replace('_', ' ').ifBlank { "Default" }
         }
 
@@ -148,10 +193,13 @@ class TfliteDartNet private constructor(private val model: ByteBuffer, private v
         }
 
         /** The loaded model, or null when the model file is not in the app or cannot be loaded. */
-        fun loadOrNull(context: Context, asset: String = ASSET, precise: Boolean = false): TfliteDartNet? = runCatching {
+        fun loadOrNull(
+            context: Context, asset: String = ASSET, precise: Boolean = false, log: ((String) -> Unit)? = null,
+        ): TfliteDartNet? = runCatching {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
-            TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context), precise)
+            TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context),
+                precise, asset == RGB_CANDIDATE, log)
         }.getOrNull()
     }
 }
