@@ -23,7 +23,7 @@ def notebook():
     cell("""
         # Open Darts Personal update
 
-        Attach two private datasets, **darts-mine-all v1** and **personal_after_ab.zip**.
+        Attach two private datasets, **darts-mine-all v1** and **darts-mine-after-ab v1**.
         Use one GPU with Internet on for YOLOX and dependencies. Keep both inputs and outputs private.
 
         This fine-tune starts from the best Personal v1 weights with a new optimizer.
@@ -48,6 +48,15 @@ def notebook():
     """)
     cell((HERE / "kaggle_personal_inputs.py").read_text(encoding="utf-8") +
          f'\nmix, sizes, checkpoint = prepare_inputs(INPUT, scratch, "{SHA256}")')
+    cell("""
+        if sizes != dict(train=48180, val=739, test=238):
+            raise ValueError(f"Unexpected Personal v2 split sizes: {sizes}")
+        start = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        if start["start_epoch"] != 25 or start["model"]["head.cls_preds.0.weight"].shape[0] != 5:
+            raise ValueError("Expected the five-class Personal v1 epoch 25 checkpoint")
+        print("Verified Personal v1", checkpoint.name, "epoch", start["start_epoch"], "AP", start["best_ap"])
+        del start
+    """)
     scripts = ["yolox_darts/to_coco.py", "yolox_darts/exp_darts.py",
                "yolox_darts/export_tflite.py", "fold_personal_rgb.py"]
     cell("# Local helpers bundled with this notebook.\n" + "\n".join(
@@ -75,8 +84,9 @@ def notebook():
         exp = scratch / "exp_darts.py"
         run(sys.executable, src / "tools/train.py", "-f", exp, "-d", "1", "-b", BATCH,
             "--fp16", "-o", "-c", checkpoint, "basic_lr_per_img", "0.00003125",
-            "warmup_epochs", "1", "no_aug_epochs", "2", "eval_interval", "1")
-        best = scratch / "YOLOX_outputs/dartnet/best_ckpt.pth"
+            "warmup_epochs", "1", "no_aug_epochs", "2", "eval_interval", "1", cwd=WORK)
+        # Keep per-epoch recovery files and the training log in Kaggle output too.
+        best = WORK / "YOLOX_outputs/dartnet/best_ckpt.pth"
         if not best.is_file():
             raise RuntimeError("Training did not produce a validation best checkpoint")
         trained = WORK / "best_ckpt.pth"
