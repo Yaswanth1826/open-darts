@@ -44,6 +44,16 @@ The notebook checks input manifests and the checkpoint hash, combines 42,696 ori
 
 Check session status before submitting another version. Look for the verified epoch and AP, 48,180 train and 739 validation images after conversion, and the final best AP. Keep the root `best_ckpt.pth`, `dartnet.tflite` and `personal_rgb.tflite` together in a fresh private directory. The working directory also holds `YOLOX_outputs/dartnet/` with the training log and rolling checkpoints. If export fails, check that directory and the root for the validation best. The latest weights may differ from the best. Verify the exported pair locally before any app change.
 
+### Recovery from the cancelled run
+
+The original Personal v2 run ended with `CANCEL_ACKNOWLEDGED`. The two completed validations scored 73.32% and 75.38% AP across the five classes. Dart AP was 53.37% and 56.32%. The original v1 best scored 83.90% overall. The recovered checkpoint is for further training. Keep v1 on the phone.
+
+The trainer log and TensorBoard both end at 09:27:20 UTC on 30 December, epoch 3, iteration 2850 of 3012. The last visible 47/47 was a validation progress bar. No third validation or epoch 3 weights were saved. All three archived checkpoints have identical model tensors. The epoch 2 best and last_epoch files are identical, while latest has the older best AP metadata from before validation. The log gap alone cannot identify the cause of the interruption.
+
+The [private retry](https://www.kaggle.com/code/yaswann/open-darts-yolox-personal-v2-retry) is kernel 156314900, **version 2**. Version 1 was missing its weight input because Kaggle rejected the cancelled kernel as a source. Version 2 uses the same two image datasets plus private `yaswann/darts-personal-v2-epoch2` v1, containing only `best_ckpt.pth`. The downloaded copy matched SHA-256 `b33521faf91918d3f453400abcc852c56b36375e1f7d0d251ee57607e850d432`. The generated notebook requires that file and checks the epoch, five-class head and exact image and annotation counts. It starts a fresh ten-epoch schedule with the same settings. It cannot silently fall back to epoch 25.
+
+Generate the retry with `python -B training/personal_update_notebook.py --recovered --out models/personal-retry.ipynb`. The default still generates the original v1 starting configuration. Both now redirect each child process to a temporary file and forward new output to the notebook. A message after a minute of silence only indicates that the child is still open. To check progress, use the iteration numbers, validation metrics and checkpoint writes. With an authenticated Kaggle CLI, use `kaggle kernels logs -f yaswann/open-darts-yolox-personal-v2-retry/2`. For Kaggle MCP queries use version label `v2`.
+
 ### Reproduction
 
 Run from the repository root in the export environment. Use a fresh output directory and retain the local review decisions from the same index.
