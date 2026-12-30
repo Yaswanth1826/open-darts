@@ -1,0 +1,125 @@
+package com.opendarts.vision.ml
+
+import com.opendarts.geometry.BoardGeometry
+import com.opendarts.geometry.Point
+import com.opendarts.vision.TrackerEvent
+import kotlin.test.*
+
+class TipRevealTest {
+    private val front = Point(0.0, 101.0)
+    private val back = Point(0.0, 111.0)
+    private fun pixel(p: Point) = Point(320 + p.x * 1.4, 320 - p.y * 1.4)
+    private val corners = BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel)
+    private val still = ColorFrame(640, 640, ByteArray(640 * 640 * 3))
+    private val hand = ColorFrame(640, 640, still.rgb.copyOf().apply { fill(120, 0, size / 3) })
+
+    private inner class Visit(val original: RememberedDart = RememberedDart(front, false)) {
+        var time = 0L
+        var found = FrameDetections.NOTHING
+        val tracker = MlDartTracker({ _, _ -> found }, MlTrackerConfig.VERIFIED)
+        fun look(vararg tips: Point, frame: ColorFrame = still, fresh: Boolean = true,
+                 strength: Float = .94f, gap: Long = 250, mirror: Boolean = false): List<TrackerEvent> {
+            time += gap
+            found = FrameDetections(corners, tips.map(::pixel), tips.map { strength },
+                fresh = fresh, aligned = frame, reflected = mirror)
+            return tracker.process(frame, time)
+        }
+        init {
+            tracker.remember(listOf(original))
+            repeat(5) { assertTrue(look(front).isEmpty()) }
+        }
+    }
+
+    @Test fun exposedPairScoresExactlyOnceEvenWhenTheShaftWasAlreadyVisible() {
+        for (mirror in listOf(false, true)) {
+            val v = Visit()
+            val first = v.time + 250
+            assertTrue(v.look(front, back, mirror = mirror).isEmpty())
+            assertTrue(v.look(back, front, mirror = mirror).isEmpty())
+            val hit = v.look(front, back, mirror = mirror).single() as TrackerEvent.DartLanded
+            assertEquals(BoardGeometry.hitInPicture(back), hit.hit)
+            assertEquals(first, hit.firstSeenMillis)
+            repeat(15) { assertTrue(v.look(back, mirror = mirror).isEmpty()) }
+            repeat(6) { assertTrue(v.look(front, back, mirror = mirror).isEmpty()) }
+            assertEquals(2, v.tracker.darts)
+        }
+    }
+
+    @Test fun aSingleAmbiguousReadingCannotMoveTheFrontAnchor() {
+        val v = Visit()
+        repeat(5) { assertTrue(v.look(back).isEmpty()) }
+        assertEquals(front, v.tracker.remembered().single().board)
+        val events = List(4) { v.look(back, front) }.flatten()
+        assertEquals(BoardGeometry.hitInPicture(back), (events.single() as TrackerEvent.DartLanded).hit)
+    }
+
+    @Test fun repeatedMovingHandCannotScoreAFalseTip() {
+        val v = Visit()
+        repeat(4) { i ->
+            val moving = ColorFrame(640, 640, still.rgb.copyOf().apply {
+                fill(120, i * size / 5, (i+1) * size / 5)
+            })
+            assertTrue(v.look(front, Point(90.0, 20.0), frame = moving, gap = 400).isEmpty())
+        }
+        repeat(5) { assertTrue(v.look(front).isEmpty()) }
+        assertEquals(1, v.tracker.darts)
+    }
+
+    @Test fun revealVotesNeedIndependentStableFrames() {
+        val v = Visit()
+        repeat(2) { assertTrue(v.look(front, back).isEmpty()) }
+        repeat(4) { assertTrue(v.look(front, back, fresh = false).isEmpty()) }
+        assertTrue(v.look(front, back, gap = 2000).isEmpty())
+        v.tracker.interruptVideo()
+        repeat(2) { assertTrue(v.look(front, back).isEmpty()) }
+        assertTrue(v.look(front, back, frame = hand).isEmpty())
+        repeat(4) { assertTrue(v.look(front).isEmpty()) }
+        repeat(6) { assertTrue(v.look(front, back, strength = .46f).isEmpty()) }
+        assertEquals(1, v.tracker.darts)
+    }
+
+    @Test fun rawAndCorrectedReadingsOfOneDartAreNotTwoThrows() {
+        val v = Visit(RememberedDart(front, false, back))
+        repeat(15) { assertTrue(v.look(front, back).isEmpty()) }
+        assertEquals(1, v.tracker.darts)
+    }
+
+    @Test fun pullingFrontRevealsNextTipAndOnlyARealClearAdvances() {
+        fun painted(vararg points: Point): ColorFrame {
+            val bytes = still.rgb.copyOf()
+            for (p in points) {
+                val q = pixel(p)
+                for (y in q.y.toInt()-7..q.y.toInt()+7) {
+                    val start = (y*640 + q.x.toInt())*3
+                    bytes.fill(125, start, start + 40*3)
+                }
+            }
+            return ColorFrame(640, 640, bytes)
+        }
+        val v = Visit()
+        v.tracker.markBoardEmpty()
+        repeat(4) { v.look() }
+        val occupied = painted(front)
+        val single = painted(back)
+        assertEquals(1, List(4) { v.look(front, frame = occupied) }.flatten().size)
+        assertTrue(v.look(front, frame = hand, gap = 400).isEmpty())
+        assertTrue(v.look(back, frame = single, gap = 400).isEmpty())
+        assertTrue(v.look(back, frame = single, gap = 400).isEmpty())
+        val events = List(6) { v.look(back, frame = single) }.flatten()
+        assertEquals(BoardGeometry.hitInPicture(back), (events.single() as TrackerEvent.DartLanded).hit)
+        assertEquals(2, v.tracker.darts)
+        assertTrue(v.look().isEmpty())
+        assertEquals(0, (v.look().single() as TrackerEvent.DartsRemoved).remaining)
+        assertTrue(v.look().isEmpty())
+        assertEquals(1, List(4) { v.look(front, frame = occupied) }.flatten().size)
+    }
+
+    @Test fun ignoredAndOscillatingMarksCannotUseTheShortcut() {
+        val ignored = Visit(RememberedDart(front, true))
+        val noisy = Visit()
+        repeat(6) { i ->
+            assertTrue(ignored.look(front, back).isEmpty())
+            assertTrue(noisy.look(front, if (i%2 == 0) back else Point(4.0, 111.0)).isEmpty())
+        }
+    }
+}

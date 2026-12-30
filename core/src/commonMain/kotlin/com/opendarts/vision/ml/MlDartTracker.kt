@@ -216,6 +216,7 @@ class MlDartTracker(
     private var calmLooks = 0
     private var interruptedWithDarts = false
     private val proof = if (config.verifyPulls) VisitProof() else null
+    private val visiblePair = if (config.verifyPulls && !config.accuracyFirst) VisiblePair() else null
     private var rejectedBlanks = 0
     private var relocatedCheck = false
     val needsClearHelp: Boolean get() = rejectedBlanks >= 4 && darts > 0
@@ -227,6 +228,7 @@ class MlDartTracker(
      * Forget tentative scores, retain the last stable picture and hand evidence.
      * A real pose shift will invalidate the raw reference in process(). */
     fun interruptVideo() {
+        visiblePair?.reset()
         if (proof != null) vacantLooks = 0
         candidates.clear()
         history?.clear()
@@ -234,6 +236,7 @@ class MlDartTracker(
     }
 
     private fun finishClearCheck() {
+        visiblePair?.reset()
         rejectedBlanks = 0
         interruptedWithDarts = false
         vacantLooks = 0
@@ -334,6 +337,7 @@ class MlDartTracker(
     }
 
     private fun clearObservations() {
+        visiblePair?.reset()
         history?.clear()
         candidates.clear()
         reference.clear()
@@ -451,9 +455,16 @@ class MlDartTracker(
             taken += dart
             unmatched.remove(reading)
             dart.misses = 0
-            dart.seenAt = looks
+            if (proof == null || !handInWay) dart.seenAt = looks
             dart.rematched = true
             dart.vanished = false
+        }
+        // A shaft correction saved two coordinates for one throw. If both turn
+        // up together, neither is an exposed second tip. Match real tracks first.
+        if (proof != null && unmatched.isNotEmpty()) unmatched.removeAll { mark ->
+            taken.any { dart -> dart.personal?.let { raw ->
+                dist(mark.first, raw) <= 3.0 || dist(mark.first, dart.board) <= 3.0
+            } == true }
         }
         val held = found.heldDarts.map { toBoard.apply(it) }.toMutableList()
         fun hold(board: Point): Boolean {
@@ -472,15 +483,19 @@ class MlDartTracker(
         val change = if (steady && (retry || unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
         // No hand has been near a dart that is suddenly read somewhere else a little further off: the same dart, not a new one.
         // Unless the picture changed there: a dart that has just landed next to it also shows up as a new mark, and it is not the old dart moving.
-        if (!handInWay) for (dart in unseen) {
+        if (!handInWay && (proof == null || !moving && found.fresh)) for (dart in unseen) {
             if (lastHandLook > dart.seenAt) continue
             val near = unmatched.minByOrNull { dist(it.first, dart.board) } ?: continue
             if (dist(near.first, dart.board) > config.driftMm) continue
             if (change?.around(near.second) == true) continue
             unmatched.remove(near)
-            dart.personal = null
-            dart.board = near.first
-            dart.pixel = near.second
+            // A single off-centre mark can be either tip while the pair overlaps.
+            // Preserve the scored anchor until separate marks resolve their identities.
+            if (proof == null) {
+                dart.personal = null
+                dart.board = near.first
+                dart.pixel = near.second
+            }
             dart.misses = 0
             dart.seenAt = looks
             dart.rematched = true
@@ -536,7 +551,34 @@ class MlDartTracker(
             val gone = unseen.joinToString(" ") { "unseen(${fmt(it.board.x)},${fmt(it.board.y)} misses=${it.misses})" }
             log?.invoke("look $fresh known=${known.size} $read $gone".trimEnd())
         }
-        val canCount = independent && (found.fresh || !config.freshWhilePending)
+        val obscured = proof != null && aligned && (handInWay || moving)
+        if (obscured) candidates.clear()
+        val canCount = !obscured && independent && (found.fresh || !config.freshWhilePending)
+        // Keep the normal fast path for a visible impact. A newly exposed tip
+        // can instead prove itself alongside the original on three fresh looks.
+        val reveal = if (visiblePair != null && steady && aligned && !moving && found.fresh &&
+            found.found == 4 && found.heldDarts.isEmpty() && found.temporal == null &&
+            found.strengths.size == found.darts.size && found.darts.size == known.size + 1 &&
+            known.size in 1 until config.maxDartsOnBoard && taken.size == known.size &&
+            known.none { it.ignored } && adoptNext == 0) {
+            unmatched.singleOrNull()?.takeIf { mark ->
+                mark.score in .75f..1f && hypot(mark.first.x, mark.first.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
+                    BoardGeometry.wireMarginMm(mark.first) >= maxOf(1.0, cornerUncertaintyMm)
+            }
+        } else null
+        val front = reveal?.let { mark ->
+            known.singleOrNull { dist(it.board, mark.first) <= config.nearDartMm }?.takeIf { dart ->
+                dart.personal == null && dist(dart.board, mark.first) >= TwoPassDetector.CLOSE_PAIR_MM &&
+                    seenNow.any { it !== mark && it.score in .75f..1f && dist(it.first, dart.board) <= 2.0 &&
+                        dist(it.first, mark.first) >= TwoPassDetector.CLOSE_PAIR_MM }
+            }
+        }
+        val pairReady = if (front != null)
+            visiblePair?.observe(front.board, reveal.first, nowMillis) == true
+        else {
+            visiblePair?.reset()
+            false
+        }
         // Auto can lose a real tip for one frame when the shaft wobbles. Require the
         // local impact to remain visible and the tip to reappear on the very next look.
         for ((board, pixel, score) in unmatched) {
@@ -604,10 +646,14 @@ class MlDartTracker(
                 candidate.best = best
                 val verifiedPair = advice?.adjacent == true && first?.adjacent == true &&
                     candidate.correction != null && candidate.settled(2, 1.5)
+                val exposed = pairReady && candidate.settled(3, 1.5) &&
+                    BoardGeometry.hitInPicture(candidate.board) == BoardGeometry.hitInPicture(board)
                 val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
-                    else verifiedPair || candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
-                if (!holding && (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate)))))
-                    confirmed += candidate else next += candidate
+                    else exposed || verifiedPair || candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
+                if (!holding && (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate))))) {
+                    if (exposed) log?.invoke("auto5 visible pair first=${candidate.bornMs} at=$nowMillis")
+                    confirmed += candidate
+                } else next += candidate
             } else {
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
@@ -617,7 +663,9 @@ class MlDartTracker(
                 dart.review = advice?.takeIf { it.review }
                 val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
                 if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
-                val defer = dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact)
+                // A fleeting tip as the hand withdraws must survive a second look.
+                val defer = (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
+                    (dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact))
                 if (!defer && (fast || (!holding && recover(dart)) ||
                     (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))
                     confirmed += dart else next += dart
