@@ -1,9 +1,12 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from kaggle_personal_inputs import prepare_inputs
@@ -105,3 +108,38 @@ class PersonalUpdateTest(unittest.TestCase):
         self.assertNotIn('"--resume"', code)
         self.assertNotIn("yolox_tiny.pth", code)
         self.assertIn('scratch / "fold_personal_rgb.py"', code)
+
+    def test_notebook_rejects_split_drift_and_wrong_start(self):
+        source = next("".join(c["source"]) for c in notebook()["cells"]
+                      if "start = torch.load(" in "".join(c["source"]))
+        load = Mock()
+        env = dict(sizes=dict(train=48180, val=739, test=239), checkpoint=Path("v1.pth"),
+                   torch=SimpleNamespace(load=load))
+        with self.assertRaisesRegex(ValueError, "split sizes"):
+            exec(source, env)
+        load.assert_not_called()
+        env["sizes"]["test"] = 238
+        for epoch, classes in [(24, 5), (25, 4), (25, 5)]:
+            load.return_value = dict(start_epoch=epoch, best_ap=.83, model={
+                "head.cls_preds.0.weight": SimpleNamespace(shape=(classes, 96, 1, 1))})
+            if (epoch, classes) == (25, 5):
+                exec(source, env)
+            else:
+                with self.assertRaisesRegex(ValueError, "five-class"):
+                    exec(source, env)
+
+    def test_notebook_keeps_recovery_files_and_stages_validation_best(self):
+        source = next("".join(c["source"]) for c in notebook()["cells"]
+                      if "src / \"tools/train.py\"" in "".join(c["source"]))
+        work = self.temp / "working"
+        def train(*args, cwd):
+            self.assertEqual(cwd, work)
+            self.assertEqual(args[args.index("-c") + 1], self.root / "start.pth")
+            run = cwd / "YOLOX_outputs/dartnet"
+            run.mkdir(parents=True)
+            (run / "best_ckpt.pth").write_bytes(b"best")
+            (run / "latest_ckpt.pth").write_bytes(b"last")
+        exec(source, dict(run=train, scratch=self.temp, WORK=work, sys=sys, src=self.temp / "YOLOX",
+                          checkpoint=self.root / "start.pth", BATCH=16, shutil=shutil, hashlib=hashlib))
+        self.assertEqual((work / "best_ckpt.pth").read_bytes(), b"best")
+        self.assertEqual((work / "YOLOX_outputs/dartnet/latest_ckpt.pth").read_bytes(), b"last")
