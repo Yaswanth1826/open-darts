@@ -157,6 +157,7 @@ class MlDartTracker(
         var simultaneous = false
         var review: ContactAdvice? = null
         var correction: Point? = null
+        var newImpactAfterClear = false
         fun count(fresh: Boolean) { if (fresh) freshSightings++ else cachedSightings++ }
         private val boards = arrayListOf(board)
         private val pixels = arrayListOf(pixel)
@@ -229,6 +230,7 @@ class MlDartTracker(
      * A real pose shift will invalidate the raw reference in process(). */
     fun interruptVideo() {
         visiblePair?.reset()
+        proof?.forgetClearedSpots()
         if (proof != null) vacantLooks = 0
         candidates.clear()
         history?.clear()
@@ -478,6 +480,7 @@ class MlDartTracker(
             unseen += dart
         }
         val steady = !handInWay && !settling && graceLooks == 0 && off <= config.trustRawFraction
+        if (!aligned || !steady || moving) proof?.forgetClearedSpots()
         if (!aligned || !steady || moving) history?.clear()
         val retry = aligned && steady && found.fresh && candidates.isNotEmpty()
         val change = if (steady && (retry || unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
@@ -600,6 +603,13 @@ class MlDartTracker(
             }
             if (candidate != null) candidates.remove(candidate)
             val best = maxOf(score, candidate?.best ?: 0f)
+            // Same target again immediately after a pull. Require a real change
+            // at the tip in two consecutive views against the calm empty image.
+            val repeatImpact = proof?.recentlyEmptied(board, nowMillis) == true &&
+                !config.accuracyFirst && aligned && steady && !moving && !holding && found.fresh &&
+                found.found == 4 && found.darts.size == 1 && found.heldDarts.isEmpty() &&
+                known.isEmpty() && adoptNext == 0 && score in .75f..1f && fresh(pixel) &&
+                hypot(board.x, board.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS
             if (copyOfNewDart(board, best)) {
                 if (config.auto3) log?.invoke("auto3 rejected close echo")
                 continue
@@ -632,6 +642,10 @@ class MlDartTracker(
                     log?.invoke("recovered pending tip after one missing look")
                 }
                 val first = candidate.review
+                candidate.newImpactAfterClear = candidate.newImpactAfterClear && repeatImpact &&
+                    looks == candidate.born + 1 && nowMillis - candidate.bornMs in 100..1100 &&
+                    dist(candidate.board, board) <= 1.5 &&
+                    BoardGeometry.hitInPicture(candidate.board) == BoardGeometry.hitInPicture(board)
                 candidate.correction = null
                 if (first != null && advice?.review == true && nowMillis - candidate.lastCountMs in 100..1200 &&
                     dist(first.personal, board) <= 3.0 && dist(first.contact, advice.contact) <= 2.0 &&
@@ -657,6 +671,7 @@ class MlDartTracker(
             } else {
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
+                dart.newImpactAfterClear = repeatImpact
                 dart.simultaneous = config.auto3 && aligned && unmatched.any {
                     it.score > score && dist(it.first, board) <= 18.0
                 }
@@ -664,7 +679,7 @@ class MlDartTracker(
                 val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
                 if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
                 // A fleeting tip as the hand withdraws must survive a second look.
-                val defer = (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
+                val defer = repeatImpact || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
                     (dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact))
                 if (!defer && (fast || (!holding && recover(dart)) ||
                     (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))
@@ -711,6 +726,7 @@ class MlDartTracker(
         // In the verified modes even a long run of misses cannot end a visit.
         // The legacy fusion path below remains available for baseline replay.
         var cleared = false
+        var emptied = emptyList<Point>()
         if (proof != null) {
             val counted = known.filterNot { it.ignored }
             val missing = counted.isNotEmpty() && counted.all { it in unseen && it.misses > 0 }
@@ -734,6 +750,7 @@ class MlDartTracker(
                 vacantLooks++
                 val required = if (relocatedCheck) 3 else 2
                 cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
+                if (cleared && !relocatedCheck) emptied = counted.map { it.board }
             } else {
                 vacantLooks = 0
             }
@@ -790,7 +807,7 @@ class MlDartTracker(
         if (removed > 0) history?.clear()
         if ((config.fusion || proof != null) && removed > 0 && darts == 0) {
             // Only rotate images once removal actually commits (including the calm-look gate).
-            if (cleared) proof?.cleared()
+            if (cleared) proof?.cleared(emptied, nowMillis)
             // GameSession must receive the empty board before the new player's throw.
             events += TrackerEvent.DartsRemoved(0)
             log?.invoke("auto5 visit cleared at=$nowMillis blanks=$vacantLooks elapsedMs=${if (vacantLooks > 0) nowMillis-vacantSince else -1}")
@@ -834,7 +851,8 @@ class MlDartTracker(
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)
             log?.invoke("confirm $hit tip=(${fmt(candidate.board.x)},${fmt(candidate.board.y)}) sightings=${candidate.seen} fresh=${candidate.freshSightings} cached=${candidate.cachedSightings} best=${fmt(candidate.best.toDouble(), 2)} spread=${fmt(spread)}mm delay=${nowMillis - candidate.bornMs}ms looks=${looks - candidate.born}${if (candidate.best < config.commitScore && config.commitSightings > 1) " gated" else ""}${if (config.accuracyFirst) " margin=${fmt(candidate.margin())}mm sigma=${fmt(candidate.sigma(cornerUncertaintyMm, config.geometryFloorMm))}mm${if (candidate.ambiguous) " ambiguous" else ""}" else ""}")
-            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs)
+            events += TrackerEvent.DartLanded(hit, candidate.board, candidate.pixel, candidate.bornMs,
+                newImpactAfterClear = candidate.newImpactAfterClear && candidate.freshSightings == 2 && correction == null)
         }
 
         inspection?.let { sample ->

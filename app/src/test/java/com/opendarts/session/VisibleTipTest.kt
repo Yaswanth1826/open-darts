@@ -59,6 +59,18 @@ class VisibleTipTest {
         it.dartBehind(1, 0)
     }
 
+    @Test fun onlyAnIndependentlyVerifiedFirstThrowMayRepeatASpotRightAfterAPull() {
+        for (proof in listOf(false, true)) {
+            val s = play()
+            assertEquals(SCORED, s.acceptAutoTip(hit(front), front, 100))
+            s.dartsPulled()
+            assertEquals(1, s.game!!.currentPlayerIndex)
+            assertEquals(if (proof) SCORED else REJECTED, s.acceptAutoTip(hit(front), front, 600, proof))
+            assertEquals(if (proof) 1 else 0, s.game!!.turnHits.size)
+            if (proof) assertEquals(REJECTED, s.acceptAutoTip(hit(front), front, 800, true))
+        }
+    }
+
     @Test fun explicitlyHiddenDartGetsItsOwnSpotWithoutConsumingTheThirdSlot() {
         val s = behind()
         assertNotEquals(hit(front), hit(back))

@@ -455,12 +455,13 @@ class GameSession : ViewModel() {
 
     internal enum class CameraDecision { SCORED, REVEALED, REJECTED, BULL_OFF }
 
-    internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?): CameraDecision {
+    internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?, newImpactAfterClear: Boolean = false): CameraDecision {
         val g = game ?: return CameraDecision.REJECTED
         if (first != null && bindHiddenDart(hit, spot, first) != null) return CameraDecision.REVEALED
         val bull = bullOff != null
         val before = g.turnHits.size
-        throwDart(hit, fromCamera = true, spot = spot, firstSeenMillis = first)
+        recordDart(hit, fromCamera = true, spot = spot, behind = null, byBot = false, firstSeenMillis = first,
+            newImpactAfterClear = newImpactAfterClear && first != null && before == 0 && setup.input == InputMode.CAMERA)
         return when {
             bull -> CameraDecision.BULL_OFF
             g.turnHits.size > before -> CameraDecision.SCORED
@@ -487,6 +488,11 @@ class GameSession : ViewModel() {
     }
 
     fun throwDart(hit: DartHit, fromCamera: Boolean = false, spot: Point? = null, behind: Int? = null, byBot: Boolean = false, firstSeenMillis: Long? = null) {
+        recordDart(hit, fromCamera, spot, behind, byBot, firstSeenMillis, newImpactAfterClear = false)
+    }
+
+    private fun recordDart(hit: DartHit, fromCamera: Boolean, spot: Point?, behind: Int?, byBot: Boolean,
+                           firstSeenMillis: Long?, newImpactAfterClear: Boolean) {
         val g = game ?: return
         if (bullOff != null) { if (fromCamera) bullOffDart(hit, spot); return }
         if (g.isFinished) return
@@ -508,7 +514,7 @@ class GameSession : ViewModel() {
             changed()
             return
         }
-        if (fromCamera && spot != null && !byBot) {
+        if (fromCamera && spot != null && !byBot && !newImpactAfterClear) {
             val old = lastTurnSpots.firstOrNull { System.currentTimeMillis() - lastTurnAt < STALE_MS && hypot(it.x - spot.x, it.y - spot.y) <= STALE_MM }
             if (old != null) {
                 // The camera lost a dart that was still in the board while the others came out and now sees it again: it belongs to the player who already threw it.

@@ -17,6 +17,8 @@ internal class VisitProof {
     private var padding = 0
     private var previousEmpty: ByteArray? = null
     private var occupied: ByteArray? = null
+    private var clearedSpots = emptyList<Point>()
+    private var clearedAt = 0L
     private val current = ByteArray(SIDE * SIDE)
     private val blocks = IntArray(CELLS * CELLS)
     private val offsets = IntArray(511)
@@ -24,6 +26,7 @@ internal class VisitProof {
     val hasOccupied get() = occupied != null
 
     fun reset() {
+        forgetClearedSpots()
         empty = null
         emptyPose = null
         sampledPose = null
@@ -40,11 +43,20 @@ internal class VisitProof {
     }
 
     fun landed(found: FrameDetections) {
+        forgetClearedSpots()
         if (sample(found)) occupied = current.copyOf()
     }
 
+    fun forgetClearedSpots() { clearedSpots = emptyList() }
+
+    fun recentlyEmptied(p: Point, now: Long): Boolean =
+        now - clearedAt in 1..5000 && clearedSpots.any { hypot(it.x - p.x, it.y - p.y) <= 5.5 }
+
     /** The caller has seen two independent, calm, verified returns to the board. */
-    fun cleared() {
+    fun cleared(spots: List<Point> = emptyList(), now: Long = 0L) {
+        // A late start without an empty reference cannot authorize a rapid repeat.
+        clearedSpots = if (empty != null) spots else emptyList()
+        clearedAt = now
         previousEmpty = empty
         emptyPose = sampledPose
         empty = current.copyOf()

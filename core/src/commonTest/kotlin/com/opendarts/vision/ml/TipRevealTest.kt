@@ -101,7 +101,8 @@ class TipRevealTest {
         repeat(4) { v.look() }
         val occupied = painted(front)
         val single = painted(back)
-        assertEquals(1, List(4) { v.look(front, frame = occupied) }.flatten().size)
+        val firstThrow = List(4) { v.look(front, frame = occupied) }.flatten().single() as TrackerEvent.DartLanded
+        assertFalse(firstThrow.newImpactAfterClear)
         assertTrue(v.look(front, frame = hand, gap = 400).isEmpty())
         assertTrue(v.look(back, frame = single, gap = 400).isEmpty())
         assertTrue(v.look(back, frame = single, gap = 400).isEmpty())
@@ -111,7 +112,25 @@ class TipRevealTest {
         assertTrue(v.look().isEmpty())
         assertEquals(0, (v.look().single() as TrackerEvent.DartsRemoved).remaining)
         assertTrue(v.look().isEmpty())
-        assertEquals(1, List(4) { v.look(front, frame = occupied) }.flatten().size)
+        assertTrue(v.look(front, frame = occupied).isEmpty())
+        val again = List(3) { v.look(front, frame = occupied) }.flatten().single() as TrackerEvent.DartLanded
+        assertTrue(again.newImpactAfterClear)
+    }
+
+    @Test fun anOldSpotAloneCannotProveANewImpact() {
+        for (interrupt in listOf(false, true)) {
+            val v = Visit()
+            val occupied = ColorFrame(640, 640, still.rgb.copyOf().apply {
+                for (y in 171..186) fill(125, (y*640 + 313)*3, (y*640 + 353)*3)
+            })
+            v.tracker.markBoardEmpty()
+            repeat(4) { v.look() }
+            repeat(4) { v.look(front, frame = occupied) }
+            assertEquals(1, List(3) { v.look() }.flatten().filterIsInstance<TrackerEvent.DartsRemoved>().size)
+            if (interrupt) v.tracker.interruptVideo()
+            val echoes = List(12) { v.look(front, frame = if (interrupt) occupied else still) }.flatten()
+            assertFalse(echoes.filterIsInstance<TrackerEvent.DartLanded>().single().newImpactAfterClear)
+        }
     }
 
     @Test fun ignoredAndOscillatingMarksCannotUseTheShortcut() {
