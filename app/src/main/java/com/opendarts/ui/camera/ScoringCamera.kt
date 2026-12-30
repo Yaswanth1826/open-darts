@@ -19,6 +19,8 @@ import com.opendarts.vision.ml.BoardView
 import com.opendarts.vision.ml.ColorFrame
 import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.DartNet
+import com.opendarts.vision.ml.MissRecheck
+import com.opendarts.vision.ml.MissReview
 import com.opendarts.vision.ml.MlDartTracker
 import com.opendarts.vision.ml.MlTrackerConfig
 import com.opendarts.vision.ml.RememberedDart
@@ -57,6 +59,7 @@ data class CameraStatus(
     val lookMs: Long = 0,
     val confirming: Boolean = false,
     val needsClearHelp: Boolean = false,
+    val missReview: MissReview? = null,
     val warning: String? = null,
     /** Whether Auto reflected its latest board crop. Null outside calibrated Auto. */
     val reflected: Boolean? = null,
@@ -128,6 +131,12 @@ class ScoringCamera(
         else -> "auto4"
     }) else null
     private val video = if (useVideo) VideoLoop(auto5, cacheReference = auto7, recorder = recorder) else null
+    private val recheck = if (useVideo && auto5 && !auto6 && !auto7) MissRecheck() else null
+    private var reviewFrame: FrameDetections? = null
+    @Volatile private var currentReview: MissReview? = null
+    fun stillVisible(review: MissReview) = mlActive && !released && !clearMlBoard.get() &&
+        !searchAgain.get() && currentReview == review
+
     private var videoSample: VideoLoop.Sample? = null
     private val shaft = if (video != null && !accuracyFirst) collector?.videoModel() else null
     private val arrival = shaft?.let {
@@ -170,10 +179,12 @@ class ScoringCamera(
                 autoBoard = corners.takeIf { autoSide })
             sharedCorners = corners
             val sample = videoSample
-            if (sample != null && arrival != null) {
+            val result = if (sample != null && arrival != null) {
                 arrival.read(found, mlTracker?.remembered().orEmpty(), detector2.reflected, sample.time,
                     collecting && detector2.recordFlat, arrival.weakHints(detector2.flatObservation))
             } else if (autoSide || corners == null) found else found.withCorners(corners)
+            if (recheck != null) reviewFrame = result
+            result
         }, trackerConfig)
         else -> null
     }.also { it?.log = trackerLog }
@@ -450,6 +461,8 @@ class ScoringCamera(
                     try {
                         look(null, mlTracker, sample, rgb)
                     } catch (e: Exception) {
+                        currentReview = null
+                        recheck?.reset()
                         if (!released) android.util.Log.w("ScoringCamera", "video look skipped", e)
                     } finally {
                         videoSample = null
@@ -501,7 +514,10 @@ class ScoringCamera(
         val diagnostics = collector?.diagnostics?.takeIf { (auto3 || auto4 || auto5) && debuggable }
         detector2?.recordFlat = auto7 || (diagnostics != null && collecting)
         val generation = clearGeneration
+        reviewFrame = null
+        if (rescan) recheck?.reset()
         if (clearMlBoard.getAndSet(false)) {
+            recheck?.reset()
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)
             tracker.markBoardEmpty()
@@ -561,7 +577,8 @@ class ScoringCamera(
                 events.filterIsInstance<TrackerEvent.DartLanded>().map { it.hit.toString() },
                 events.any { it is TrackerEvent.DartsRemoved }))
         }
-        if (generation == clearGeneration) remembered = tracker.remembered()
+        val tracked = tracker.remembered()
+        if (generation == clearGeneration) remembered = tracked
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
@@ -582,6 +599,18 @@ class ScoringCamera(
             else -> CameraPhase.FINDING_BOARD
         }
         val stable = ready && !tracker.handInWay && !tracker.cameraMoved && (video == null || sharedCorners != null)
+        val review = recheck?.observe(now, events, tracked, reviewFrame, tracker.boardToPixel,
+            stable && sample != null && sample.interrupted == false && boardCalibrator?.last?.state != BoardLook.State.HELD,
+            sample?.interrupted == true || sample?.onset != null,
+            tracker.hasPendingDart || arrival?.pending == true, tracker.cornerUncertaintyMm)
+        val previousReview = currentReview
+        currentReview = review.takeIf { generation == clearGeneration }
+        if (review != null && generation == clearGeneration &&
+            (previousReview == null || previousReview.firstSeenMillis != review.firstSeenMillis ||
+                previousReview.automatic != review.automatic)) {
+            trackerLog?.invoke("miss review proposed=${review.hit} first=${review.firstSeenMillis} at=$now " +
+                "strong=${review.automatic} from=${review.from} to=${review.to}")
+        }
         if (diagnostics != null && detector2 != null) {
             if (!collecting || !stable || sharedCorners == null) diagnostics.reset()
             else {
@@ -606,7 +635,7 @@ class ScoringCamera(
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
             collected = collected, clipStatus = recorder?.status, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
-            needsClearHelp = tracker.needsClearHelp,
+            needsClearHelp = tracker.needsClearHelp, missReview = review,
             auto3 = auto3,
             auto4 = auto4 && video != null,
             auto5 = auto5 && !auto6 && video != null,

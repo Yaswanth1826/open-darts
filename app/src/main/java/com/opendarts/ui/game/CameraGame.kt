@@ -116,9 +116,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var guide by remember { mutableStateOf(Guide()) }
     val detectorMode = remember { DetectionOptions.detectorMode(context) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
+    var autoMissFix by remember(game) { mutableStateOf(false) }
+    val log = remember { DartNetLog(context) }
     val camera = remember {
         val accuracyFirst = DetectionOptions.accuracyFirstTracker(context)
-        val log = DartNetLog(context)
         val auto3 = detectorMode == DetectionOptions.DetectorMode.AUTO3
         val auto4 = detectorMode == DetectionOptions.DetectorMode.AUTO4
         val auto5 = detectorMode == DetectionOptions.DetectorMode.AUTO5
@@ -221,6 +222,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         else if (!voice.available) saved = "Speech recognition is not available on this phone"
         else voiceOn = true
     }
+    androidx.lifecycle.compose.LifecycleResumeEffect(camera) {
+        onPauseOrDispose { session.cancelMissReview() }
+    }
     androidx.lifecycle.compose.LifecycleResumeEffect(voiceOn, clapOn) {
         if (voiceOn) voice.start() else if (clapOn) clap.start()
         onPauseOrDispose {
@@ -251,6 +255,28 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val resetOnly = game.turnHits.isEmpty()
     val canClear = (status.auto5 || status.auto6 || status.auto7) && bull == null && !game.isFinished &&
         !game.currentPlayer.isBot && (!resetOnly || status.darts > 0) && editing == null && !pulledWhileEditing
+    val offer = status.missReview?.takeIf {
+        status.auto5 && !aligning && !menu && !tips && editing == null && !confirmClear &&
+            !pulledWhileEditing && session.canReviewMiss(it, automatic = false, now = System.currentTimeMillis())
+    }
+    var expired by remember(offer) { mutableStateOf(false) }
+    fun correctMiss(automatic: Boolean) {
+        val proposal = offer ?: return
+        if (!camera.stillVisible(proposal)) return
+        if (session.applyMissReview(proposal, automatic, System.currentTimeMillis())) {
+            val index = markers.indexOf(proposal.from)
+            if (index >= 0) markers[index] = proposal.to
+            log.write("miss review applied=${proposal.hit} automatic=$automatic first=${proposal.firstSeenMillis}")
+        }
+    }
+    LaunchedEffect(offer) {
+        if (offer != null) {
+            if (autoMissFix && offer.automatic) correctMiss(automatic = true)
+            kotlinx.coroutines.delay((offer.observedAt + 1500 - System.currentTimeMillis()).coerceIn(0L, 1500L))
+            expired = true
+        }
+    }
+    val reversible = session.reversibleMiss
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
       Box(modifier) {
         CameraArea(
@@ -265,7 +291,19 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xB312161C)).padding(horizontal = 12.dp, vertical = 6.dp))
             }
-            if (canClear && status.needsClearHelp && !aligning) {
+            if (reversible != null && canClear && !aligning && !status.needsClearHelp) {
+                Button(onClick = {
+                    if (session.restoreMiss(reversible)) {
+                        val index = markers.indexOf(reversible.to)
+                        if (index >= 0) markers[index] = reversible.from
+                        log.write("miss review reverted first=${reversible.firstSeenMillis}")
+                    }
+                }) { Text("Keep Miss") }
+            } else if (offer != null && !expired) {
+                Button(onClick = { correctMiss(automatic = false) }) {
+                    Text("Miss \u2192 ${offer.hit.label}?")
+                }
+            } else if (canClear && status.needsClearHelp && !aligning) {
                 Button(onClick = { confirmClear = true }) { Text("Board empty?") }
             }
             if (status.usingAi) CaptureMenu(camera)
@@ -287,7 +325,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val panel: @Composable (Boolean) -> Unit = { fill ->
         if (bull != null) BullOffPanel(session, if (fill) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier)
         else Column(if (fill) Modifier.fillMaxHeight() else Modifier) {
-            CurrentCard(game, if (fill) Modifier.weight(1f) else Modifier, fill = fill, onSlot = { editing = it }, onDelete = deleteDart)
+            CurrentCard(game, if (fill) Modifier.weight(1f) else Modifier, fill = fill, onSlot = { session.cancelMissReview(); editing = it }, onDelete = deleteDart)
             Spacer(Modifier.height(6.dp))
             NeighbourBar(game, session)
         }
@@ -305,6 +343,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     GameMenu(session, game, menu, onClose = { menu = false }, onExit = onExit) { dismiss ->
+        if (status.auto5 && game is X01Game) {
+            MenuItem((if (autoMissFix) "\u2713 " else "") + "Auto-correct new misses to doubles") {
+                dismiss()
+                session.cancelMissReview()
+                autoMissFix = !autoMissFix
+            }
+        }
         if (canClear) {
             MenuItem(if (resetOnly) "Confirm clear board and reset camera" else "Confirm clear board and end turn") { dismiss(); confirmClear = true }
         }
