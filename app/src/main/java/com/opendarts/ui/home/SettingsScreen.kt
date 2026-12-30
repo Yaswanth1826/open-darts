@@ -2,9 +2,7 @@ package com.opendarts.ui.home
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
 import com.opendarts.ui.camera.DetectionOptions
+import com.opendarts.ui.camera.DetectionOptions.DetectorMode
+import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.SequenceRecorder
 import com.opendarts.ui.camera.TrainingCollector
@@ -75,14 +75,6 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
     var tips by remember { mutableStateOf(false) }
     var sequences by remember { mutableStateOf(SequenceRecorder.enabled(context)) }
     var photos by remember { mutableStateOf(TrainingCollector.isOn(context)) }
-    var accuracyFirst by remember { mutableStateOf(DetectionOptions.accuracyFirstTracker(context)) }
-    val candidatePresent = remember { DetectionOptions.candidatePresent(context) }
-    var detectorMode by remember { mutableStateOf(DetectionOptions.detectorMode(context)) }
-    var zoom by remember { mutableStateOf(DetectionOptions.zoomPass(context)) }
-    var far by remember { mutableStateOf(DetectionOptions.farPass(context)) }
-    var preciseGpu by remember { mutableStateOf(DetectionOptions.preciseGpu(context)) }
-    var gpu by remember { mutableStateOf(DetectionOptions.gpu(context)) }
-    var threads by remember { mutableStateOf(DetectionOptions.threads(context)) }
     var notices by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -150,12 +142,13 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                 Text("Camera setup tips", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
             }
             if (entitlements.isDebugBuild) {
+                CameraScoringSettings()
                 SectionLabel("Help improve camera scoring", Modifier.padding(top = 12.dp))
                 Row(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Save camera photos", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
                         Text(
-                            "Off by default. When on, camera games save photos of your board to Pictures/OpenDarts/Training on this phone. Nothing is uploaded; you can delete them any time from the Gallery.",
+                            "Save board photos to Pictures/OpenDarts/Training on this phone. You can delete them in the Gallery. Nothing is uploaded.",
                             color = Pal.Muted, fontFamily = Body, fontSize = 13.sp,
                         )
                     }
@@ -171,7 +164,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                         Column(Modifier.weight(1f)) {
                             Text("Save impact sequences", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
                             Text(
-                                "Auto 4 to 7, starting next camera game. Saves short grayscale bursts of the full camera view around motion, including people in view. No audio or uploads. Up to 96 ZIP files per session in Download/OpenDarts/Sequences. Delete them in Files. Independent of photos.",
+                                "Auto 5 only, starting next camera game. Saves short grayscale bursts of the full camera view around motion, including people in view. No audio or uploads. Up to 96 ZIP files per session in Download/OpenDarts/Sequences. Delete them in Files. Independent of photos.",
                                 color = Pal.Muted, fontFamily = Body, fontSize = 13.sp,
                             )
                         }
@@ -179,57 +172,6 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
                             checked = sequences, onCheckedChange = { sequences = it; SequenceRecorder.setEnabled(context, it) },
                             colors = SwitchDefaults.colors(checkedTrackColor = Pal.Lime, checkedThumbColor = Pal.OnLime, uncheckedTrackColor = Pal.Raised, uncheckedThumbColor = Pal.Muted, uncheckedBorderColor = Pal.Line),
                         )
-                    }
-                }
-                SectionLabel("Detection passes (test builds only)", Modifier.padding(top = 12.dp))
-                if (candidatePresent) {
-                    Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Detector for the next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
-                        val modes = DetectionOptions.DetectorMode.entries
-                        val (automatic, other) = modes.partition {
-                            it == DetectionOptions.DetectorMode.AUTO || it == DetectionOptions.DetectorMode.AUTO3 ||
-                                it == DetectionOptions.DetectorMode.AUTO4 || it == DetectionOptions.DetectorMode.AUTO5 ||
-                                it == DetectionOptions.DetectorMode.AUTO6 || it == DetectionOptions.DetectorMode.AUTO7
-                        }
-                        for (row in automatic.chunked(3) + listOf(other)) {
-                            Segmented(row, detectorMode, { it.label }, {
-                                detectorMode = it
-                                DetectionOptions.setDetectorMode(context, it)
-                            })
-                        }
-                        Text(detectorMode.description, color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-                        if (remember(detectorMode) { DetectionOptions.personalAsset(context, detectorMode) } == TfliteDartNet.RGB_CANDIDATE) {
-                            Text(if (gpu) "Personal RGB checks the GPU against the processor once when the camera starts."
-                                else "Personal RGB runs on the processor.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-                        }
-                    }
-                } else {
-                    Text("Model comparison needs dartnet_personal.tflite in the debug build.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-                }
-                PassSwitch("Accuracy-first tracker (experimental)", "Auto checks two stable readings and asks for a third near a wire. Other modes wait for three to five. Doubtful marks can take longer. Turn off to use the standard tracker. Applies from the next camera game.", accuracyFirst) {
-                    accuracyFirst = it
-                    DetectionOptions.setAccuracyFirstTracker(context, it)
-                }
-                PassSwitch("Close-pair zoom", "Looks closer around each dart for a second dart touching it. Applies from the next camera game.", zoom) { zoom = it; DetectionOptions.setZoomPass(context, it) }
-                PassSwitch("Far-miss pass", "Reads darts that landed far outside the board from the whole picture. Applies from the next camera game.", far) { far = it; DetectionOptions.setFarPass(context, it) }
-                PassSwitch("Run on the graphics chip (GPU)", "Experimental, much faster on many phones. Falls back to the processor if the phone cannot do it. Check the scores are still right. Applies from the next camera game.", gpu) { gpu = it; DetectionOptions.setGpu(context, it) }
-                if (gpu && detectorMode in listOf(DetectionOptions.DetectorMode.AUTO5, DetectionOptions.DetectorMode.AUTO6, DetectionOptions.DetectorMode.AUTO7)) {
-                    PassSwitch("Higher GPU precision", "Request higher precision for Personal. This can take longer. Applies from the next camera game.", preciseGpu) {
-                        preciseGpu = it
-                        DetectionOptions.setPreciseGpu(context, it)
-                    }
-                }
-                Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text("Processor threads: $threads", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
-                    Text("Tap to change (1, 2, 4, 6). Your phone has 2 fast and 6 slow cores, so 2 may beat 4. Ignored on the GPU. Applies from the next camera game.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (n in listOf(1, 2, 4, 6)) {
-                            val on = n == threads
-                            Text(
-                                n.toString(), color = if (on) Pal.OnLime else Pal.Text, fontFamily = Display, fontSize = 16.sp,
-                                modifier = Modifier.background(if (on) Pal.Lime else Pal.Raised, RoundedCornerShape(12.dp)).clickable { threads = n; DetectionOptions.setThreads(context, n) }.padding(horizontal = 18.dp, vertical = 8.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -273,5 +215,102 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text, fontSize = 13.sp) } },
             confirmButton = { TextButton(onClick = { notices = false }) { Text("Close") } },
         )
+    }
+}
+
+@Composable
+internal fun CameraScoringSettings() {
+    val context = LocalContext.current
+    val personal = remember { DetectionOptions.candidatePresent(context) }
+    val auto = remember { personal && TfliteBoardNet.present(context) }
+    var options by remember { mutableStateOf(DetectionOptions.settings(context)) }
+    val mode = options.mode
+    var advanced by remember { mutableStateOf(mode == DetectorMode.PERSONAL || mode == DetectorMode.COMPARE) }
+    fun reload() { options = DetectionOptions.settings(context) }
+    fun select(next: DetectorMode) {
+        DetectionOptions.setDetectorMode(context, next)
+        reload()
+    }
+    SectionLabel("Camera scoring", Modifier.padding(top = 12.dp))
+    Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+        if (auto) {
+            Segmented(listOf(DetectorMode.AUTO5, DetectorMode.AUTO, DetectorMode.STANDARD), mode, { it.label }, ::select)
+        }
+        Text("${mode.label}  \u00b7  ${mode.description}", color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
+        val model = remember(mode) {
+            when (mode) {
+                DetectorMode.STANDARD, DetectorMode.COMPARE -> "Standard"
+                else -> TfliteDartNet.label(DetectionOptions.personalAsset(context, mode))
+            }
+        }
+        val summary = buildList {
+            add(model)
+            add(if (options.gpu) "GPU preferred" else "CPU")
+            if (mode == DetectorMode.AUTO5 && options.gpu && options.preciseGpu) add("Higher precision")
+            if (options.accuracyFirst) add("Accuracy-first")
+            if (options.zoom) add("Close-pair zoom")
+            if (options.far) add("Far-miss")
+            if (!options.zoom && !options.far) add("Extra passes off")
+        }
+        Text(summary.joinToString("  \u00b7  "), color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+        if (mode == DetectorMode.AUTO5 && options.accuracyFirst) {
+            Text("Accuracy-first turns off shaft scoring and can delay each throw.", color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
+        }
+        if (auto) {
+            if (options.recommended) {
+                Text("Recommended settings active", color = Pal.Lime, fontFamily = Display, fontSize = 15.sp)
+            } else {
+                Text("For faster play, use Auto 5 with GPU on, higher precision, accuracy-first and extra passes off.",
+                    color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+                TextButton(onClick = { DetectionOptions.useRecommended(context); reload() }) {
+                    Text("Use recommended settings", color = Pal.Lime, fontFamily = Display, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+    TextButton(onClick = { advanced = !advanced }) {
+        Text(if (advanced) "Hide advanced settings" else "Advanced camera settings", color = Pal.Text, fontFamily = Display, fontSize = 16.sp)
+    }
+    if (!advanced) return
+    if (personal) {
+        Column(Modifier.fillMaxWidth().panel(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Detector tests", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+            val tests = if (auto) listOf(DetectorMode.PERSONAL, DetectorMode.COMPARE)
+                else listOf(DetectorMode.STANDARD, DetectorMode.PERSONAL, DetectorMode.COMPARE)
+            Segmented(tests, mode, { it.label }, ::select)
+            Text("Personal RGB checks GPU results against the processor at startup. Compare runs both detectors.",
+                color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+        }
+    }
+    PassSwitch("Run on the graphics chip (GPU)", "Uses the processor if GPU acceleration fails.", options.gpu) {
+        DetectionOptions.setGpu(context, it)
+        reload()
+    }
+    if (options.gpu && mode == DetectorMode.AUTO5) {
+        PassSwitch("Higher GPU precision", "This can slow Personal detection.", options.preciseGpu) {
+            DetectionOptions.setPreciseGpu(context, it)
+            reload()
+        }
+    }
+    PassSwitch("Accuracy-first tracker", "Waits for extra readings. Disables shaft scoring in Auto 5.", options.accuracyFirst) {
+        DetectionOptions.setAccuracyFirstTracker(context, it)
+        reload()
+    }
+    PassSwitch("Close-pair zoom", "Checks for a second dart close to another tip.", options.zoom) {
+        DetectionOptions.setZoomPass(context, it)
+        reload()
+    }
+    PassSwitch("Far-miss pass", "Checks the whole frame for darts far outside the board.", options.far) {
+        DetectionOptions.setFarPass(context, it)
+        reload()
+    }
+    Column(Modifier.fillMaxWidth().panel(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Processor threads", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+        Text("Used when the detector runs on the CPU.", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+        Segmented(listOf(1, 2, 4, 6), options.threads, { it.toString() }, {
+            DetectionOptions.setThreads(context, it)
+            reload()
+        })
     }
 }

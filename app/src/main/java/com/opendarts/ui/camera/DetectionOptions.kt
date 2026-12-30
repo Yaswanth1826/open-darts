@@ -6,8 +6,6 @@ import android.content.Context
 object DetectionOptions {
     private const val FILE = "detection_options"
 
-    fun zoomPass(context: Context) = flag(context, "zoom")
-    fun farPass(context: Context) = flag(context, "far")
     /** Runs the detector on the graphics chip when the phone supports it (otherwise, or if it fails, on the processor). Proven in real games: about 1.5x faster. */
     fun gpu(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("gpu", true)
     fun setGpu(context: Context, on: Boolean) = set(context, "gpu", on)
@@ -35,41 +33,69 @@ object DetectionOptions {
             TfliteDartNet.CANDIDATE in context.assets.list("").orEmpty()
 
     enum class DetectorMode(val label: String, val description: String) {
-        STANDARD("Standard", "Use the regular detector."),
-        PERSONAL("Personal", "Score with the detector trained on your own darts photos."),
-        AUTO("Auto 2", "Stable baseline. Personal follows camera movement and adjusts to the camera side."),
-        AUTO3("Auto 3", "Test faster calibration and intermittent tip recovery. For speed, leave extra passes off. With training collection on, selected board crops are saved as PNGs for replay."),
-        AUTO4("Auto 4", "Experimental video tracking with independent shaft detection. Use GPU and leave extra passes off."),
-        AUTO5("Auto 5", "Video tracking with Personal and shaft scoring. Leave extra passes off for faster scoring."),
-        AUTO6("Auto 6", "Search for unseen darts using local motion and both views of the shaft. Leave extra passes off."),
-        AUTO7("Auto 7", "Recheck faint contacts with local motion and a second shaft view. Keep extra passes off."),
-        COMPARE("Compare", "Run both on the same frames. Standard scores. Check Camera report after a visit. Running both slows the camera."),
+        AUTO5("Auto 5", "Recommended for play. Follows the board on video and checks for dart removal before switching players."),
+        AUTO("Auto 2", "Fallback with the original Personal model. Adjusts to either camera side."),
+        STANDARD("Standard", "Uses the original general detector."),
+        PERSONAL("Personal", "Tests the Personal detector without Auto tracking."),
+        COMPARE("Compare", "Standard scores while Personal runs alongside it. This slows scoring. See Camera report after a visit."),
     }
 
-    /** Keep the archived Auto 2 through 4 model available for direct comparison. */
-    fun personalAsset(context: Context, mode: DetectorMode): String {
-        val trial = when (mode) {
-            DetectorMode.PERSONAL, DetectorMode.COMPARE, DetectorMode.AUTO5,
-            DetectorMode.AUTO6, DetectorMode.AUTO7 -> true
-            else -> false
+    /** Saved enum names are also used by earlier APKs. Resolve retired trials without rewriting their preferences. */
+    internal fun resolveMode(saved: String?, legacyCompare: Boolean, personal: Boolean, board: Boolean): DetectorMode {
+        if (!personal) return DetectorMode.STANDARD
+        val mode = when (saved) {
+            "AUTO3", "AUTO4", "AUTO6", "AUTO7" -> DetectorMode.AUTO5
+            else -> DetectorMode.entries.firstOrNull { it.name == saved }
+                ?: if (saved == null && legacyCompare) DetectorMode.COMPARE else DetectorMode.STANDARD
         }
-        return if (trial && candidatePresent(context) &&
+        if (!board && (mode == DetectorMode.AUTO5 || mode == DetectorMode.AUTO)) return DetectorMode.STANDARD
+        return mode
+    }
+
+    fun personalAsset(context: Context, mode: DetectorMode): String {
+        val rgb = mode == DetectorMode.PERSONAL || mode == DetectorMode.COMPARE || mode == DetectorMode.AUTO5
+        return if (rgb && candidatePresent(context) &&
             TfliteDartNet.RGB_CANDIDATE in context.assets.list("").orEmpty()) TfliteDartNet.RGB_CANDIDATE
         else TfliteDartNet.CANDIDATE
     }
 
     fun detectorMode(context: Context): DetectorMode {
-        if (!candidatePresent(context)) return DetectorMode.STANDARD
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val mode = prefs.getString("detector_mode", null)
-        return DetectorMode.entries.firstOrNull { it.name == mode }
-            ?: if (prefs.getBoolean("compare_models", false)) DetectorMode.COMPARE else DetectorMode.STANDARD
+        val personal = candidatePresent(context)
+        return resolveMode(prefs.getString("detector_mode", null), prefs.getBoolean("compare_models", false),
+            personal, personal && TfliteBoardNet.present(context))
     }
 
     fun setDetectorMode(context: Context, mode: DetectorMode) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("detector_mode", mode.name).apply()
     }
 
-    private fun flag(context: Context, key: String) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(key, true)
+    data class Settings(
+        val mode: DetectorMode, val zoom: Boolean, val far: Boolean, val accuracyFirst: Boolean,
+        val gpu: Boolean, val preciseGpu: Boolean, val threads: Int,
+    ) {
+        val recommended get() = mode == DetectorMode.AUTO5 && gpu && !preciseGpu && !accuracyFirst && !zoom && !far
+    }
+
+    /** Read one set of options for both the settings summary and camera startup. */
+    fun settings(context: Context): Settings {
+        val mode = detectorMode(context)
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val extraPasses = mode != DetectorMode.AUTO5
+        return Settings(mode, prefs.getBoolean("zoom", extraPasses), prefs.getBoolean("far", extraPasses),
+            accuracyFirstTracker(context), gpu(context), preciseGpu(context), threads(context))
+    }
+
+    /** Only change detection. Keep capture consent, CPU threads, game and calibration preferences. */
+    fun useRecommended(context: Context) {
+        if (!candidatePresent(context) || !TfliteBoardNet.present(context)) return
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString("detector_mode", DetectorMode.AUTO5.name)
+            .putBoolean("gpu", true).putBoolean("precise_gpu", false)
+            .putBoolean("accuracy_first_tracker", false)
+            .putBoolean("zoom", false).putBoolean("far", false)
+            .apply()
+    }
+
     private fun set(context: Context, key: String, on: Boolean) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, on).apply()
 }

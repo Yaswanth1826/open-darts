@@ -114,34 +114,37 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var pulledWhileEditing by remember { mutableStateOf(false) }
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
-    val detectorMode = remember { DetectionOptions.detectorMode(context) }
+    val detection = remember { DetectionOptions.settings(context) }
     val boardNetPresent = remember { TfliteBoardNet.present(context) }
     var autoMissFix by remember(game) { mutableStateOf(false) }
     val log = remember { DartNetLog(context) }
     val camera = remember {
-        val accuracyFirst = DetectionOptions.accuracyFirstTracker(context)
-        val auto3 = detectorMode == DetectionOptions.DetectorMode.AUTO3
-        val auto4 = detectorMode == DetectionOptions.DetectorMode.AUTO4
-        val auto5 = detectorMode == DetectionOptions.DetectorMode.AUTO5
-        val auto6 = detectorMode == DetectionOptions.DetectorMode.AUTO6
-        val auto7 = detectorMode == DetectionOptions.DetectorMode.AUTO7
-        val auto = auto7 || auto6 || auto5 || auto4 || auto3 || detectorMode == DetectionOptions.DetectorMode.AUTO
+        val detectorMode = detection.mode
+        val accuracyFirst = detection.accuracyFirst
+        val auto = detectorMode == DetectionOptions.DetectorMode.AUTO5 || detectorMode == DetectionOptions.DetectorMode.AUTO
         val personal = auto || detectorMode == DetectionOptions.DetectorMode.PERSONAL
         val personalAsset = DetectionOptions.personalAsset(context, detectorMode)
         var model = if (personal) personalAsset else TfliteDartNet.chosen(context)
         var primary = TfliteDartNet.loadOrNull(context, model,
-            precise = (auto5 || auto6 || auto7) && DetectionOptions.preciseGpu(context), log = log::write)
+            precise = detectorMode == DetectionOptions.DetectorMode.AUTO5 && detection.preciseGpu, log = log::write)
         if (personal && primary == null) {
             model = TfliteDartNet.ASSET
             primary = TfliteDartNet.loadOrNull(context, model)
             saved = if (primary != null) "Personal could not load. Using Standard." else "Detector unavailable. Using classic detection."
         }
         val compare = detectorMode == DetectionOptions.DetectorMode.COMPARE && model == TfliteDartNet.ASSET
-        val autoSide = auto && model == personalAsset && primary != null
+        val boardNet = if (boardNetPresent) TfliteBoardNet.loadOrNull(context) {
+            log.write("BoardNet failed to load: $it")
+        } else null
+        val autoSide = auto && model == personalAsset && primary != null && boardNet != null
+        val auto5 = autoSide && detectorMode == DetectionOptions.DetectorMode.AUTO5
+        if (auto && primary != null && model == personalAsset && boardNet == null) {
+            saved = "Board tracking unavailable. Using ${TfliteDartNet.label(model)} without Auto."
+        }
         if (DetectionOptions.candidatePresent(context)) {
             session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (" + TfliteDartNet.label(model) + ")" else TfliteDartNet.label(model)
         }
-        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto3=$auto3 auto4=$auto4 auto5=$auto5 auto6=$auto6 auto7=$auto7")
+        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto5=$auto5 requested=${detectorMode.name} gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far}")
         val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, personalAsset, log = log::write) else null
         if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")
         ScoringCamera(
@@ -168,7 +171,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                             val hits = session.game?.turnHits?.size
                             session.cameraDartsRemoved()
                             if (editing != null) pulledWhileEditing = true else session.dartsPulled()
-                            if (auto5 || auto6 || auto7) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=$pulledWhileEditing")
+                            if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=$pulledWhileEditing")
                         }
                     }
                 }
@@ -177,11 +180,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             capture = DebugCapture(context),
             net = primary,
             autoSide = autoSide,
-            auto3 = auto3 && autoSide,
-            auto4 = auto4 && autoSide && boardNetPresent,
-            auto5 = (auto5 || auto6 || auto7) && autoSide && boardNetPresent,
-            auto6 = (auto6 || auto7) && autoSide && boardNetPresent,
-            auto7 = auto7 && autoSide && boardNetPresent,
+            auto5 = auto5,
             candidateNet = candidate,
             onComparison = { pair ->
                 val current = session.game
@@ -193,9 +192,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             modelName = model,
-            zoomPass = DetectionOptions.zoomPass(context),
-            farPass = DetectionOptions.farPass(context),
-            boardNet = if (boardNetPresent) TfliteBoardNet.loadOrNull(context) { DartNetLog(context).write("BoardNet failed to load: $it") } else null,
+            zoomPass = detection.zoom,
+            farPass = detection.far,
+            boardNet = boardNet,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
             it.resume(session.cameraMemory, adopt = game.turnHits.size)
@@ -253,7 +252,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
     val bull = session.bullOff
     val resetOnly = game.turnHits.isEmpty()
-    val canClear = (status.auto5 || status.auto6 || status.auto7) && bull == null && !game.isFinished &&
+    val canClear = status.auto5 && bull == null && !game.isFinished &&
         !game.currentPlayer.isBot && (!resetOnly || status.darts > 0) && editing == null && !pulledWhileEditing
     val offer = status.missReview?.takeIf {
         status.auto5 && !aligning && !menu && !tips && editing == null && !confirmClear &&
@@ -522,7 +521,7 @@ private fun StatusPill(status: CameraStatus, message: String, debug: Boolean, mo
         }
         else -> message
     } + if (debug && status.usingAi && status.lookMs > 0) {
-        val mode = if (status.auto7) "Auto 7" else if (status.auto6) "Auto 6" else if (status.auto5) "Auto 5" else if (status.auto4) "Auto 4" else if (status.auto3) "Auto 3" else "Auto 2"
+        val mode = if (status.auto5) "Auto 5" else "Auto 2"
         val side = when (status.reflected) {
             true -> "$mode mirrored \u00b7 "
             false -> "$mode \u00b7 "

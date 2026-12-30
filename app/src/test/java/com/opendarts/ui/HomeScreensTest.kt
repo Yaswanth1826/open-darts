@@ -1,6 +1,13 @@
 package com.opendarts.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import com.opendarts.ui.camera.DetectionOptions
+import com.opendarts.ui.camera.TfliteBoardNet
+import com.opendarts.ui.home.CameraScoringSettings
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -35,6 +42,53 @@ class HomeScreensTest {
     private fun shot(name: String) {
         val bitmap = rule.activity.window.decorView.drawToBitmap()
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun cameraScoringShowsOnlySupportedModesAndRestoresTheRecommendedSetup() {
+        val app = rule.activity.application
+        val original = app.applicationInfo.flags
+        val prefs = app.getSharedPreferences("detection_options", 0)
+        try {
+            app.applicationInfo.flags = original or android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
+            val auto = DetectionOptions.candidatePresent(app) && TfliteBoardNet.present(app)
+            prefs.edit().clear().putString("detector_mode", "AUTO7").putBoolean("zoom", true)
+                .putBoolean("accuracy_first_tracker", true).apply()
+            rule.setContent {
+                OpenDartsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        CameraScoringSettings()
+                    }
+                }
+            }
+            for (name in listOf("Auto 3", "Auto 4", "Auto 6", "Auto 7", "Compare", "Personal", "Close-pair zoom")) {
+                rule.onNodeWithText(name).assertDoesNotExist()
+            }
+            if (auto) {
+                rule.onNodeWithText("Accuracy-first turns off shaft scoring", substring = true).assertExists()
+                rule.onNodeWithText("Use recommended settings").performScrollTo().performClick()
+                rule.onNodeWithText("Recommended settings active").assertExists()
+                org.junit.Assert.assertTrue(DetectionOptions.settings(app).recommended)
+                shot("camera-recommended")
+                rule.onNodeWithText("Auto 2").performClick()
+                org.junit.Assert.assertEquals(DetectionOptions.DetectorMode.AUTO, DetectionOptions.settings(app).mode)
+                rule.onNodeWithText("Auto 5").performClick()
+            } else {
+                rule.onNodeWithText("Auto 5").assertDoesNotExist()
+            }
+            rule.onNodeWithText("Advanced camera settings").performScrollTo().performClick()
+            rule.onNodeWithText("Close-pair zoom").assertExists()
+            if (auto) {
+                rule.onNodeWithText("Compare").performScrollTo().performClick()
+                org.junit.Assert.assertEquals(DetectionOptions.DetectorMode.COMPARE, DetectionOptions.settings(app).mode)
+                rule.onNodeWithText("Use recommended settings").performScrollTo().performClick()
+                org.junit.Assert.assertTrue(DetectionOptions.settings(app).recommended)
+            }
+        } finally {
+            app.applicationInfo.flags = original
+            prefs.edit().clear().apply()
+        }
     }
 
     private fun seedHistory() {
