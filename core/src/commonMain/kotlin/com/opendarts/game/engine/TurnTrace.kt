@@ -24,6 +24,18 @@ class TurnTrace {
     /** True when a dart the player reported as hidden is recorded behind dart [index]. */
     fun hasDartBehind(index: Int): Boolean = darts.any { it.behind == index }
 
+    /** A previously hidden dart now has its own camera contact. */
+    fun revealed(index: Int, spot: Point) {
+        require(behindOf(index) != null)
+        darts[index] = DartTrace(spot)
+    }
+
+    /** The player identified that contact as a separate throw after all. */
+    fun hideAgain(index: Int, front: Int) {
+        require(front in 0 until index)
+        darts[index] = DartTrace(null, behind = front)
+    }
+
     /** Dart [index] was moved by a hand to [spot]. */
     fun moved(index: Int, spot: Point) {
         val d = darts.getOrNull(index) ?: return

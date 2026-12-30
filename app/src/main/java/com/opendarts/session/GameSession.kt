@@ -23,6 +23,7 @@ import com.opendarts.game.x01.X01State
 import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Point
 import com.opendarts.vision.ml.MissReview
+import com.opendarts.vision.ml.MlTrackerConfig
 import com.opendarts.vision.ml.RememberedDart
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -113,6 +114,9 @@ class GameSession : ViewModel() {
     // Only the accepted camera event may arm a recheck. Every intervening
     // scorecard change invalidates it, including an edit back to Miss.
     private var reviewFirstSeen by mutableStateOf<Long?>(null)
+    internal var revealedDart by mutableStateOf<RevealedDart?>(null)
+        private set
+    internal fun dismissReveal() { revealedDart = null }
     internal var reversibleMiss by mutableStateOf<MissReview?>(null)
         private set
     internal fun cancelMissReview() {
@@ -121,6 +125,7 @@ class GameSession : ViewModel() {
     }
 
     private fun changed(forceHistory: Boolean = false) {
+        dismissReveal()
         cancelMissReview()
         revision++
         if (game != null) {
@@ -421,6 +426,64 @@ class GameSession : ViewModel() {
         log.clear()
         saver?.clear()
         revision++
+    }
+
+    internal data class RevealedDart(val slot: Int, val front: Int, val spot: Point, val hit: DartHit,
+                                     val first: Long, val revision: Int)
+
+    /**
+     * "Behind" already consumed a slot. Bind a nearby camera contact to that
+     * slot once, preserving the player's score until they choose to change it.
+     * A normal unreported hidden dart needs no special handling.
+     */
+    private fun bindHiddenDart(hit: DartHit, spot: Point, first: Long): Int? {
+        val g = game ?: return null
+        if (setup.input != InputMode.CAMERA || bullOff != null || g.isFinished || g.currentPlayer.isBot ||
+            hit != BoardGeometry.hitInPicture(spot)) return null
+        val slot = g.turnHits.indices.singleOrNull { index ->
+            val front = trace.behindOf(index)?.let { trace.spotOf(it) } ?: return@singleOrNull false
+            hypot(spot.x - front.x, spot.y - front.y) <= MlTrackerConfig.VERIFIED.driftMm
+        } ?: return null
+        val front = requireNotNull(trace.behindOf(slot))
+        trace.revealed(slot, spot)
+        cancelMissReview()
+        revision++
+        revealedDart = RevealedDart(slot, front, spot, hit, first, revision)
+        message = "Dart ${slot + 1} visible: ${hit.label}. Kept ${g.turnHits[slot].label}."
+        return slot
+    }
+
+    internal enum class CameraDecision { SCORED, REVEALED, REJECTED, BULL_OFF }
+
+    internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?): CameraDecision {
+        val g = game ?: return CameraDecision.REJECTED
+        if (first != null && bindHiddenDart(hit, spot, first) != null) return CameraDecision.REVEALED
+        val bull = bullOff != null
+        val before = g.turnHits.size
+        throwDart(hit, fromCamera = true, spot = spot, firstSeenMillis = first)
+        return when {
+            bull -> CameraDecision.BULL_OFF
+            g.turnHits.size > before -> CameraDecision.SCORED
+            else -> CameraDecision.REJECTED
+        }
+    }
+
+    internal fun resolveReveal(proposal: RevealedDart, asNew: Boolean): Boolean {
+        val g = game ?: return false
+        if (revealedDart !== proposal || revision != proposal.revision || setup.input != InputMode.CAMERA ||
+            bullOff != null || g.isFinished || g.currentPlayer.isBot || trace.spotOf(proposal.slot) != proposal.spot ||
+            proposal.slot !in g.turnHits.indices) return false
+        if (!asNew) return editDart(proposal.slot, proposal.hit)
+        if (g.turnOver || g.turnHits.size >= g.dartsPerTurn) return false
+        trace.hideAgain(proposal.slot, proposal.front)
+        // The player explicitly confirmed a separate throw, as in the score editor.
+        val slot = g.turnHits.size
+        if (!editDart(slot, proposal.hit)) {
+            trace.revealed(proposal.slot, proposal.spot)
+            return false
+        }
+        trace.moved(slot, proposal.spot)
+        return true
     }
 
     fun throwDart(hit: DartHit, fromCamera: Boolean = false, spot: Point? = null, behind: Int? = null, byBot: Boolean = false, firstSeenMillis: Long? = null) {

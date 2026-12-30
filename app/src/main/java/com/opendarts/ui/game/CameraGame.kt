@@ -112,6 +112,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var confirmClear by remember(visitRevision) { mutableStateOf(false) }
     // The darts came out of the board while a dart was being edited: the turn is passed once the editor is closed, not under the player's hands.
     var pulledWhileEditing by remember { mutableStateOf(false) }
+    var reviewing by remember { mutableStateOf<GameSession.RevealedDart?>(null) }
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
     val detection = remember { DetectionOptions.settings(context) }
@@ -146,15 +147,30 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
         log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto5=$auto5 requested=${detectorMode.name} gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far}")
         val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, personalAsset, log = log::write) else null
+        var decisionId = 0L
         if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")
         ScoringCamera(
             store,
             experimentalTracker = true,
             accuracyFirst = accuracyFirst,
             trackerLog = log::write,
-            onEvent = { event ->
+            onEvent = delivery@{ event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> {
+                        if (auto5) {
+                            val current = session.game ?: return@delivery
+                            val before = current.turnHits.size
+                            val player = current.currentPlayerIndex
+                            val result = session.acceptAutoTip(event.hit, event.board, event.firstSeenMillis)
+                            log.write("auto5 game id=${++decisionId} first=${event.firstSeenMillis} at=${System.currentTimeMillis()} " +
+                                "result=$result player=$player before=$before after=${current.turnHits.size} hit=${event.hit} " +
+                                "x=${event.board.x} y=${event.board.y} revision=${session.revision}")
+                            if (result == GameSession.CameraDecision.REJECTED) return@delivery
+                            markers.add(event.board)
+                            if (result != GameSession.CameraDecision.REVEALED)
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            return@delivery
+                        }
                         markers.add(event.board)
                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         session.throwDart(event.hit, fromCamera = true, spot = event.board, firstSeenMillis = event.firstSeenMillis)
@@ -170,7 +186,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                             val before = session.game?.currentPlayerIndex
                             val hits = session.game?.turnHits?.size
                             session.cameraDartsRemoved()
-                            if (editing != null) pulledWhileEditing = true else session.dartsPulled()
+                            if (editing != null || reviewing != null) pulledWhileEditing = true else session.dartsPulled()
                             if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=$pulledWhileEditing")
                         }
                     }
@@ -222,7 +238,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         else voiceOn = true
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(camera) {
-        onPauseOrDispose { session.cancelMissReview() }
+        onPauseOrDispose { session.cancelMissReview(); session.dismissReveal() }
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(voiceOn, clapOn) {
         if (voiceOn) voice.start() else if (clapOn) clap.start()
@@ -235,7 +251,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         session.onForget = { spot ->
             camera.ignoreSpot(spot)
             val dot = markers.indices.minByOrNull { hypot(markers[it].x - spot.x, markers[it].y - spot.y) }
-            if (dot != null) markers.removeAt(dot)
+            if (dot != null && hypot(markers[dot].x - spot.x, markers[dot].y - spot.y) <= 16.0) markers.removeAt(dot)
         }
         onDispose {
             if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
@@ -276,6 +292,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     val reversible = session.reversibleMiss
+    val reveal = session.revealedDart?.takeIf {
+        it.revision == visitRevision && it.slot in game.turnHits.indices && status.auto5 &&
+            (reviewing === it || canClear && !aligning && !menu && !tips && !confirmClear && !status.needsClearHelp)
+    }
+    fun resolveVisible(asNew: Boolean) {
+        val proposal = reveal ?: return
+        if (session.resolveReveal(proposal, asNew)) {
+            log.write("auto5 reveal first=${proposal.first} slot=${proposal.slot} asNew=$asNew hit=${proposal.hit} at=${System.currentTimeMillis()}")
+        }
+    }
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
       Box(modifier) {
         CameraArea(
@@ -290,7 +316,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xB312161C)).padding(horizontal = 12.dp, vertical = 6.dp))
             }
-            if (reversible != null && canClear && !aligning && !status.needsClearHelp) {
+            if (reveal != null && (!game.turnOver || game.turnHits.getOrNull(reveal.slot) != reveal.hit)) {
+                Button(onClick = { reviewing = reveal }) { Text("Review ${reveal.hit.label}") }
+            } else if (reversible != null && canClear && !aligning && !status.needsClearHelp) {
                 Button(onClick = {
                     if (session.restoreMiss(reversible)) {
                         val index = markers.indexOf(reversible.to)
@@ -386,6 +414,32 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
         MenuItem("Setup tips") { dismiss(); tips = true }
     }
+    if (reveal != null && reviewing === reveal) {
+        val savedHit = game.turnHits[reveal.slot]
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { reviewing = null },
+            title = { Text("Hidden dart visible") },
+            text = {
+                Column {
+                    Text("Dart ${reveal.slot + 1} was recorded behind dart ${reveal.front + 1} as ${savedHit.label}. " +
+                        "The camera now sees ${reveal.hit.label} nearby.")
+                    if (savedHit != reveal.hit) {
+                        androidx.compose.material3.TextButton(onClick = { resolveVisible(false) }) {
+                            Text("Change dart ${reveal.slot + 1} to ${reveal.hit.label}")
+                        }
+                    }
+                    if (!game.turnOver) {
+                        androidx.compose.material3.TextButton(onClick = { resolveVisible(true) }) {
+                            Text("Count ${reveal.hit.label} as a new throw")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { session.dismissReveal() }) { Text("Keep score") }
+            },
+        )
+    }
     if (confirmClear && canClear) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -406,8 +460,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         )
     }
     if (tips) SetupTipsDialog { tips = false; CameraGuide.markSeen(context) }
-    LaunchedEffect(editing, pulledWhileEditing) {
-        if (editing == null && pulledWhileEditing) { pulledWhileEditing = false; session.dartsPulled() }
+    LaunchedEffect(editing, pulledWhileEditing, reviewing, reveal) {
+        if (reviewing !== reveal) reviewing = null
+        if (editing == null && reviewing == null && pulledWhileEditing) {
+            pulledWhileEditing = false
+            session.dartsPulled()
+            log.write("camera deferred pull at=${System.currentTimeMillis()} next=${game.currentPlayerIndex}")
+        }
     }
     editing?.let { slot ->
         DartEditor(

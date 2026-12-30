@@ -628,7 +628,9 @@ class ScoringCamera(
                 if (released || generation != clearGeneration) return@post
                 onEvent(event)
                 if (event is TrackerEvent.DartLanded) event.firstSeenMillis?.let { first ->
-                    trackerLog?.invoke("score-delivered ${event.hit} firstSeenToCallbackMs=${System.currentTimeMillis() - first}")
+                    val videoDetails = if (sample == null) "" else
+                        " first=$first frameAt=$now video=${sample.sequence} session=${recorder?.session} onset=${sample.onset}"
+                    trackerLog?.invoke("score-delivered ${event.hit} firstSeenToCallbackMs=${System.currentTimeMillis() - first}$videoDetails")
                 }
             }
         }
