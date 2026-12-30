@@ -8,6 +8,18 @@ import tempfile
 import zipfile
 
 
+def recovered_best(root, sha256):
+    """Find the validation best recovered from the cancelled Personal v2 run."""
+    matches = []
+    for path, folders, files in os.walk(root):
+        folders[:] = [d for d in folders if d not in ("images", "labels")]
+        if "best_ckpt.pth" in files:
+            matches.append(Path(path) / "best_ckpt.pth")
+    if len(matches) != 1 or hashlib.sha256(matches[0].read_bytes()).hexdigest() != sha256:
+        raise ValueError(f"Expected the exact Personal v2 epoch 2 best checkpoint. Found {matches}")
+    return matches[0]
+
+
 def locate(root, temp, marker, archive):
     matches = []
     for path, folders, files in os.walk(root):

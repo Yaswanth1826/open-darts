@@ -7,9 +7,10 @@ from textwrap import dedent
 from pack_personal_update import SHA256
 
 HERE = Path(__file__).parent
+RECOVERED_SHA256 = "b33521faf91918d3f453400abcc852c56b36375e1f7d0d251ee57607e850d432"
 
 
-def notebook():
+def notebook(recovered=False):
     cells = []
 
     def cell(text, kind="code"):
@@ -20,18 +21,21 @@ def notebook():
             data.update(outputs=[], execution_count=None)
         cells.append(data)
 
-    cell("""
+    start_name, epoch = ("Personal v2", 2) if recovered else ("Personal v1", 25)
+    cell(f"""
         # Open Darts Personal update
 
         Attach two private datasets, **darts-mine-all v1** and **darts-mine-after-ab v1**.
         Use one GPU with Internet on for YOLOX and dependencies. Keep both inputs and outputs private.
 
-        This fine-tune starts from the best Personal v1 weights with a new optimizer.
+        {"Also attach the private checkpoint dataset **darts-personal-v2-epoch2 v1**." if recovered else ""}
+        This fine-tune starts from the best {start_name} weights (epoch {epoch}) with a new optimizer.
         The validation split stays fixed. Holdout2 is reserved. The new camera sessions
         now belong to training, so use fresh games for the next field evaluation.
     """, "markdown")
     cell("""
-        import os, sys, shutil, subprocess, tempfile
+        import sys, shutil, tempfile
+        from functools import partial
         from pathlib import Path
         import torch
 
@@ -43,18 +47,19 @@ def notebook():
         print(torch.cuda.get_device_name(0))
         scratch = Path(tempfile.mkdtemp(dir=TEMP))
         src = scratch / "YOLOX"
-        def run(*cmd, cwd=scratch):
-            subprocess.run([str(x) for x in cmd], cwd=cwd, check=True)
     """)
+    cell((HERE / "kaggle_progress.py").read_text(encoding="utf-8") +
+         '\nrun = partial(run_logged, cwd=scratch)')
     cell((HERE / "kaggle_personal_inputs.py").read_text(encoding="utf-8") +
-         f'\nmix, sizes, checkpoint = prepare_inputs(INPUT, scratch, "{SHA256}")')
-    cell("""
+         f'\nmix, sizes, checkpoint = prepare_inputs(INPUT, scratch, "{SHA256}")' +
+         (f'\ncheckpoint = recovered_best(INPUT, "{RECOVERED_SHA256}")' if recovered else ""))
+    cell(f"""
         if sizes != dict(train=48180, val=739, test=238):
-            raise ValueError(f"Unexpected Personal v2 split sizes: {sizes}")
+            raise ValueError(f"Unexpected Personal v2 split sizes: {{sizes}}")
         start = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        if start["start_epoch"] != 25 or start["model"]["head.cls_preds.0.weight"].shape[0] != 5:
-            raise ValueError("Expected the five-class Personal v1 epoch 25 checkpoint")
-        print("Verified Personal v1", checkpoint.name, "epoch", start["start_epoch"], "AP", start["best_ap"])
+        if start["start_epoch"] != {epoch} or start["model"]["head.cls_preds.0.weight"].shape[0] != 5:
+            raise ValueError("Expected the five-class {start_name} epoch {epoch} checkpoint")
+        print("Verified {start_name}", checkpoint, "epoch", start["start_epoch"], "AP", start["best_ap"], flush=True)
         del start
     """)
     scripts = ["yolox_darts/to_coco.py", "yolox_darts/exp_darts.py",
@@ -64,9 +69,9 @@ def notebook():
         for s in scripts))
     cell("""
         run(sys.executable, scratch / "to_coco.py", mix)
-        for part in ("train", "val"):
+        for part, expected in (("train", 259392), ("val", 4094)):
             coco = json.loads((mix / "annotations" / f"instances_{part}.json").read_bytes())
-            if len(coco["images"]) != sizes[part] or len(coco["annotations"]) < 4 * sizes[part]:
+            if len(coco["images"]) != sizes[part] or len(coco["annotations"]) != expected:
                 raise ValueError(f"Conversion dropped training data in {part}")
             print(part, len(coco["images"]), "images", len(coco["annotations"]), "annotations")
         del coco
@@ -79,7 +84,7 @@ def notebook():
                           DARTNET_EPOCHS=str(EPOCHS), TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD="1")
     """)
     cell("""
-        # A new schedule avoids restoring epoch 25 and the v1 optimizer.
+        # Train ten new epochs without restoring the previous optimizer or schedule.
         # The checkpoint hash was pinned before enabling the YOLOX loader.
         exp = scratch / "exp_darts.py"
         run(sys.executable, src / "tools/train.py", "-f", exp, "-d", "1", "-b", BATCH,
@@ -109,7 +114,8 @@ def notebook():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recovered", action="store_true", help="Start from the recovered v2 epoch 2 best")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     with args.out.open("x", encoding="utf-8") as file:
-        json.dump(notebook(), file, indent=1)
+        json.dump(notebook(args.recovered), file, indent=1)

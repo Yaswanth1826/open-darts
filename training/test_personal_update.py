@@ -1,7 +1,10 @@
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -9,9 +12,10 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-from kaggle_personal_inputs import prepare_inputs
+from kaggle_personal_inputs import prepare_inputs, recovered_best
+from kaggle_progress import run_logged
 from pack_personal_update import checked_rows, defer_for_review
-from personal_update_notebook import notebook
+from personal_update_notebook import RECOVERED_SHA256, notebook
 from screen_personal_update import review_queue, unexplained
 
 
@@ -67,6 +71,41 @@ class PersonalUpdateTest(unittest.TestCase):
             prepare_inputs(self.root, self.temp, "different")
         with self.assertRaisesRegex(ValueError, "Unpaired"):
             prepare_inputs(self.root, self.temp, self.sha)
+
+    def test_recovery_requires_exact_best_and_never_uses_latest(self):
+        run = self.root / "private" / "YOLOX_outputs" / "dartnet"
+        run.mkdir(parents=True)
+        (run / "latest_ckpt.pth").write_bytes(b"example")
+        best = run / "best_ckpt.pth"
+        for content in (None, b"wrong"):
+            if content:
+                best.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "exact Personal"):
+                recovered_best(self.root, self.sha)
+        best.write_bytes(b"example")
+        self.assertEqual(recovered_best(self.root, self.sha), best)
+        (self.root / best.name).write_bytes(b"example")
+        with self.assertRaisesRegex(ValueError, "exact Personal"):
+            recovered_best(self.root, self.sha)
+
+    def test_recovery_notebook_checks_epoch_two_before_new_schedule(self):
+        code = "\n".join("".join(c["source"]) for c in notebook(recovered=True)["cells"]
+                         if c["cell_type"] == "code")
+        check = code.index(f'checkpoint = recovered_best(INPUT, "{RECOVERED_SHA256}")')
+        self.assertLess(code.index("= prepare_inputs(INPUT"), check)
+        self.assertLess(check, code.index("start = torch.load(checkpoint"))
+        self.assertIn('start["start_epoch"] != 2 or', code)
+        self.assertIn("EPOCHS, BATCH = 10, 16", code)
+        self.assertNotIn('"--resume"', code)
+
+    def test_process_output_exceeds_pipe_capacity_and_preserves_exit_status(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError) as error:
+            run_logged(sys.executable, "-c",
+                       'import sys; print("x"*150000); print("tail", file=sys.stderr); sys.exit(4)',
+                       cwd=self.temp)
+        self.assertEqual(error.exception.returncode, 4)
+        self.assertEqual(output.getvalue().splitlines()[-2:], ["x" * 150000, "tail"])
 
     def test_reject_stale_audit_and_legacy_pixels(self):
         row = dict(state="reviewed", note="sample", split="reserve", pixels="abc",
