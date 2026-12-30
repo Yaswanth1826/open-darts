@@ -34,6 +34,41 @@ class ScoringCameraRescanTest {
     }
 
     @Test
+    fun replacingCameraCannotInheritAScoreStillQueuedForDelivery() {
+        val events = mutableListOf<TrackerEvent>()
+        val main = shadowOf(Looper.getMainLooper())
+        fun camera() = ScoringCamera(
+            CalibrationStore(RuntimeEnvironment.getApplication()), events::add, {},
+            net = Board(), experimentalTracker = true, zoomPass = false, farPass = false,
+        )
+        fun confirm(camera: ScoringCamera) {
+            fun frame() = camera.onFrame(CameraFrame({ error("AI only") }, {
+                ColorFrame(128, 128, ByteArray(128 * 128 * 3))
+            }))
+            frame()
+            Thread.sleep(225)
+            frame()
+        }
+        val old = camera()
+        confirm(old)
+        val memory = old.memory()
+        old.release()
+        main.idle()
+        assertEquals(0, events.size)
+        assertEquals(0, memory?.darts.orEmpty().size)
+        val replacement = camera()
+        try {
+            replacement.resume(memory, 0)
+            confirm(replacement)
+            main.idle()
+            assertEquals(1, events.filterIsInstance<TrackerEvent.DartLanded>().size)
+            assertEquals(1, replacement.memory()!!.darts.size)
+        } finally {
+            replacement.release()
+        }
+    }
+
+    @Test
     fun rescanRechecksUnchangedImageAndKeepsBothTrackersInTheSameVisit() {
         val primary = Board()
         val shadow = Board()
@@ -61,13 +96,13 @@ class ScoringCameraRescanTest {
             confirm()
             assertEquals(runs + 2, primary.runs) // Whole board + flat, even though the image is identical.
             assertEquals(1, events.size)
-            assertEquals(1, camera.remembered()!!.size)
+            assertEquals(1, camera.memory()!!.darts.size)
             primary.second = true
             shadow.second = true
             camera.findBoardAgain()
             confirm()
             assertEquals(2, events.filterIsInstance<TrackerEvent.DartLanded>().size)
-            assertEquals(2, camera.remembered()!!.size)
+            assertEquals(2, camera.memory()!!.darts.size)
             assertEquals(2, comparisons.sumOf { it.candidate.size })
             assertEquals(primary.runs, shadow.runs)
         } finally {

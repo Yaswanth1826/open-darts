@@ -189,32 +189,71 @@ class VerifiedPullTest {
         assertFalse(proof.check(view(picture(spots.take(1))), spots).accepted)
     }
 
-    @Test fun repeatedRejectedBlanksOfferHelpWithoutAdvancing() {
+    @Test fun repeatedRejectedBlanksRequestNewMeasurementsWithoutAdvancing() {
         val v = Visit()
-        repeat(2) { assertTrue(v.look().isEmpty()) }
-        assertTrue(v.tracker.remeasureBoard)
-        repeat(2) { assertTrue(v.look().isEmpty()) }
+        assertTrue(v.look().isEmpty())
         assertFalse(v.tracker.remeasureBoard)
-        assertFalse(v.tracker.needsClearHelp)
-        repeat(6) { assertTrue(v.look().isEmpty()) }
-        assertTrue(v.tracker.needsClearHelp)
+        assertTrue(v.look().isEmpty())
+        assertTrue(v.tracker.remeasureBoard)
+        repeat(9) {
+            assertTrue(v.look().isEmpty())
+            assertFalse(v.tracker.remeasureBoard)
+        }
+        assertTrue(v.look().isEmpty())
+        assertTrue(v.tracker.remeasureBoard)
         assertEquals(3, v.tracker.darts)
         v.marks = spots
         v.look()
-        assertFalse(v.tracker.needsClearHelp)
+        assertFalse(v.tracker.remeasureBoard)
         v.marks = emptyList()
-        repeat(8) { v.look() }
-        assertTrue(v.tracker.needsClearHelp)
-        v.tracker.markBoardEmpty()
-        assertFalse(v.tracker.needsClearHelp)
+        repeat(2) { v.look() }
+        assertTrue(v.tracker.remeasureBoard)
+        val empty = picture(emptyList())
+        assertTrue(v.look(empty).isEmpty())
+        assertFalse(v.tracker.remeasureBoard)
+        assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+    }
+
+    @Test fun recreatedCameraCanVerifyAPullDuringPauseButMustStartFreshChecks() {
+        val before = Visit()
+        val empty = picture(emptyList())
+        before.tracker.markBoardEmpty()
+        repeat(4) { before.look(empty) }
+        before.marks = spots
+        repeat(5) { before.look() }
+        before.marks = emptyList()
+        assertTrue(before.look(empty).isEmpty())
+        val memory = before.tracker.memory()
+        before.tracker.markBoardEmpty()
+
+        for (partial in listOf(false, true)) {
+            val after = Visit()
+            after.tracker.restore(memory)
+            if (partial) {
+                val retained = picture(spots.take(1))
+                repeat(10) { assertTrue(after.look(retained).isEmpty()) }
+            }
+            assertEquals(3, after.tracker.darts)
+            assertTrue(after.look(empty).isEmpty())
+            val events = List(6) { after.look(empty) }.flatten()
+            assertEquals(0, events.filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+            after.marks = spots.take(1)
+            val next = picture(after.marks)
+            assertEquals(1, List(6) { after.look(next) }.flatten().filterIsInstance<TrackerEvent.DartLanded>().size)
+        }
+        val retired = Visit()
+        retired.tracker.restore(memory.retired())
+        assertEquals(0, retired.tracker.darts)
+        retired.marks = spots
+        repeat(4) { assertTrue(retired.look().isEmpty()) }
     }
 
     @Test fun nextDoesNotCarryScoresAcrossPlayersOrRescoreTheSameDarts() {
         val v = Visit(spots.take(2))
-        repeat(8) { v.look() }
-        assertTrue(v.tracker.needsClearHelp)
+        repeat(2) { v.look() }
+        assertTrue(v.tracker.remeasureBoard)
         v.tracker.manualHandover()
-        assertFalse(v.tracker.needsClearHelp)
+        assertFalse(v.tracker.remeasureBoard)
         assertEquals(0, v.tracker.darts)
         assertTrue(v.tracker.remembered().all { it.ignored })
         v.marks = v.darts
@@ -228,6 +267,21 @@ class VerifiedPullTest {
         val blank = picture(emptyList())
         val clears = List(5) { v.look(blank) }.flatten()
         assertEquals(0, clears.filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+    }
+
+    @Test fun verifiedPullAfterNextReleasesTheSameTargetWithoutAnotherPlayerChange() {
+        val old = spots.take(1)
+        val v = Visit(old)
+        v.tracker.manualHandover()
+        repeat(5) { assertTrue(v.look().isEmpty()) }
+        assertTrue(v.tracker.remembered().single().ignored)
+        val empty = picture(emptyList())
+        repeat(3) { assertTrue(v.look(empty).isEmpty()) }
+        assertTrue(v.tracker.remembered().isEmpty())
+        v.marks = old
+        val next = List(5) { v.look() }.flatten()
+        assertTrue(next.single() is TrackerEvent.DartLanded)
+        assertEquals(1, v.tracker.darts)
     }
 
     @Test fun anEditAndBriefBoardLossKeepTheEmptyImageForTheSameViewOnly() {
@@ -276,7 +330,7 @@ class VerifiedPullTest {
         val retained = thin(misses.take(1))
         repeat(10) { assertTrue(v.look(retained).isEmpty()) }
         assertTrue(v.look(empty).isEmpty())
-        assertFalse(v.tracker.needsClearHelp)
+        assertFalse(v.tracker.remeasureBoard)
         v.fresh = false
         assertTrue(v.look(empty).isEmpty())
         v.fresh = true
@@ -285,6 +339,33 @@ class VerifiedPullTest {
         repeat(2) { assertTrue(v.look(empty).isEmpty()) }
         assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
         assertTrue(v.look(empty).isEmpty())
+    }
+
+    @Test fun alternatingThinAndOrdinaryEvidenceRequiresThreeFreshViews() {
+        val rim = listOf(Point(0.0, 177.0))
+        val v = Visit(rim)
+        val empty = thin(emptyList())
+        val full = thin(rim)
+        val dim = thin(emptyList())
+        // Four faint samples near the shaft fluctuate across the broad threshold.
+        for (frame in listOf(full, dim)) for (row in 80 until 84) {
+            val i = (row * 640 + 320) * 3
+            frame.rgb.fill(38, i, i+12)
+        }
+        fun view(image: ColorFrame) = FrameDetections(corners(), emptyList(), aligned = image)
+        val proof = VisitProof()
+        proof.baseline(view(empty))
+        proof.landed(view(full))
+        assertEquals(VisitProof.Method.BOARD, proof.check(view(empty), rim).method)
+        assertEquals(VisitProof.Method.CONTACT, proof.check(view(dim), rim).method)
+        v.tracker.markBoardEmpty()
+        repeat(4) { v.look(empty) }
+        v.marks = rim
+        repeat(10) { v.look(full) }
+        v.marks = emptyList()
+        assertTrue(v.look(empty).isEmpty())
+        assertTrue(v.look(dim).isEmpty())
+        assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
     }
 
     @Test fun noContactRecoveryOnClippingMotionUnrelatedChangesOrMissingReference() {
@@ -339,6 +420,31 @@ class VerifiedPullTest {
         val events = List(6) { v.look(next) }.flatten()
         assertEquals(1, events.filterIsInstance<TrackerEvent.DartLanded>().size)
         assertEquals(1, v.tracker.darts)
+    }
+
+    @Test fun newlyVisibleNumbersAfterANudgeCannotHideADartOrAChangedRim() {
+        fun view(image: ColorFrame, shift: Double) =
+            FrameDetections(corners().map { Point(it.x, it.y + shift) }, emptyList(), aligned = image)
+        fun scene(darts: List<Point>, shade: Int, top: Int = 48): ColorFrame {
+            val image = picture(darts)
+            for (y in top until top+12) image.rgb.fill(shade.toByte(), (640*y + 300)*3, (640*y + 340)*3)
+            return image
+        }
+        val proof = VisitProof()
+        val baseline = picture(emptyList())
+        for (y in 0 until 68) baseline.rgb.fill(114, (640*y + 280)*3, (640*y + 360)*3)
+        proof.baseline(view(baseline, 0.0))
+        proof.landed(view(scene(spots, 200), 30.0))
+        val clear = view(scene(emptyList(), 200), 32.0)
+        assertFalse(proof.check(view(scene(spots.take(1), 200), 32.0), spots).accepted)
+        assertFalse(proof.check(view(scene(emptyList(), 40), 32.0), spots).accepted)
+        assertFalse(proof.check(view(scene(emptyList(), 200, 74), 32.0), spots).accepted)
+        assertFalse(proof.check(view(scene(emptyList(), 200), 45.0), spots).accepted)
+        assertFalse(proof.check(clear, spots + Point(-60.0, -50.0)).accepted)
+        assertFalse(proof.check(clear, spots + Point(0.0, 177.0)).accepted)
+        val result = proof.check(clear, spots)
+        assertTrue(result.accepted)
+        assertEquals(VisitProof.Method.RELOCATED, result.method)
     }
 
     @Test fun shiftedRimRequiresARealMoveAndLocalRemovalOfEveryContact() {

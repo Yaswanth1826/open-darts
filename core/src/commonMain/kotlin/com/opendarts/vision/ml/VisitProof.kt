@@ -27,6 +27,25 @@ internal class VisitProof {
 
     val hasOccupied get() = occupied != null
 
+    // The references are private copies, never the detector's reusable buffer.
+    // Only current is written in place. A snapshot can share these read-only
+    // grids while the old analyzer finishes a look during screen recreation.
+    class Snapshot(
+        val empty: ByteArray?, val emptyPose: List<Point>?,
+        val occupied: ByteArray?, val occupiedPose: List<Point>?,
+    )
+
+    fun snapshot() = Snapshot(empty, emptyPose, occupied, occupiedPose)
+
+    fun restore(saved: Snapshot) {
+        reset()
+        empty = saved.empty
+        emptyPose = saved.emptyPose
+        occupied = saved.occupied
+        occupiedPose = saved.occupiedPose
+        reacquiring = empty != null && occupied == null
+    }
+
     fun reset() {
         lostView()
         empty = null
@@ -100,8 +119,24 @@ internal class VisitProof {
         }
         if (darts.any { clipped(it) }) return Check(remaining, 0, false)
         if (remaining != null && remaining >= BLOCKED) {
-            if (baseline == null || !relocated() || padding >= 500 || darts.isEmpty() ||
+            if (baseline == null || padding >= 500 || darts.isEmpty() ||
                 darts.any { hypot(it.x, it.y) > 170.0 }) return Check(remaining, 0, false)
+            if (!relocated()) {
+                // A nudge before the throw may bring a strip of printed numbers
+                // into view. Only replace old warp padding in that outer strip,
+                // and only with pixels already visible before the pull.
+                if (emptyPose == null || sameView(emptyPose) || !sameView(occupiedPose))
+                    return Check(remaining, 0, false)
+                val visible = peak(current, baseline, revealedRim = full)
+                if (visible >= BLOCKED || peak(full, baseline, 125) < BLOCKED)
+                    return Check(visible, 0, false, Method.RELOCATED)
+                val removed = peak(full, current, 125)
+                // A dark shaft can reveal a bright board or vice versa.
+                val unresolved = darts.filterNot { changedNear(it, extra = 1) }
+                val gone = removed >= BLOCKED && (unresolved.isEmpty() ||
+                    peak(current, full, 125) < 280 && unresolved.all { changedNear(it, extra = 1) })
+                return Check(visible, removed, gone, Method.RELOCATED)
+            }
             // Across camera sides, the old crop can end inside the number ring.
             // Compare the entire playing surface, with a second guard over the
             // doubles and adjacent surround. Never use rim motion as a pull.
@@ -217,7 +252,7 @@ internal class VisitProof {
 
     // Count local differences after brightness compensation. Allow an edge
     // (wire, ring, printed number) to move up to four flat pixels in either axis.
-    private fun peak(picture: ByteArray, reference: ByteArray, radius: Int = 137): Int {
+    private fun peak(picture: ByteArray, reference: ByteArray, radius: Int = 137, revealedRim: ByteArray? = null): Int {
         offsets.fill(0)
         var samples = 0
         for (y in 60 until 260 step 8) for (x in 60 until 260 step 8) {
@@ -252,7 +287,10 @@ internal class VisitProof {
                         }
                     }
                 }
-                if (different) blocks[y / CELL * CELLS + x / CELL]++
+                if (!different) continue
+                if (revealedRim != null && dx * dx + dy * dy >= 130 * 130 &&
+                    wasPadding(reference, i) && !outside(value, revealedRim, i, 32)) continue
+                blocks[y / CELL * CELLS + x / CELL]++
             }
         }
         var best = 0
@@ -261,6 +299,13 @@ internal class VisitProof {
             best = maxOf(best, blocks[j] + blocks[j-1] + blocks[j-CELLS] + blocks[j-CELLS-1])
         }
         return best
+    }
+
+    private fun wasPadding(image: ByteArray, i: Int): Boolean {
+        for (row in -2..2) for (col in -2..2) {
+            if (image[i + row * SIDE + col].toInt() != 114) return false
+        }
+        return true
     }
 
     private fun changedNear(p: Point, extra: Int = 0): Boolean {

@@ -32,46 +32,52 @@ class GameSessionTest {
     }
 
     @Test
-    fun cameraOnlyResetCannotPassAnEmptyVisitOrEraseANewScore() {
+    fun anEmptyVisitCannotDeferAPullIntoTheNextThrow() {
         val s = session()
         val player = s.game!!.currentPlayer
-        val before = s.revision
-        assertTrue(s.confirmBoardClear(before, resetOnly = true))
+        s.cameraDartsRemoved(whileEditing = true)
+        assertFalse(s.pullPending)
+        s.dartsPulled()
         assertEquals(player, s.game!!.currentPlayer)
         assertTrue(s.game!!.turnHits.isEmpty())
         s.throwDart(t20)
-        assertFalse(s.confirmBoardClear(before, resetOnly = true))
-        assertFalse(s.confirmBoardClear(s.revision, resetOnly = true))
+        s.finishCameraEdit()
         assertEquals(listOf(t20), s.game!!.turnHits)
     }
 
     @Test
-    fun explicitClearIsValidOnlyOnceForTheVisitOnScreen() {
+    fun pullDuringEditingWaitsForCorrectionAndIsConsumedOnceByTheCameraScreen() {
         val s = session()
-        assertFalse(s.confirmBoardClear(s.revision))
         s.throwDart(t20, fromCamera = true, spot = spotA)
-        val beforeNewScore = s.revision
         s.throwDart(s5, fromCamera = true, spot = spotB)
-        assertFalse(s.confirmBoardClear(beforeNewScore))
-        assertEquals(listOf(t20, s5), s.game!!.turnHits)
-        val revision = s.revision
-        assertTrue(s.confirmBoardClear(revision))
+        s.cameraDartsRemoved(whileEditing = true)
+        assertTrue(s.pullPending)
+        assertTrue(s.editDart(1, DartHit.MISS))
+        assertEquals(0, s.game!!.currentPlayerIndex)
+        s.finishCameraEdit()
+        assertFalse(s.pullPending)
+        assertEquals(1, s.game!!.currentPlayerIndex)
+        assertEquals(DartHit.MISS, s.game!!.previousVisit()!!.second[1])
         assertTrue(s.game!!.turnHits.isEmpty())
-        assertFalse(s.confirmBoardClear(revision))
         s.throwDart(t20)
-        assertFalse(s.confirmBoardClear(revision))
+        s.finishCameraEdit()
         assertEquals(listOf(t20), s.game!!.turnHits)
     }
 
     @Test
-    fun automaticPullDuringConfirmationCannotEndTheNextVisit() {
-        val s = session()
-        s.throwDart(t20)
-        val revision = s.revision
-        s.dartsPulled()
-        s.throwDart(s5)
-        assertFalse(s.confirmBoardClear(revision))
-        assertEquals(listOf(s5), s.game!!.turnHits)
+    fun nextOrRestartCancelsAnyDeferredPull() {
+        for (change in listOf(GameSession::handOver, GameSession::restartMatch, GameSession::restartLeg)) {
+            val s = GameSession()
+            s.start(GameSetup(input = InputMode.CAMERA, x01 = com.opendarts.game.x01.X01Config(501, legsToWin = 2)))
+            assertTrue(s.canRestartLeg)
+            s.throwDart(t20)
+            s.cameraDartsRemoved(whileEditing = true)
+            change(s)
+            assertFalse(s.pullPending)
+            s.throwDart(s5)
+            s.finishCameraEdit()
+            assertEquals(listOf(s5), s.game!!.turnHits)
+        }
     }
 
     @Test

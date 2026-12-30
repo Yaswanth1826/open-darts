@@ -11,8 +11,10 @@ class CameraHealthTests(unittest.TestCase):
             "auto5 manual next at=200",
             "manual board clear at=300",
             "auto5 pull callback at=400 player=0 hits=2 next=1 deferred=false",
+            "auto5 pull retry at=500 darts=1 rejected=2 remaining=15 removed=10 method=BOARD",
         ])
-        self.assertEqual(["clear_help", "manual_next", "manual_clear", "pull"], [e["event"] for e in events])
+        self.assertEqual(["clear_help", "manual_next", "manual_clear", "pull", "pull_retry"],
+                         [e["event"] for e in events])
         self.assertEqual("null", events[0]["remaining"])
         self.assertEqual("95", events[0]["removed"])
 

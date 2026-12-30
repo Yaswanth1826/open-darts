@@ -23,7 +23,6 @@ import com.opendarts.vision.ml.MissRecheck
 import com.opendarts.vision.ml.MissReview
 import com.opendarts.vision.ml.MlDartTracker
 import com.opendarts.vision.ml.MlTrackerConfig
-import com.opendarts.vision.ml.RememberedDart
 import com.opendarts.vision.ml.SectionNet
 import com.opendarts.vision.ml.SectionRead
 import com.opendarts.vision.ml.SectionReader
@@ -58,7 +57,6 @@ data class CameraStatus(
     /** How long the last look took, in milliseconds (shown with the board outline). */
     val lookMs: Long = 0,
     val confirming: Boolean = false,
-    val needsClearHelp: Boolean = false,
     val missReview: MissReview? = null,
     val warning: String? = null,
     /** Whether Auto reflected its latest board crop. Null outside calibrated Auto. */
@@ -339,28 +337,19 @@ class ScoringCamera(
         capture.save(grey, label, mlTracker?.boardToPixel?.takeIf { mlActive } ?: fit, emptyList(), lastColor) { name -> main.post { onSaved(name) } }
     }
 
-    // A confirmed reset also invalidates scores already queued on the UI thread.
+    // The main thread advances the generation. The analyzer applies each change
+    // before processing a frame, using the same generation for event delivery.
     @Volatile private var clearGeneration = 0L
-    private val manualNext = AtomicBoolean(false)
+    private var appliedGeneration = 0L
 
     /** Invalidate queued deliveries from the old player without assuming the board is clear. */
     fun manualHandover(): Boolean {
         if (!useVideo || !mlActive) return false
         clearGeneration++
         currentReview = null
-        remembered = remembered?.map { it.copy(ignored = true) }
-        manualNext.set(true)
+        remembered = remembered?.retired()
         trackerLog?.invoke("auto5 manual next at=${System.currentTimeMillis()}")
         return true
-    }
-
-    /** The next calm frame is taken as the empty board. */
-    fun boardIsEmpty() {
-        clearGeneration++
-        if (auto5) trackerLog?.invoke("manual board clear at=${System.currentTimeMillis()}")
-        remembered = emptyList()
-        resetRequested.set(true)
-        clearMlBoard.set(true)
     }
 
     /** Takes the next frame as the empty board, however busy the scene is. */
@@ -386,19 +375,19 @@ class ScoringCamera(
         install(Homography.fromFourPoints(src, dst), w, h)
     }
 
-    @Volatile private var remembered: List<RememberedDart>? = null
+    private var remembered: MlDartTracker.Memory? = null
 
     /** What the tracker knows about the darts on the board, to hand to the next camera if this screen is rebuilt. Null without the network. */
-    fun remembered(): List<RememberedDart>? = if (mlTracker == null) null else remembered
+    fun memory(): MlDartTracker.Memory? = if (mlTracker == null) null else remembered
 
     /**
      * Starts from what an earlier camera knew ([earlier]) or, when there is none, from the [adopt] darts the game already has this
      * turn, so darts that are already on the board and already scored are not scored a second time.
      */
-    fun resume(earlier: List<RememberedDart>?, adopt: Int) {
+    fun resume(earlier: MlDartTracker.Memory?, adopt: Int) {
         val t = mlTracker ?: return
-        if (earlier != null) t.remember(earlier) else t.adopt(adopt)
-        comparison?.resume(earlier, adopt)
+        if (earlier != null) t.restore(earlier) else t.adopt(adopt)
+        comparison?.resume(earlier?.darts, adopt)
         remembered = earlier
     }
 
@@ -514,7 +503,8 @@ class ScoringCamera(
         val generation = clearGeneration
         reviewFrame = null
         if (rescan) recheck?.reset()
-        if (manualNext.getAndSet(false)) {
+        if (appliedGeneration != generation) {
+            appliedGeneration = generation
             recheck?.reset()
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)
@@ -582,8 +572,7 @@ class ScoringCamera(
                 events.filterIsInstance<TrackerEvent.DartLanded>().map { it.hit.toString() },
                 events.any { it is TrackerEvent.DartsRemoved }))
         }
-        val tracked = tracker.remembered()
-        if (generation == clearGeneration) remembered = tracked
+        val snapshot = tracker.memory()
         val lookMs = System.currentTimeMillis() - now
         val spent = detector2?.spent
         if (spent != null) {
@@ -604,7 +593,7 @@ class ScoringCamera(
             else -> CameraPhase.FINDING_BOARD
         }
         val stable = ready && !tracker.handInWay && !tracker.cameraMoved && (video == null || sharedCorners != null)
-        val review = recheck?.observe(now, events, tracked, reviewFrame, tracker.boardToPixel,
+        val review = recheck?.observe(now, events, snapshot.darts, reviewFrame, tracker.boardToPixel,
             stable && sample != null && sample.interrupted == false && boardCalibrator?.last?.state != BoardLook.State.HELD,
             sample?.interrupted == true || sample?.onset != null,
             tracker.hasPendingDart || arrival?.pending == true, tracker.cornerUncertaintyMm)
@@ -640,14 +629,16 @@ class ScoringCamera(
         publish(CameraStatus(phase, tracker.state, tracker.darts, tracker.boardToPixel, colour.width, colour.height,
             usingAi = true, view = tracker.view.takeIf { ready }, handInWay = tracker.handInWay, moved = tracker.cameraMoved,
             collected = collected, clipStatus = recorder?.status, lookMs = lookMs, confirming = stable && (tracker.hasPendingDart || arrival?.pending == true), warning = warning,
-            needsClearHelp = tracker.needsClearHelp, missReview = review,
+            missReview = review,
             auto5 = useVideo,
             reflected = detector2?.reflected?.takeIf { autoSide && ready && sharedCorners != null &&
                 boardCalibrator?.last?.state != BoardLook.State.HELD }))
-        events.forEach { event ->
-            if (collecting && !unsettled) collect(event, colour, tracker)
-            main.post {
-                if (released || generation != clearGeneration) return@post
+        if (collecting && !unsettled) events.forEach { collect(it, colour, tracker) }
+        main.post {
+            if (released || generation != clearGeneration) return@post
+            // A replacement camera can only inherit a score or pull the game has received.
+            remembered = snapshot
+            events.forEach { event ->
                 onEvent(event)
                 if (event is TrackerEvent.DartLanded) event.firstSeenMillis?.let { first ->
                     val videoDetails = if (sample == null) "" else
@@ -735,7 +726,7 @@ class ScoringCamera(
     private fun publish(status: CameraStatus) {
         if (status == lastStatus) return
         lastStatus = status
-        main.post { onStatus(status) }
+        main.post { if (!released) onStatus(status) }
     }
 
     fun release() {

@@ -109,9 +109,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     var editing by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     val visitRevision = session.revision
-    var confirmClear by remember(visitRevision) { mutableStateOf(false) }
     // The darts came out of the board while a dart was being edited: the turn is passed once the editor is closed, not under the player's hands.
-    var pulledWhileEditing by remember { mutableStateOf(false) }
+    val pulledWhileEditing = session.pullPending
     var reviewing by remember { mutableStateOf<GameSession.RevealedDart?>(null) }
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
@@ -185,9 +184,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                         if (event.remaining == 0) {
                             val before = session.game?.currentPlayerIndex
                             val hits = session.game?.turnHits?.size
-                            session.cameraDartsRemoved()
-                            if (editing != null || reviewing != null) pulledWhileEditing = true else session.dartsPulled()
-                            if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=$pulledWhileEditing")
+                            session.cameraDartsRemoved(whileEditing = editing != null || reviewing != null)
+                            if (!session.pullPending) session.dartsPulled()
+                            if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=${session.pullPending}")
                         }
                     }
                 }
@@ -257,7 +256,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             if (dot != null && hypot(markers[dot].x - spot.x, markers[dot].y - spot.y) <= 16.0) markers.removeAt(dot)
         }
         onDispose {
-            if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
+            if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.memory()
             session.onForget = null
             session.onManualHandover = null
             camera.release()
@@ -271,11 +270,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
     val bull = session.bullOff
-    val resetOnly = game.turnHits.isEmpty()
-    val canClear = status.auto5 && bull == null && !game.isFinished &&
-        !game.currentPlayer.isBot && (!resetOnly || status.darts > 0) && editing == null && !pulledWhileEditing
+    val canReview = status.auto5 && bull == null && !game.isFinished &&
+        !game.currentPlayer.isBot && game.turnHits.isNotEmpty() && editing == null && !pulledWhileEditing
     val offer = status.missReview?.takeIf {
-        status.auto5 && !aligning && !menu && !tips && editing == null && !confirmClear &&
+        status.auto5 && !aligning && !menu && !tips && editing == null &&
             !pulledWhileEditing && session.canReviewMiss(it, automatic = false, now = System.currentTimeMillis())
     }
     var expired by remember(offer) { mutableStateOf(false) }
@@ -298,7 +296,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val reversible = session.reversibleMiss
     val reveal = session.revealedDart?.takeIf {
         it.revision == visitRevision && it.slot in game.turnHits.indices && status.auto5 &&
-            (reviewing === it || canClear && !aligning && !menu && !tips && !confirmClear && !status.needsClearHelp)
+            (reviewing === it || canReview && !aligning && !menu && !tips)
     }
     fun resolveVisible(asNew: Boolean) {
         val proposal = reveal ?: return
@@ -322,7 +320,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             }
             if (reveal != null && (!game.turnOver || game.turnHits.getOrNull(reveal.slot) != reveal.hit)) {
                 Button(onClick = { reviewing = reveal }) { Text("Review ${reveal.hit.label}") }
-            } else if (reversible != null && canClear && !aligning && !status.needsClearHelp) {
+            } else if (reversible != null && canReview && !aligning) {
                 Button(onClick = {
                     if (session.restoreMiss(reversible)) {
                         val index = markers.indexOf(reversible.to)
@@ -334,8 +332,6 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 Button(onClick = { correctMiss(automatic = false) }) {
                     Text("Miss \u2192 ${offer.hit.label}?")
                 }
-            } else if (canClear && status.needsClearHelp && !aligning) {
-                Button(onClick = { confirmClear = true }) { Text("Board empty?") }
             }
             if (status.usingAi) CaptureMenu(camera)
             OverlayButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu", tint = Color.White) }
@@ -381,11 +377,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 autoMissFix = !autoMissFix
             }
         }
-        if (canClear) {
-            MenuItem(if (resetOnly) "Confirm clear board and reset camera" else "Confirm clear board and end turn") { dismiss(); confirmClear = true }
-        }
         MenuItem("Rescan board") { dismiss(); camera.findBoardAgain() }
-        MenuItem("Board is clear \u2013 start now", enabled = status.phase == CameraPhase.TRACKING) { dismiss(); camera.startNow() }
+        if (!status.auto5 && status.phase == CameraPhase.TRACKING) {
+            MenuItem("Board is clear \u2013 start now") { dismiss(); camera.startNow() }
+        }
         MenuItem("Align board by hand") { dismiss(); aligning = true }
         MenuItem("Calibrate with 4 taps") { dismiss(); onCalibrate() }
         MenuItem((if (showBoard) "\u2713 " else "") + "Show board outline") { dismiss(); outline = !showBoard }
@@ -444,31 +439,11 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             },
         )
     }
-    if (confirmClear && canClear) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text(if (resetOnly) "Reset camera tracking?" else "End ${game.currentPlayer.name}'s turn?") },
-            text = { Text(if (resetOnly) "Remove all darts first. The same player keeps the turn." else "Only confirm after removing all darts. Check the scores first. Unrecorded throws count as misses.") },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    confirmClear = false
-                    if (session.confirmBoardClear(visitRevision, resetOnly)) {
-                        markers.clear()
-                        camera.boardIsEmpty()
-                    }
-                }) { Text(if (resetOnly) "Board clear, reset camera" else "Board clear, end turn") }
-            },
-        )
-    }
     if (tips) SetupTipsDialog { tips = false; CameraGuide.markSeen(context) }
     LaunchedEffect(editing, pulledWhileEditing, reviewing, reveal) {
         if (reviewing !== reveal) reviewing = null
         if (editing == null && reviewing == null && pulledWhileEditing) {
-            pulledWhileEditing = false
-            session.dartsPulled()
+            session.finishCameraEdit()
             log.write("camera deferred pull at=${System.currentTimeMillis()} next=${game.currentPlayerIndex}")
         }
     }

@@ -219,10 +219,9 @@ class MlDartTracker(
     private val proof = if (config.verifyPulls) VisitProof() else null
     private val visiblePair = if (config.verifyPulls && !config.accuracyFirst) VisiblePair() else null
     private var rejectedBlanks = 0
-    private var rejectedSince = 0L
+    private var lastMeasurementRequest = 0L
     private var checkMethod = VisitProof.Method.BOARD
-    var needsClearHelp = false
-        private set
+    /** Request a new BoardNet fit on the next look, leaving the visit intact. */
     var remeasureBoard = false
         private set
     private var vacantLooks = 0
@@ -242,15 +241,26 @@ class MlDartTracker(
         if (darts > 0) interruptedWithDarts = true
     }
 
-    private fun dismissClearHelp() {
+    private fun stopRetrying() {
         rejectedBlanks = 0
-        needsClearHelp = false
         remeasureBoard = false
+    }
+
+    private fun retryRemoval(now: Long, check: VisitProof.Check?) {
+        rejectedBlanks++
+        // An optical-flow anchor can remain slightly misregistered indefinitely.
+        // Request a full measurement, then limit repeated attempts on a static view.
+        if (rejectedBlanks == 2 || (rejectedBlanks > 2 && now - lastMeasurementRequest !in 0..2499)) {
+            remeasureBoard = true
+            lastMeasurementRequest = now
+            log?.invoke("auto5 pull retry at=$now darts=$darts rejected=$rejectedBlanks " +
+                "remaining=${check?.remaining} removed=${check?.removed} method=${check?.method}")
+        }
     }
 
     private fun finishClearCheck() {
         visiblePair?.reset()
-        dismissClearHelp()
+        stopRetrying()
         interruptedWithDarts = false
         vacantLooks = 0
     }
@@ -328,6 +338,19 @@ class MlDartTracker(
 
     /** Where the darts known now are, for [remember] on a later tracker. */
     fun remembered(): List<RememberedDart> = known.map { RememberedDart(it.board, it.ignored, it.personal) }
+
+    /** In-memory only. A replacement camera needs the pre-pull view if all darts
+     * were taken out during a pause. Pending scores and blank votes never transfer. */
+    class Memory internal constructor(val darts: List<RememberedDart>, internal val images: VisitProof.Snapshot?) {
+        fun retired() = Memory(darts.map { it.copy(ignored = true) }, images)
+    }
+
+    fun memory() = Memory(remembered(), proof?.snapshot())
+
+    fun restore(memory: Memory) {
+        remember(memory.darts)
+        memory.images?.let { proof?.restore(it) }
+    }
 
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
@@ -407,7 +430,7 @@ class MlDartTracker(
     fun ignoreAt(board: Point): Boolean {
         val mark = known.filter { !it.ignored }.minByOrNull { dist(it.board, board) }?.takeIf { dist(it.board, board) <= config.sameDartMm * 2 } ?: return false
         mark.ignored = true
-        if (darts == 0) dismissClearHelp()
+        if (darts == 0) stopRetrying()
         return true
     }
 
@@ -659,6 +682,13 @@ class MlDartTracker(
                 unmatched.none { it.first !== board && dist(it.first, board) <= 20.0 }
             val recoveredAt = if (isolated) history?.observe(board, score, nowMillis, fresh(pixel)) else null
             if (recoveredAt != null) log?.invoke("auto3 recurrent impact at ${fmt(board.x)},${fmt(board.y)}")
+            // A weak mark beside a visible dart can be a point on its barrel.
+            // Repeating the same static view cannot settle a sub-mm wire call.
+            // A visible impact, shaft evidence or a stronger tip can still score.
+            if (proof != null && !config.accuracyFirst && aligned && best < config.commitScore &&
+                change != null && !fresh(pixel) && advice == null && recoveredAt == null &&
+                BoardGeometry.wireMarginMm(board) < .8 &&
+                taken.any { !it.ignored && dist(it.board, board) <= config.hiddenByMm }) continue
             fun recover(c: Candidate): Boolean {
                 if (recoveredAt == null || c.spread() > 2.0) return false
                 c.bornMs = minOf(c.bornMs, recoveredAt)
@@ -758,33 +788,32 @@ class MlDartTracker(
         var emptied = emptyList<Point>()
         if (proof != null) {
             val counted = known.filterNot { it.ignored }
-            val missing = counted.isNotEmpty() && counted.all { it in unseen && it.misses > 0 }
+            // After NEXT the previous darts still protect against duplicate scores.
+            // Release those positions promptly once their removal is verified.
+            val contacts = counted.ifEmpty { known }
+            val missing = contacts.isNotEmpty() && contacts.all { it in unseen && it.misses > 0 }
             val stable = aligned && found.fresh && steady && !moving
             val blank = stable && found.darts.isEmpty() && found.heldDarts.isEmpty() &&
                 arrived.isEmpty() && candidates.isEmpty() && temporal == null
             if (blank && known.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
             if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
-            val check = if (blank && missing) proof.check(found, counted.map { it.board }) else null
-            // Retry with a measured board before offering the manual fallback.
+            val check = if (blank && missing) proof.check(found, contacts.map { it.board }) else null
             // Neither elapsed time nor repeated misses can clear the visit.
-            if (counted.isEmpty() || taken.any { !it.ignored } || check?.accepted == true) dismissClearHelp()
+            if (counted.isEmpty() || taken.any { !it.ignored } || check?.accepted == true) stopRetrying()
             else if (check?.accepted == false || (stable && missing && arrived.isNotEmpty() &&
-                    counted.size >= config.maxDartsOnBoard)) {
-                if (rejectedBlanks == 0) rejectedSince = nowMillis
-                rejectedBlanks++
-                remeasureBoard = rejectedBlanks == 2 && check != null
-                if (!needsClearHelp && rejectedBlanks >= 4 && nowMillis - rejectedSince >= 1500) {
-                    needsClearHelp = true
-                    log?.invoke("auto5 clear help at=$nowMillis darts=$darts rejected=$rejectedBlanks " +
-                        "remaining=${check?.remaining} removed=${check?.removed} method=${check?.method}")
-                }
-            }
+                    counted.size >= config.maxDartsOnBoard)) retryRemoval(nowMillis, check)
             if (check?.accepted == true) {
-                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || checkMethod != check.method) {
+                val changedSide = (checkMethod == VisitProof.Method.RELOCATED) !=
+                    (check.method == VisitProof.Method.RELOCATED)
+                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || changedSide) {
                     checkMethod = check.method
                     vacantSince = nowMillis
                     vacantLooks = 0
                     log?.invoke("auto5 blank start at=$nowMillis darts=$darts interrupted=$interruptedWithDarts")
+                } else if (check.method == VisitProof.Method.CONTACT) {
+                    // A thin shaft can alternate across the whole-board threshold.
+                    // Keep the stricter three-look rule throughout such a run.
+                    checkMethod = check.method
                 }
                 vacantLooks++
                 val required = if (checkMethod == VisitProof.Method.BOARD) 2 else 3
@@ -794,7 +823,7 @@ class MlDartTracker(
                 vacantLooks = 0
             }
             if (stable) interruptedWithDarts = false
-            if (check != null && log != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
+            if (check != null && log != null && (check.accepted || contacts.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
                 log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks relocated=${check.method == VisitProof.Method.RELOCATED} method=${check.method}")
             }
         } else if (config.fusion) {
@@ -843,6 +872,13 @@ class MlDartTracker(
                 (cleared || expired).also { gone -> if (gone && !it.ignored) removed++ }
             }
         }
+        if (cleared && proof != null && removed == 0 && known.isEmpty()) {
+            // Only ignored tracks were released. The player has already changed.
+            proof.cleared()
+            history?.clear()
+            finishClearCheck()
+            log?.invoke("auto5 retired darts removed at=$nowMillis")
+        }
         if (removed > 0) history?.clear()
         if ((config.fusion || proof != null) && removed > 0 && darts == 0) {
             // Only rotate images once removal actually commits (including the calm-look gate).
@@ -884,7 +920,7 @@ class MlDartTracker(
                 candidate.board = correction
                 candidate.pixel = fit.apply(correction)
             }
-            dismissClearHelp()
+            stopRetrying()
             if (aligned && found.fresh) proof?.landed(found)
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }

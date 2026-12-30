@@ -183,16 +183,23 @@ class GameScreenTest {
     }
 
     @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
-    fun previousVisitCanBeCorrectedBeforeTheNextPlayerThrows() {
+    fun backOpensThePreviousVisitForEditsWithoutAnExtraButton() {
         val session = GameSession().also { it.start(GameSetup(input = InputMode.MANUAL)) }
         rule.setContent { OpenDartsTheme { GameScreen(session, onExit = {}, onCalibrate = {}) } }
         rule.runOnIdle {
-            repeat(3) { session.throwDart(DartHit.single(20)) }
+            session.throwDart(DartHit.single(20))
+            session.throwDart(DartHit.treble(19))
+            session.throwDart(DartHit.single(5))
             session.handOver()
         }
-        rule.onNodeWithContentDescription("Edit previous visit").performClick()
-        rule.onNodeWithText("Dart 2", substring = true).performClick()
+        rule.onNodeWithContentDescription("Edit previous visit").assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        shot("next-player")
+        rule.onNodeWithText("BACK", substring = true).performClick()
+        rule.onNodeWithText("T-19").performClick()
         rule.onNodeWithText("Miss").performClick()
+        rule.onNodeWithText("NEXT", substring = true).performClick()
         rule.runOnIdle {
             assertEquals(1, session.game!!.currentPlayerIndex)
             assertEquals(DartHit.MISS, session.game!!.previousVisit()!!.second[1])

@@ -65,6 +65,26 @@ class TipRevealTest {
         assertEquals(front, split.tracker.remembered().single().board)
     }
 
+    @Test fun weakStaticWireMarkNeedsNewEvidenceButAnImpactOrClearerTipCanScore() {
+        val wire = Point(18.2, 115.0)
+        assertTrue(BoardGeometry.wireMarginMm(wire) < .8)
+        val v = Visit()
+        repeat(15) { assertTrue(v.look(front, wire, strength = .68f).isEmpty()) }
+        assertEquals(1, v.tracker.darts)
+        assertFalse(v.tracker.hasPendingDart)
+        val stronger = List(4) { v.look(front, wire) }.flatten()
+        assertTrue(stronger.single() is TrackerEvent.DartLanded)
+        val hit = Visit()
+        val marked = ColorFrame(640, 640, still.rgb.copyOf())
+        val point = pixel(wire)
+        for (y in point.y.toInt()-8..point.y.toInt()+8) {
+            val i = (640*y + point.x.toInt()) * 3
+            marked.rgb.fill(125, i, i+120)
+        }
+        val landed = List(4) { hit.look(front, wire, strength = .68f, frame = marked) }.flatten()
+        assertTrue(landed.single() is TrackerEvent.DartLanded)
+    }
+
     @Test fun repeatedMovingHandCannotScoreAFalseTip() {
         val v = Visit()
         repeat(4) { i ->

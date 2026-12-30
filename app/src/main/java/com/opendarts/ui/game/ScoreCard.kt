@@ -19,19 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.opendarts.session.GameSession
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -218,24 +211,6 @@ fun NeighbourBar(game: DartGame<*>, session: GameSession, modifier: Modifier = M
             if (!game.players[previous].isBot) BackChip(Modifier.fillMaxHeight(), dim = !canBack, if (active) onPrevious else null)
         } else {
             NeighbourChip(game, previous, "\u2039 PREVIOUS", Modifier.weight(1f).fillMaxHeight(), highlight = false, dim = !canBack, if (active) onPrevious else null)
-        }
-        if (active && canBack && !game.currentPlayer.isBot && visit.second.isNotEmpty()) {
-            val revision = session.revision
-            var open by remember(revision) { mutableStateOf(false) }
-            var editing by remember(revision) { mutableStateOf<Int?>(null) }
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(Pal.Surface).clickable { open = true }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Edit, "Edit previous visit", tint = Pal.Sky)
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    Text(game.players[previous].name, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                    visit.second.forEachIndexed { index, hit ->
-                        DropdownMenuItem(text = { Text("Dart ${index + 1}  \u00B7  ${hit.label}") }, onClick = { open = false; editing = index })
-                    }
-                }
-            }
-            editing?.let { slot ->
-                DartEditor(slot, visit.second[slot], emptyList(), onPick = { session.correctPrevious(revision, slot, it) },
-                    onBehind = {}, onDismiss = { editing = null })
-            }
         }
         NeighbourChip(game, next, "NEXT \u203A", Modifier.weight(1f).fillMaxHeight(), highlight = game.turnHits.isNotEmpty(), dim = false, if (active) onNext else null)
     }

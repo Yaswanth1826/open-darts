@@ -24,7 +24,7 @@ import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Point
 import com.opendarts.vision.ml.MissReview
 import com.opendarts.vision.ml.MlTrackerConfig
-import com.opendarts.vision.ml.RememberedDart
+import com.opendarts.vision.ml.MlDartTracker
 import kotlin.math.hypot
 import kotlin.random.Random
 
@@ -163,7 +163,7 @@ class GameSession : ViewModel() {
     val isRunning: Boolean get() = game != null
 
     /** What the camera knew about the darts on the board when its screen went away, so a turned phone or a pause does not score them again. */
-    var cameraMemory: List<RememberedDart>? = null
+    var cameraMemory: MlDartTracker.Memory? = null
 
     /** Set by the camera screen: the dart seen at this spot (mm) was undone, so the camera must not count it towards the three on the board. */
     var onForget: ((Point) -> Unit)? = null
@@ -205,8 +205,18 @@ class GameSession : ViewModel() {
     /** After a bust or a leg won with fewer than three darts, further darts do not count; the camera still sees them until the board is cleared. */
     private var turnEndedEarly = false
 
-    /** The camera saw darts leave the board, so whatever is thrown next is no longer left over from a bust. */
-    fun cameraDartsRemoved() { turnEndedEarly = false }
+    /** A verified pull can outlive the editor if Android recreates the camera screen. */
+    internal var pullPending by mutableStateOf(false)
+        private set
+
+    fun cameraDartsRemoved(whileEditing: Boolean = false) {
+        turnEndedEarly = false
+        pullPending = whileEditing && game?.turnHits?.isNotEmpty() == true
+    }
+
+    internal fun finishCameraEdit() {
+        if (pullPending) dartsPulled()
+    }
 
     private fun completedCall(g: DartGame<*>): String? =
         if (g.turnOver) VisitCall.of(g, g.lastOutcome) else null
@@ -275,6 +285,7 @@ class GameSession : ViewModel() {
         recorded = false
         recordedFinished = false
         turnEndedEarly = false
+        pullPending = false
         cameraMemory = null
         callout = null
         bullOff = null
@@ -383,6 +394,7 @@ class GameSession : ViewModel() {
         log.clear()
         keep.forEach(log::add)
         turnEndedEarly = false
+        pullPending = false
         callout = null
         cameraMemory = null
         trace.sync(0)
@@ -413,6 +425,7 @@ class GameSession : ViewModel() {
         bullOff = null
         bullOffWait = false
         setup = setup.copy(input = mode)
+        pullPending = false
         cameraMemory = null
         changed()
     }
@@ -422,6 +435,7 @@ class GameSession : ViewModel() {
         cancelMissReview()
         syncHistory(force = true)
         game = null
+        pullPending = false
         bullOff = null
         bullOffWait = false
         cameraMemory = null
@@ -601,6 +615,7 @@ class GameSession : ViewModel() {
         val reopensVisit = g.turnOver || before == 0
         val seenAt = if (before > 0) trace.spotOf(before - 1) else null
         val undone = g.undo()
+        if (undone && before == 0) pullPending = false
         if (undone) cameraReport.undo(g.turnHits, crossedTurn = before == 0)
         if (undone && reopensVisit) cancelCall()
         if (undone && g.turnHits.size < before) seenAt?.let { onForget?.invoke(it) }
@@ -666,6 +681,7 @@ class GameSession : ViewModel() {
         cameraReport.close(g.turnHits, setup.input == InputMode.CAMERA && !g.currentPlayer.isBot)
         g.endTurn()
         turnEndedEarly = false
+        pullPending = false
         log.add(GameAction.NextTurn)
         trace.sync(0)
         message = "${g.currentPlayer.name} to throw"
@@ -679,6 +695,7 @@ class GameSession : ViewModel() {
         if (bullOff != null) return
         turnEndedEarly = false
         if (g.previousPlayer()) {
+            pullPending = false
             cameraReport.back(g.turnHits)
             log.add(GameAction.Previous)
             trace.sync(0)
@@ -770,18 +787,9 @@ class GameSession : ViewModel() {
         scored(g, hit)
     }
 
-    /** A delayed confirmation must never close a newer visit or discard an intervening score. */
-    internal fun confirmBoardClear(expectedRevision: Int, resetOnly: Boolean = false): Boolean {
-        val g = game ?: return false
-        if (revision != expectedRevision || bullOff != null || g.isFinished ||
-            g.currentPlayer.isBot || g.turnHits.isEmpty() != resetOnly) return false
-        cameraDartsRemoved()
-        if (!resetOnly) dartsPulled()
-        return true
-    }
-
     /** Called when the camera sees the board cleared: hands over only if the current player actually threw. */
     fun dartsPulled() {
+        pullPending = false
         val g = game ?: return
         bullOff?.let {
             bullOffWait = false
