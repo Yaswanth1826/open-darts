@@ -1,6 +1,7 @@
 """Audit one phone log per session folder, with its original training captures."""
 import argparse
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import numpy as np
@@ -45,7 +46,37 @@ def miss_reviews(lines):
     return Counter(kind for kind, _ in seen)
 
 
-def audit(folder):
+def decisions(lines):
+    """Keep distinct same-frame darts. Link callbacks only on exact first time and hit."""
+    events = []
+    pending = None
+    for line in lines:
+        if "tracker=" in line and "model=" in line:
+            pending = None
+        if "auto5 game id=" in line:
+            pending = dict(re.findall(r"(\w+)=([^\s]+)", line.split("auto5 game ", 1)[1]))
+            pending["event"] = "tip"
+            events.append(pending)
+        elif "score-delivered " in line:
+            delivery = line.split("score-delivered ", 1)[1]
+            fields = dict(re.findall(r"(\w+)=([^\s]+)", delivery))
+            if (pending and fields.get("first") == pending.get("first") and
+                    delivery.split(" ", 1)[0] == pending.get("hit")):
+                pending.update({key: fields[key] for key in ("session", "video", "frameAt", "onset")
+                                if key in fields})
+            pending = None
+        else:
+            for prefix, kind in (("auto5 pull callback ", "pull"), ("camera deferred pull ", "deferred_pull"),
+                                 ("auto5 reveal first=", "reveal_edit")):
+                if prefix in line:
+                    fields = dict(re.findall(r"(\w+)=([^\s]+)", line[line.index(prefix):]))
+                    events.append(dict(event=kind, **fields))
+                    pending = None
+                    break
+    return events
+
+
+def audit(folder, timeline=None):
     logs = list(folder.glob("dartnet_log*.txt"))
     if len(logs) != 1:
         raise ValueError(f"{folder} needs a single dartnet_log*.txt covering just these games")
@@ -69,6 +100,20 @@ def audit(folder):
 
     print("interruption causes", dict(interruption_causes(lines)))
     print("miss reviews by first-seen time", dict(miss_reviews(lines)))
+    events = decisions(lines)
+    tips = [e for e in events if e["event"] == "tip"]
+    if tips:
+        print("game decisions", dict(Counter(e.get("result") for e in tips)))
+        delays = [int(e["at"]) - int(e["first"]) for e in tips if e.get("result") == "SCORED"
+                  and e.get("at", "").isdigit() and e.get("first", "").isdigit()]
+        stats("first mark to accepted score", [t for t in delays if t >= 0])
+    else:
+        print("game acceptance unknown for this log")
+    print("visible pair confirmations", sum("auto5 visible pair " in line for line in lines))
+    if timeline:
+        with timeline.open("x", encoding="utf-8") as file:
+            for event in events:
+                print(json.dumps(event), file=file)
 
     # Only the tracker's logged observations are available. Times are rounded
     # to seconds. A gap here is not a measurement of physical pull duration.
@@ -101,5 +146,9 @@ def audit(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", type=Path, nargs="+")
-    for session in parser.parse_args().folders:
-        audit(session)
+    parser.add_argument("--timeline", type=Path, help="write camera decisions, reveal edits and pulls as private JSONL")
+    args = parser.parse_args()
+    if args.timeline and len(args.folders) != 1:
+        parser.error("--timeline takes a single log folder")
+    for session in args.folders:
+        audit(session, args.timeline)

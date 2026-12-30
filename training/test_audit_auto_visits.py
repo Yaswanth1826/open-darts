@@ -1,10 +1,35 @@
 """Camera health counters should work across old and new phone logs."""
 import unittest
 
-from audit_auto_visits import interruption_causes, miss_reviews
+from audit_auto_visits import decisions, interruption_causes, miss_reviews
 
 
 class CameraHealthTests(unittest.TestCase):
+    def test_pull_and_reveal_edit_are_separate_from_first_score(self):
+        rows = decisions([
+            "auto5 game id=7 first=100 at=200 hit=T20 result=REVEALED",
+            "auto5 pull callback at=400 player=0 hits=2 next=0 deferred=true",
+            "auto5 reveal first=100 slot=1 asNew=false hit=T20 at=500",
+            "camera deferred pull at=501 next=1",
+        ])
+        self.assertEqual(["tip", "pull", "reveal_edit", "deferred_pull"], [r["event"] for r in rows])
+        self.assertEqual("REVEALED", rows[0]["result"])
+        self.assertEqual("100", rows[2]["first"])
+        self.assertEqual("1", rows[-1]["next"])
+
+    def test_decisions_preserve_same_frame_darts_and_do_not_guess_missing_links(self):
+        events = decisions([
+            "auto5 game id=1 first=100 at=540 hit=S20 result=SCORED",
+            "score-delivered S20 firstSeenToCallbackMs=444 first=100 frameAt=420 video=8 session=test",
+            "auto5 game id=2 first=100 at=545 hit=S20 result=REVEALED",
+            "score-delivered S20 firstSeenToCallbackMs=446 first=100 frameAt=420 video=8 session=test",
+            "auto5 game id=3 first=105 at=548 hit=S5 result=REJECTED",
+            "score-delivered S5 firstSeenToCallbackMs=450 first=106 video=9 session=test",
+        ])
+        self.assertEqual([e["result"] for e in events], ["SCORED", "REVEALED", "REJECTED"])
+        self.assertEqual([e.get("video") for e in events], ["8", "8", None])
+        self.assertFalse(decisions(["score-delivered S20 firstSeenToCallbackMs=345"]))
+
     def test_interruption_causes_preserve_the_old_total(self):
         lines = [
             "auto4 interrupted video=1 reacquiring",
