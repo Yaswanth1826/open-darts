@@ -32,11 +32,17 @@ The earlier isolated visual replay still approved 221 clear views, rejected 21/2
 
 ## Personal fine-tune
 
-Only upload `personal_after_ab.zip` as a new **private** dataset. Attach that dataset and `yaswann/darts-mine-all` v1 to the generated private notebook `kaggle_personal_update.ipynb`. Keep the old dataset version fixed. The archive includes the best five-class Personal checkpoint from epoch 25, validation AP 0.83904. It also includes 5,484 image-label pairs from 2,610 new photos with 3,396 labelled contacts. The four extra close views for each of 66 sources follow the original recipe.
+On 30 December 2026 the owner uploaded `personal_after_ab.zip` as the private dataset `yaswann/darts-mine-after-ab` v1. The archive includes the best five-class Personal checkpoint from epoch 25, validation AP 0.83904. It also includes 5,484 image-label pairs from 2,610 new photos with 3,396 labelled contacts. The four extra close views for each of 66 sources follow the original recipe.
 
 Of 2,744 new photos, exclude 35 duplicate images, 29 unsettled frames, 21 cropped calibrations and two flagged four-mark labels. Defer a further 47 for possible missing contacts, ambiguous pull frames or uncertain positions. Preserve difficult examples where the manual labels were supported. Model disagreements alone are insufficient to change contact coordinates. Originals, logs, raw probes, unrelated public data and the 136 unlabelled impact clips stay local.
 
 The notebook checks input manifests and the checkpoint hash, combines 42,696 original and 5,484 new training views, reuses 739 validation views and keeps 238 test views outside the training workspace. Its default is ten additional epochs of YOLOX Tiny 640 at batch 16 with a fresh optimizer, reduced learning rate, one warmup epoch and validation every epoch. It copies the best checkpoint before exporting both original and RGB-folded graphs. Compare the candidate with the current app on fresh sessions before changing any APK assets. The two historic holdouts have been inspected before.
+
+### Personal v2 run
+
+[Private Kaggle notebook](https://www.kaggle.com/code/yaswann/open-darts-yolox-personal-v2) version 1 (kernel 156262748) was submitted on 30 December at 08:06 UTC. Both dataset versions were verified as v1 at submission. The only other input was `yaswann/darts-mine-all`. The notebook requests a single T4 and uses Internet for packages and YOLOX at `6ddff48`. The peak learning rate is 0.0005 at batch 16. The last two epochs disable affine augmentation. Epoch numbers restart at 1.
+
+Check session status before submitting another version. Look for the verified epoch and AP, 48,180 train and 739 validation images after conversion, and the final best AP. Keep the root `best_ckpt.pth`, `dartnet.tflite` and `personal_rgb.tflite` together in a fresh private directory. The working directory also holds `YOLOX_outputs/dartnet/` with the training log and rolling checkpoints. If export fails, check that directory and the root for the validation best. The latest weights may differ from the best. Verify the exported pair locally before any app change.
 
 ### Reproduction
 
