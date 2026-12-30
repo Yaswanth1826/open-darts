@@ -1,6 +1,8 @@
 # Premium camera scoring plan
 
-Proposal for Android, 30 December 2026. These are engineering targets for a release decision. They have not been achieved or approved as product claims.
+Android plan, 30 December 2026. These are engineering targets for a release decision. They have not been achieved or approved as product claims.
+
+The first [visible-tip trial and private video review](tip_reveal.md) are ready for phone testing. Measure newly exposed tips separately from fully hidden contacts. Record duplicate scores, changes to the first dart, player switches and the delay from first visibility. Keep an independent record of missed throws.
 
 ## What the player should experience
 
