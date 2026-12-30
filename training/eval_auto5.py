@@ -58,7 +58,10 @@ def run(args):
     runner = Path(__file__).with_name("Auto5Replay.java")
     versions = (6, 7) if args.auto7 else (5, 6) if args.auto6 else (4, 5)
     command = [args.java, "-Xmx512m", "-cp", args.classpath, str(runner)]
-    if args.auto7:
+    if args.verified:
+        versions = (5, "5_verified")
+        command.append("--verified")
+    elif args.auto7:
         command.append("--auto7")
     elif args.auto6:
         command.append("--auto6")
@@ -153,8 +156,10 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--java", default="java")
     parser.add_argument("--classpath", required=True)
-    parser.add_argument("--auto7", action="store_true", help="compare Auto 6 with Auto 7")
-    parser.add_argument("--auto6", action="store_true", help="compare Auto 5 with Auto 6")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--auto7", action="store_true", help="compare Auto 6 with Auto 7")
+    modes.add_argument("--auto6", action="store_true", help="compare Auto 5 with Auto 6")
+    modes.add_argument("--verified", action="store_true", help="compare the original Auto 5 with verified Auto 5")
     parser.add_argument("--dropout", action="store_true", help="simulate Personal losing every new mark")
     parser.add_argument("--idle-shift", action="store_true", help="still boards with 2px residual shift and brighter exposure")
     run(parser.parse_args())
