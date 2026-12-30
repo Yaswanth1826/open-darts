@@ -158,7 +158,8 @@ class TfliteDartNet private constructor(
     companion object {
         const val ASSET = "dartnet.tflite"
         const val CANDIDATE = "dartnet_personal.tflite"
-        const val RGB_CANDIDATE = "personal_rgb.tflite"
+        const val RGB_CANDIDATE = "personal_rgb_v2.tflite"
+        const val LEGACY_RGB = "personal_rgb.tflite"
         private val LUT = FloatArray(256) { it / 255f }
 
         private const val PREFS = "opendarts_detector"
@@ -177,7 +178,8 @@ class TfliteDartNet private constructor(
             "dartnet_yolox_nano.tflite" -> "YOLOX-Nano"
             ASSET -> "Standard"
             CANDIDATE -> "Personal"
-            RGB_CANDIDATE -> "Personal RGB"
+            LEGACY_RGB -> "Personal RGB v1"
+            RGB_CANDIDATE -> "Personal RGB v2"
             else -> asset.removePrefix("dartnet").removePrefix("_").removeSuffix(".tflite").replace('_', ' ').ifBlank { "Default" }
         }
 
@@ -199,7 +201,7 @@ class TfliteDartNet private constructor(
             val bytes = context.assets.open(asset).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
             TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context),
-                precise, asset == RGB_CANDIDATE, log)
+                precise, asset == RGB_CANDIDATE || asset == LEGACY_RGB, log)
         }.getOrNull()
     }
 }

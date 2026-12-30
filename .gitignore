@@ -17,6 +17,7 @@ my_photos_*.zip.partial
 /models/
 /app/src/debug/assets/dartnet_personal.tflite
 /app/src/debug/assets/personal_rgb.tflite
+/app/src/debug/assets/personal_rgb_v2.tflite
 /app/src/debug/assets/shaft_auto3.tflite
 /app/src/debug/assets/shaft_auto4.tflite
 /.venv-export/

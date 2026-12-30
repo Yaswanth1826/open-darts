@@ -18,8 +18,8 @@ def grey(rgb):
     return ((rgb.astype(np.int32) @ [299, 587, 114] + 500) // 1000).astype(np.uint8)
 
 
-def prepare(data, archive, out, mask_only=None):
-    net = load_net(ASSETS / "dartnet_personal.tflite")
+def prepare(data, archive, out, mask_only=None, model=ASSETS / "dartnet_personal.tflite"):
+    net = load_net(model)
     out.mkdir(exist_ok=False)
     cv2.setNumThreads(1)
     with zipfile.ZipFile(archive) as source, (out / "pairs.jsonl").open("w") as log:
@@ -63,8 +63,10 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--archive", type=Path, default=Path("training/my_photos_all.zip"))
+    parser.add_argument("--model", type=Path, default=ASSETS / "dartnet_personal.tflite",
+                        help="Personal TFLite asset to replay with the normalized RGB input")
     parser.add_argument("--mask-only", type=int, help="only generate positive cases at this masking radius in pixels")
     args = parser.parse_args()
     if args.mask_only is not None and args.mask_only <= 0:
         parser.error("--mask-only needs a positive pixel radius")
-    prepare(args.data, args.archive, args.out, args.mask_only)
+    prepare(args.data, args.archive, args.out, args.mask_only, args.model)

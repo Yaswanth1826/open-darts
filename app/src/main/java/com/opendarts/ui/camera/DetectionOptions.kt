@@ -54,9 +54,13 @@ object DetectionOptions {
 
     fun personalAsset(context: Context, mode: DetectorMode): String {
         val rgb = mode == DetectorMode.PERSONAL || mode == DetectorMode.COMPARE || mode == DetectorMode.AUTO5
-        return if (rgb && candidatePresent(context) &&
-            TfliteDartNet.RGB_CANDIDATE in context.assets.list("").orEmpty()) TfliteDartNet.RGB_CANDIDATE
-        else TfliteDartNet.CANDIDATE
+        if (!rgb || !candidatePresent(context)) return TfliteDartNet.CANDIDATE
+        val assets = context.assets.list("").orEmpty()
+        return when {
+            TfliteDartNet.RGB_CANDIDATE in assets -> TfliteDartNet.RGB_CANDIDATE
+            TfliteDartNet.LEGACY_RGB in assets -> TfliteDartNet.LEGACY_RGB
+            else -> TfliteDartNet.CANDIDATE
+        }
     }
 
     fun detectorMode(context: Context): DetectorMode {

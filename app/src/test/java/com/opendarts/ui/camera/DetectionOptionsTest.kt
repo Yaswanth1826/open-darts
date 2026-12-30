@@ -19,11 +19,17 @@ class DetectionOptionsTest {
         try {
             app.applicationInfo.flags = flags or ApplicationInfo.FLAG_DEBUGGABLE
             val assets = app.assets.list("").orEmpty()
-            val both = TfliteDartNet.CANDIDATE in assets && TfliteDartNet.RGB_CANDIDATE in assets
+            val rgb = when {
+                TfliteDartNet.CANDIDATE !in assets -> TfliteDartNet.CANDIDATE
+                "personal_rgb_v2.tflite" in assets -> "personal_rgb_v2.tflite"
+                "personal_rgb.tflite" in assets -> "personal_rgb.tflite"
+                else -> TfliteDartNet.CANDIDATE
+            }
+            assertEquals("Personal RGB v2", TfliteDartNet.label("personal_rgb_v2.tflite"))
             for (mode in DetectorMode.entries) {
                 val trial = mode in listOf(DetectorMode.AUTO5,
                     DetectorMode.PERSONAL, DetectorMode.COMPARE)
-                assertEquals(if (both && trial) TfliteDartNet.RGB_CANDIDATE else TfliteDartNet.CANDIDATE,
+                assertEquals(if (trial) rgb else TfliteDartNet.CANDIDATE,
                     DetectionOptions.personalAsset(app, mode))
             }
             app.applicationInfo.flags = flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
