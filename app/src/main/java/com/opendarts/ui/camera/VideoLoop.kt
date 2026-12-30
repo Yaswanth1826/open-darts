@@ -17,8 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class VideoLoop(private val fast: Boolean = false, private val cacheReference: Boolean = false, private val recorder: SequenceRecorder? = null) {
     data class Sample(
         val time: Long, val grey: GrayFrame, val pose: BoardFlow.Pose?,
-        val onset: Long?, val sequence: Long, val trackMs: Long, val interrupted: Boolean,
-    )
+        val onset: Long?, val sequence: Long, val trackMs: Long,
+        val tickGapMs: Long? = null, val lostAlignment: Boolean = false,
+    ) {
+        val interrupted get() = tickGapMs != null || lostAlignment
+    }
     private class Anchor(val sample: Sample, val measured: BoardLook)
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean()
@@ -30,7 +33,9 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
     private var lastTick = 0L
     private var lastDispatch = 0L
     private var sequence = 0L
-    private var interrupted = false
+    // Keep both causes until a frame is dispatched, including while inference is busy.
+    private var tickGapMs: Long? = null
+    private var lostAlignment = false
 
     /** Called only by the inference worker, never for a propagated pose. */
     fun measured(sample: Sample, look: BoardLook?) {
@@ -41,7 +46,7 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
     fun offer(camera: CameraFrame, now: Long, reset: Boolean, run: (Sample, ColorFrame) -> Unit) {
         // Take the first available frame for a pending score or player change.
         if (!reset && !(fast && urgent && !busy.get()) && now - lastTick in 0..64) return
-        if (sequence > 0 && now - lastTick !in 0..500) interrupted = true
+        if (sequence > 0 && now - lastTick !in 0..500) tickGapMs = now - lastTick
         lastTick = now
         val grey = camera.halfGray()
         val anchor = key
@@ -54,21 +59,23 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
         val pose = if (following) flow?.track(grey) else null
         // A failed alignment invalidates tracking until independent re-localization.
         if (pose == null) {
-            if (following && flow != null) interrupted = true
+            if (following && flow != null) lostAlignment = true
             flow = null
             activity.reset()
         }
         val onset = pose?.let { activity.observe(it.view, now) }
         sequence++
+        val interrupted = tickGapMs != null || lostAlignment
         recorder?.observe(sequence, now, grey, pose, interrupted, onset)
         val changed = onset != null || pose == null || pose.shift > 2 || interrupted
         if (!reset && !urgent && !changed && now - lastDispatch in 0..499) return
         if (key !== anchor || !busy.compareAndSet(false, true)) return
         try {
-            val sample = Sample(now, grey, pose, onset, sequence, System.currentTimeMillis() - now, interrupted)
+            val sample = Sample(now, grey, pose, onset, sequence, System.currentTimeMillis() - now, tickGapMs, lostAlignment)
             val rgb = camera.color()
             lastDispatch = now
-            interrupted = false
+            tickGapMs = null
+            lostAlignment = false
             worker.execute {
                 try {
                     run(sample, rgb)

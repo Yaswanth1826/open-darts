@@ -508,7 +508,8 @@ class ScoringCamera(
         }
         if (rescan || sample?.interrupted == true) {
             if (sample?.interrupted == true) {
-                trackerLog?.invoke("auto4 interrupted video=${sample.sequence} reacquiring")
+                trackerLog?.invoke("auto5 interrupted video=${sample.sequence} reacquiring " +
+                    "tickGapMs=${sample.tickGapMs} lostAlignment=${sample.lostAlignment}")
                 videoSample = sample.copy(pose = null, onset = null)
             }
             diagnostics?.reset()

@@ -16,7 +16,7 @@ class VideoLoopTest {
         val corners = com.opendarts.geometry.BoardGeometry.MODEL_CALIBRATION_POINTS.map {
             com.opendarts.geometry.Point(400 + it.x*1.6, 320 - it.y*1.6)
         }
-        val anchor = VideoLoop.Sample(1000, grey, null, null, 1, 0, false)
+        val anchor = VideoLoop.Sample(1000, grey, null, null, 1, 0)
         loop.measured(anchor, com.opendarts.vision.ml.BoardLook(corners, .9, com.opendarts.vision.ml.BoardLook.State.TRACKING))
         val closed = CountDownLatch(1)
         var sample: VideoLoop.Sample? = null
@@ -25,7 +25,34 @@ class VideoLoopTest {
         loop.close { closed.countDown() }
         assertTrue(closed.await(2, TimeUnit.SECONDS))
         assertTrue(requireNotNull(sample).interrupted)
+        assertTrue(requireNotNull(sample).lostAlignment)
+        assertNull(sample?.tickGapMs)
         assertNull(sample?.pose)
+    }
+
+    @Test fun skippedColourConversionDoesNotHideAGapOrLeaveVideoBusy() {
+        val loop = VideoLoop(fast = true)
+        val closed = CountDownLatch(1)
+        val grey = { GrayFrame(32, 32, ByteArray(1024)) }
+        val invalid = CameraFrame(grey, { error("frame already closed") })
+        var delivered: VideoLoop.Sample? = null
+        try {
+            for (time in listOf(1000L, 1650L)) {
+                assertThrows(IllegalStateException::class.java) {
+                    loop.offer(invalid, time, false) { _, _ -> fail("invalid frame dispatched") }
+                }
+            }
+            loop.offer(CameraFrame(grey, { ColorFrame(32, 32, ByteArray(3072)) }), 1750, false) { sample, _ ->
+                delivered = sample
+            }
+        } finally {
+            loop.close { closed.countDown() }
+        }
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+        val next = requireNotNull(delivered)
+        assertEquals(650L, next.tickGapMs)
+        assertFalse(next.lostAlignment)
+        assertTrue(next.interrupted)
     }
 
     @Test fun busyScorerDoesNotBlockVideoOrQueueAnOldFrame() {
