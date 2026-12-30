@@ -219,11 +219,16 @@ class MlDartTracker(
     private val proof = if (config.verifyPulls) VisitProof() else null
     private val visiblePair = if (config.verifyPulls && !config.accuracyFirst) VisiblePair() else null
     private var rejectedBlanks = 0
-    private var relocatedCheck = false
-    val needsClearHelp: Boolean get() = rejectedBlanks >= 4 && darts > 0
+    private var rejectedSince = 0L
+    private var checkMethod = VisitProof.Method.BOARD
+    var needsClearHelp = false
+        private set
+    var remeasureBoard = false
+        private set
     private var vacantLooks = 0
     private var vacantSince = 0L
-    val checkingRemoval: Boolean get() = config.fusion && (vacantLooks > 0 || interruptedWithDarts)
+    val checkingRemoval: Boolean get() = config.fusion &&
+        (vacantLooks > 0 || interruptedWithDarts || rejectedBlanks in 1..3)
 
     /** Tracking can be interrupted by the very hand that is pulling the darts.
      * Forget tentative scores, retain the last stable picture and hand evidence.
@@ -237,9 +242,15 @@ class MlDartTracker(
         if (darts > 0) interruptedWithDarts = true
     }
 
+    private fun dismissClearHelp() {
+        rejectedBlanks = 0
+        needsClearHelp = false
+        remeasureBoard = false
+    }
+
     private fun finishClearCheck() {
         visiblePair?.reset()
-        rejectedBlanks = 0
+        dismissClearHelp()
         interruptedWithDarts = false
         vacantLooks = 0
     }
@@ -350,7 +361,7 @@ class MlDartTracker(
     /** Reacquire the camera fit. Scored and ignored tips belong to the board, even if its pixels change. */
     fun rescan() {
         finishClearCheck()
-        if (darts == 0) proof?.reset()
+        if (darts == 0) proof?.lostView()
         clearObservations()
         state = TrackerState.WAITING_FOR_BOARD
         corners = null
@@ -379,6 +390,16 @@ class MlDartTracker(
         clearObservations()
     }
 
+    /** NEXT is a game decision. Continue matching the last player's darts until
+     * they disappear, without charging them to the new player's three slots. */
+    fun manualHandover() {
+        finishClearCheck()
+        adopt(0)
+        known.forEach { it.ignored = true }
+        proof?.forgetClearedSpots()
+        clearObservations()
+    }
+
     /**
      * The player says the mark at [board] is no dart (a second mark on the barrel, a bright spot): it stays known, so it is not
      * scored again, but it no longer counts towards the three darts on the board. Returns false if no mark was known there.
@@ -386,12 +407,14 @@ class MlDartTracker(
     fun ignoreAt(board: Point): Boolean {
         val mark = known.filter { !it.ignored }.minByOrNull { dist(it.board, board) }?.takeIf { dist(it.board, board) <= config.sameDartMm * 2 } ?: return false
         mark.ignored = true
+        if (darts == 0) dismissClearHelp()
         return true
     }
 
     /** One look at the board. [nowMillis] is the time of the look, used to tell a moving hand from a settled scene. */
     fun process(frame: ColorFrame, nowMillis: Long = looks * 450): List<TrackerEvent> {
         inspection = null
+        remeasureBoard = false
         looks++
         val found = detect(frame, corners)
         // Camera motion moves the entire raw image. On a calibrated crop the board stays put.
@@ -403,7 +426,7 @@ class MlDartTracker(
         val aligned = found.aligned != null
         val moving = aligned && rawShift > config.trustRawFraction * hypot(frame.width.toDouble(), frame.height.toDouble())
         if (moving) {
-            if (darts == 0) proof?.reset()
+            if (darts == 0) proof?.lostView()
             // Previous raw pixels cannot prove an impact or removal after a camera shift.
             reference.clear()
             referenceFrame = null
@@ -739,30 +762,40 @@ class MlDartTracker(
             val stable = aligned && found.fresh && steady && !moving
             val blank = stable && found.darts.isEmpty() && found.heldDarts.isEmpty() &&
                 arrived.isEmpty() && candidates.isEmpty() && temporal == null
-            if (blank && counted.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
+            if (blank && known.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
             if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
             val check = if (blank && missing) proof.check(found, counted.map { it.board }) else null
-            // Repeated disagreement should offer help, never act as removal.
-            if (counted.isEmpty() || taken.any { !it.ignored }) rejectedBlanks = 0
+            // Retry with a measured board before offering the manual fallback.
+            // Neither elapsed time nor repeated misses can clear the visit.
+            if (counted.isEmpty() || taken.any { !it.ignored } || check?.accepted == true) dismissClearHelp()
             else if (check?.accepted == false || (stable && missing && arrived.isNotEmpty() &&
-                    counted.size >= config.maxDartsOnBoard)) rejectedBlanks++
+                    counted.size >= config.maxDartsOnBoard)) {
+                if (rejectedBlanks == 0) rejectedSince = nowMillis
+                rejectedBlanks++
+                remeasureBoard = rejectedBlanks == 2 && check != null
+                if (!needsClearHelp && rejectedBlanks >= 4 && nowMillis - rejectedSince >= 1500) {
+                    needsClearHelp = true
+                    log?.invoke("auto5 clear help at=$nowMillis darts=$darts rejected=$rejectedBlanks " +
+                        "remaining=${check?.remaining} removed=${check?.removed} method=${check?.method}")
+                }
+            }
             if (check?.accepted == true) {
-                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || relocatedCheck != check.relocated) {
-                    relocatedCheck = check.relocated
+                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || checkMethod != check.method) {
+                    checkMethod = check.method
                     vacantSince = nowMillis
                     vacantLooks = 0
                     log?.invoke("auto5 blank start at=$nowMillis darts=$darts interrupted=$interruptedWithDarts")
                 }
                 vacantLooks++
-                val required = if (relocatedCheck) 3 else 2
+                val required = if (checkMethod == VisitProof.Method.BOARD) 2 else 3
                 cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
-                if (cleared && !relocatedCheck) emptied = counted.map { it.board }
+                if (cleared && checkMethod == VisitProof.Method.BOARD) emptied = counted.map { it.board }
             } else {
                 vacantLooks = 0
             }
             if (stable) interruptedWithDarts = false
             if (check != null && log != null && (check.accepted || counted.minOf { it.misses } in listOf(1, 2, 4, 8, 16))) {
-                log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks relocated=${check.relocated}")
+                log?.invoke("pull check at=$nowMillis darts=$darts remaining=${check.remaining} removed=${check.removed} accepted=${check.accepted} blanks=$vacantLooks relocated=${check.method == VisitProof.Method.RELOCATED} method=${check.method}")
             }
         } else if (config.fusion) {
             val counted = known.filterNot { it.ignored }
@@ -851,7 +884,7 @@ class MlDartTracker(
                 candidate.board = correction
                 candidate.pixel = fit.apply(correction)
             }
-            rejectedBlanks = 0
+            dismissClearHelp()
             if (aligned && found.fresh) proof?.landed(found)
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
@@ -904,7 +937,7 @@ class MlDartTracker(
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
         vacantLooks = 0
-        if (darts == 0) proof?.reset()
+        if (darts == 0) proof?.lostView()
         if (config.videoRecovery) clearObservations() else history?.clear()
         if (outageSince == null) {
             outageSince = nowMillis

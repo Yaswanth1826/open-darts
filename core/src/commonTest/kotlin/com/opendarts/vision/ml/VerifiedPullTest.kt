@@ -191,7 +191,12 @@ class VerifiedPullTest {
 
     @Test fun repeatedRejectedBlanksOfferHelpWithoutAdvancing() {
         val v = Visit()
-        repeat(10) { assertTrue(v.look().isEmpty()) }
+        repeat(2) { assertTrue(v.look().isEmpty()) }
+        assertTrue(v.tracker.remeasureBoard)
+        repeat(2) { assertTrue(v.look().isEmpty()) }
+        assertFalse(v.tracker.remeasureBoard)
+        assertFalse(v.tracker.needsClearHelp)
+        repeat(6) { assertTrue(v.look().isEmpty()) }
         assertTrue(v.tracker.needsClearHelp)
         assertEquals(3, v.tracker.darts)
         v.marks = spots
@@ -202,6 +207,108 @@ class VerifiedPullTest {
         assertTrue(v.tracker.needsClearHelp)
         v.tracker.markBoardEmpty()
         assertFalse(v.tracker.needsClearHelp)
+    }
+
+    @Test fun nextDoesNotCarryScoresAcrossPlayersOrRescoreTheSameDarts() {
+        val v = Visit(spots.take(2))
+        repeat(8) { v.look() }
+        assertTrue(v.tracker.needsClearHelp)
+        v.tracker.manualHandover()
+        assertFalse(v.tracker.needsClearHelp)
+        assertEquals(0, v.tracker.darts)
+        assertTrue(v.tracker.remembered().all { it.ignored })
+        v.marks = v.darts
+        repeat(4) { assertTrue(v.look().isEmpty()) }
+        v.marks = spots.takeLast(1)
+        val next = picture(v.marks)
+        val events = List(6) { v.look(next) }.flatten()
+        assertEquals(1, events.filterIsInstance<TrackerEvent.DartLanded>().size)
+        assertEquals(1, v.tracker.darts)
+        v.marks = emptyList()
+        val blank = picture(emptyList())
+        val clears = List(5) { v.look(blank) }.flatten()
+        assertEquals(0, clears.filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+    }
+
+    @Test fun anEditAndBriefBoardLossKeepTheEmptyImageForTheSameViewOnly() {
+        val proof = VisitProof()
+        fun view(image: ColorFrame, dx: Double = 0.0) =
+            FrameDetections(corners().map { Point(it.x + dx, it.y) }, emptyList(), aligned = image)
+        val blank = picture(emptyList())
+        for (shift in listOf(0.0, 100.0)) {
+            proof.reset()
+            proof.baseline(view(blank))
+            proof.landed(view(picture(spots.take(1))))
+            proof.lostView()
+            proof.landed(view(picture(spots), shift))
+            val check = proof.check(view(blank, shift), spots)
+            assertEquals(shift == 0.0, check.remaining != null)
+            assertFalse(proof.check(view(picture(spots.take(1)), shift), spots).accepted)
+        }
+    }
+
+    // At 320x320 each thin rim dart contributes only six pixels to the broad check.
+    private fun thin(darts: List<Point>): ColorFrame {
+        val frame = picture(emptyList())
+        for (p in darts) {
+            val centre = pixel(p)
+            val x = centre.x.toInt() / 2 * 2
+            val y = centre.y.toInt() / 2 * 2
+            for (row in y until y+4) {
+                val i = (row * 640 + x) * 3
+                frame.rgb.fill(125, i, i+18)
+            }
+        }
+        return frame
+    }
+
+    @Test fun thinRimPullNeedsThreeIndependentChecksAndEveryContactMustDisappear() {
+        val misses = listOf(Point(0.0, 177.0), Point(178.0, 0.0), Point(-177.0, 0.0))
+        val v = Visit(misses)
+        v.tracker.markBoardEmpty()
+        val empty = picture(emptyList())
+        repeat(4) { v.look(empty) }
+        v.marks = misses
+        val full = thin(misses)
+        repeat(10) { v.look(full) }
+        assertEquals(3, v.tracker.darts)
+        v.marks = emptyList()
+        val retained = thin(misses.take(1))
+        repeat(10) { assertTrue(v.look(retained).isEmpty()) }
+        assertTrue(v.look(empty).isEmpty())
+        assertFalse(v.tracker.needsClearHelp)
+        v.fresh = false
+        assertTrue(v.look(empty).isEmpty())
+        v.fresh = true
+        repeat(2) { assertTrue(v.look(empty).isEmpty()) }
+        v.tracker.interruptVideo()
+        repeat(2) { assertTrue(v.look(empty).isEmpty()) }
+        assertEquals(0, v.look(empty).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+        assertTrue(v.look(empty).isEmpty())
+    }
+
+    @Test fun noContactRecoveryOnClippingMotionUnrelatedChangesOrMissingReference() {
+        val p = Point(-23.8, 173.8)
+        val proof = VisitProof()
+        fun view(frame: ColorFrame, dx: Double = 0.0) =
+            FrameDetections(corners().map { Point(it.x + dx, it.y) }, emptyList(), aligned = frame)
+        val blank = view(thin(emptyList()))
+        val full = view(thin(listOf(p)))
+        proof.landed(full)
+        assertFalse(proof.check(blank, listOf(p)).accepted)
+        proof.baseline(blank)
+        proof.landed(full)
+        assertFalse(proof.check(full, listOf(p)).accepted)
+        assertFalse(proof.check(view(thin(emptyList()), 30.0), listOf(p)).accepted)
+        assertFalse(proof.check(blank, listOf(Point(100.0, 150.0))).accepted)
+        val clipped = thin(emptyList())
+        val tip = pixel(p)
+        for (y in tip.y.toInt()-10..tip.y.toInt()+10) {
+            val i = (y*640 + tip.x.toInt()-10)*3
+            clipped.rgb.fill(114, i, i+60)
+        }
+        assertFalse(proof.check(view(clipped), listOf(p)).accepted)
+        assertEquals(VisitProof.Method.CONTACT, proof.check(blank, listOf(p)).method)
     }
 
     @Test fun movedCameraNeedsThreeFreshLooksAndTheNextVisitCanScore() {
@@ -251,13 +358,13 @@ class VerifiedPullTest {
         assertFalse(proof.check(view(empty, 160.0), spots + Point(-60.0, -50.0)).accepted)
         assertFalse(proof.check(view(empty, 160.0), spots + Point(0.0, -179.0)).accepted)
         val clear = proof.check(view(empty, 160.0), spots)
-        assertTrue(clear.relocated)
+        assertEquals(VisitProof.Method.RELOCATED, clear.method)
         assertTrue(clear.accepted)
         proof.cleared()
         proof.landed(view(rim(spots), 160.0))
         val next = proof.check(view(empty, 160.0), spots)
         assertTrue(next.accepted)
-        assertFalse(next.relocated)
+        assertEquals(VisitProof.Method.BOARD, next.method)
     }
 
     private fun corners() = BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel)

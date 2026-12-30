@@ -341,6 +341,18 @@ class ScoringCamera(
 
     // A confirmed reset also invalidates scores already queued on the UI thread.
     @Volatile private var clearGeneration = 0L
+    private val manualNext = AtomicBoolean(false)
+
+    /** Invalidate queued deliveries from the old player without assuming the board is clear. */
+    fun manualHandover(): Boolean {
+        if (!useVideo || !mlActive) return false
+        clearGeneration++
+        currentReview = null
+        remembered = remembered?.map { it.copy(ignored = true) }
+        manualNext.set(true)
+        trackerLog?.invoke("auto5 manual next at=${System.currentTimeMillis()}")
+        return true
+    }
 
     /** The next calm frame is taken as the empty board. */
     fun boardIsEmpty() {
@@ -492,12 +504,22 @@ class ScoringCamera(
             maxOf(LOOK_INTERVAL_MS, trackerConfig.minSightingGapMs) else LOOK_INTERVAL_MS
         if (!rescan && (sample == null || trackerConfig.accuracyFirst) && now - lastLook < interval) return
         // All scoring state stays on one thread. Never use an old pose across a reset.
-        videoSample = if (rescan) sample?.copy(pose = null, onset = null) else sample
+        videoSample = when {
+            rescan -> sample?.copy(pose = null, onset = null)
+            tracker.remeasureBoard -> sample?.copy(pose = null)
+            else -> sample
+        }
         val diagnostics = collector?.diagnostics?.takeIf { auto5 && debuggable }
         detector2?.recordFlat = diagnostics != null && collecting
         val generation = clearGeneration
         reviewFrame = null
         if (rescan) recheck?.reset()
+        if (manualNext.getAndSet(false)) {
+            recheck?.reset()
+            diagnostics?.reset()
+            arrival?.reset(clearDarts = true)
+            tracker.manualHandover()
+        }
         if (clearMlBoard.getAndSet(false)) {
             recheck?.reset()
             diagnostics?.reset()

@@ -17,6 +17,8 @@ internal class VisitProof {
     private var padding = 0
     private var previousEmpty: ByteArray? = null
     private var occupied: ByteArray? = null
+    private var occupiedPose: List<Point>? = null
+    private var reacquiring = false
     private var clearedSpots = emptyList<Point>()
     private var clearedAt = 0L
     private val current = ByteArray(SIDE * SIDE)
@@ -26,25 +28,42 @@ internal class VisitProof {
     val hasOccupied get() = occupied != null
 
     fun reset() {
-        forgetClearedSpots()
+        lostView()
         empty = null
         emptyPose = null
-        sampledPose = null
+        reacquiring = false
+    }
+
+    // With no counted darts, a brief tracking loss can coincide with an edit
+    // or the first throw. Keep one empty image until the new pose is known.
+    fun lostView() {
+        forgetClearedSpots()
+        reacquiring = empty != null
         previousEmpty = null
         occupied = null
+        occupiedPose = null
     }
 
     fun baseline(found: FrameDetections) {
         occupied = null
-        if (empty == null && sample(found)) {
+        if ((empty == null || reacquiring) && sample(found)) {
             empty = current.copyOf()
             emptyPose = sampledPose
+            reacquiring = false
         }
     }
 
     fun landed(found: FrameDetections) {
         forgetClearedSpots()
-        if (sample(found)) occupied = current.copyOf()
+        if (sample(found)) {
+            if (reacquiring && !sameView(emptyPose)) {
+                empty = null
+                emptyPose = null
+            }
+            reacquiring = false
+            occupied = current.copyOf()
+            occupiedPose = sampledPose
+        }
     }
 
     fun forgetClearedSpots() { clearedSpots = emptyList() }
@@ -63,7 +82,8 @@ internal class VisitProof {
         occupied = null
     }
 
-    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean, val relocated: Boolean = false)
+    enum class Method { BOARD, RELOCATED, CONTACT }
+    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean, val method: Method = Method.BOARD)
 
     fun check(found: FrameDetections, darts: List<Point>): Check {
         val full = occupied ?: return Check(null, 0, false)
@@ -72,7 +92,8 @@ internal class VisitProof {
         // New structure on an empty board includes hands and incoming or missed darts.
         // An edge of a retreating hand can contaminate the latest reference.
         // Another verified empty view can still explain the whole current image.
-        var remaining = baseline?.let { peak(current, it) }
+        val latest = baseline?.let { peak(current, it) }
+        var remaining = latest
         val prior = previousEmpty
         if (remaining != null && remaining >= BLOCKED && prior != null) {
             remaining = minOf(remaining, peak(current, prior))
@@ -86,21 +107,75 @@ internal class VisitProof {
             // doubles and adjacent surround. Never use rim motion as a pull.
             val face = peak(current, baseline, 120)
             if (face >= BLOCKED || peak(current, baseline, 130) >= 32)
-                return Check(face, 0, false, relocated = true)
+                return Check(face, 0, false, Method.RELOCATED)
             // Each contact must have had visible structure in the old view and
             // lost it in the new one. Reject a shifted crop of a blank board.
             if (peak(full, baseline, 125) < BLOCKED || !darts.all { changedNear(it, extra = 1) })
-                return Check(face, 0, false, relocated = true)
+                return Check(face, 0, false, Method.RELOCATED)
             val removed = peak(full, current, 125)
-            return Check(face, removed, removed >= BLOCKED && darts.all { changedNear(it, extra = 1) }, relocated = true)
+            return Check(face, removed, removed >= BLOCKED && darts.all { changedNear(it, extra = 1) }, Method.RELOCATED)
         }
         // Require an actual disappearance, even when the baseline was acquired late.
         val removed = peak(full, current)
+        // A thin shaft against lettering can disappear inside peak's edge tolerance.
+        // Check the surround too, including misses outside the usual 137-pixel radius.
+        if (removed < 9 && baseline != null && latest != null && latest < 9 && darts.isNotEmpty() &&
+            sameView(emptyPose) && sameView(occupiedPose) &&
+            darts.all { hypot(it.x, it.y) > 170.0 && contactGone(it, full, baseline) }) {
+            return Check(remaining, removed, true, Method.CONTACT)
+        }
         // A resumed visit may have no empty image. Require a localized disappearance
         // near every counted contact then, and reject broad changes such as a hand.
         val gone = if (baseline != null) removed >= 9 else
             removed in 12..255 && darts.all { changedNear(it) } && peak(current, full) < 280
         return Check(remaining, removed, gone)
+    }
+
+    private fun sameView(pose: List<Point>?): Boolean {
+        val now = sampledPose ?: return false
+        return pose != null && pose.indices.all { hypot(pose[it].x - now[it].x, pose[it].y - now[it].y) <= 5 }
+    }
+
+    // At half resolution, compare a ~45 mm patch. Require the same high-contrast
+    // pixels in the occupied view to stand out against BOTH blank images, including
+    // evidence near the tip. Allow one pixel of registration error on each side.
+    private fun contactGone(p: Point, full: ByteArray, baseline: ByteArray): Boolean {
+        val x = (160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        if (x !in 9 until SIDE-9 || y !in 9 until SIDE-9) return false
+        var near = 0
+        var gone = 0
+        var residual = 0
+        for (dy in -16..16) for (dx in -16..16) {
+            if (x + dx !in 1 until SIDE-1 || y + dy !in 1 until SIDE-1) continue
+            val i = (y + dy) * SIDE + x + dx
+            val before = full[i].toInt() and 255
+            val after = current[i].toInt() and 255
+            val empty = baseline[i].toInt() and 255
+            if (before == 114 || after == 114 || empty == 114) continue
+            if (outside(after, baseline, i, 40)) {
+                residual++
+                if (residual > 2) return false
+            }
+            if (abs(after - empty) <= 32 && outside(before, baseline, i, 48) && outside(before, current, i, 48)) {
+                gone++
+                if (dx * dx + dy * dy <= 64) near++
+            }
+        }
+        return gone >= 6 && near >= 2
+    }
+
+    private fun outside(value: Int, image: ByteArray, i: Int, tolerance: Int): Boolean {
+        val delta = value - (image[i].toInt() and 255)
+        if (abs(delta) <= tolerance) return false
+        for (row in -1..1) {
+            val start = i + row * SIDE
+            for (j in start-1..start+1) {
+                val d = value - (image[j].toInt() and 255)
+                if (if (delta > 0) d <= tolerance else d >= -tolerance) return false
+            }
+        }
+        return true
     }
 
     private fun relocated(): Boolean {

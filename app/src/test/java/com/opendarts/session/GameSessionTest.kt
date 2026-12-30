@@ -18,6 +18,20 @@ class GameSessionTest {
     private fun session() = GameSession().also { it.start(GameSetup(input = InputMode.CAMERA)) }
 
     @Test
+    fun onlyExplicitNextRetiresTheOldCameraTracksWithoutAPull() {
+        val s = session()
+        val retired = mutableListOf<Int>()
+        s.onManualHandover = { retired += s.game!!.currentPlayerIndex }
+        s.throwDart(t20, fromCamera = true, spot = spotA)
+        s.handOver()
+        assertEquals(1, s.game!!.currentPlayerIndex)
+        s.throwDart(s5, fromCamera = true, spot = spotB)
+        s.dartsPulled()
+        assertEquals(0, s.game!!.currentPlayerIndex)
+        assertEquals(listOf(0), retired)
+    }
+
+    @Test
     fun cameraOnlyResetCannotPassAnEmptyVisitOrEraseANewScore() {
         val s = session()
         val player = s.game!!.currentPlayer

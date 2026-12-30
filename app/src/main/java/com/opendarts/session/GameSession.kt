@@ -168,6 +168,9 @@ class GameSession : ViewModel() {
     /** Set by the camera screen: the dart seen at this spot (mm) was undone, so the camera must not count it towards the three on the board. */
     var onForget: ((Point) -> Unit)? = null
 
+    /** NEXT can advance before the camera has verified a pull. */
+    var onManualHandover: (() -> Unit)? = null
+
     /** Set by the screen while it is showing: a dart was scored (from the camera or the keypad), and what to say when a visit ends. */
     var onDart: ((DartHit) -> Unit)? = null
     var onVisit: ((String) -> Unit)? = null
@@ -617,6 +620,7 @@ class GameSession : ViewModel() {
     fun handOver() {
         val g = game ?: return
         if (bullOff != null || g.isFinished || g.currentPlayer.isBot) return
+        onManualHandover?.invoke()
         advance()
     }
 

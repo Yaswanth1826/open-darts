@@ -248,6 +248,9 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     DisposableEffect(camera) {
+        session.onManualHandover = {
+            if (camera.manualHandover()) markers.clear()
+        }
         session.onForget = { spot ->
             camera.ignoreSpot(spot)
             val dot = markers.indices.minByOrNull { hypot(markers[it].x - spot.x, markers[it].y - spot.y) }
@@ -256,6 +259,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         onDispose {
             if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.remembered()
             session.onForget = null
+            session.onManualHandover = null
             camera.release()
         }
     }
