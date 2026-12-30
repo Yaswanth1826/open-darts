@@ -13,6 +13,38 @@ def stats(name, values):
         print(f"{name} n={len(values)} median={median:g}ms p90={p90:g}ms >1s={sum(t > 1000 for t in values)}")
 
 
+def interruption_causes(lines):
+    """Count dispatches, including a combined gap and alignment failure only once."""
+    counts = Counter()
+    for line in lines:
+        if " interrupted video=" not in line:
+            continue
+        fields = re.search(r"tickGapMs=(null|-?\d+) lostAlignment=(true|false)\b", line)
+        if not fields:
+            counts["unknown"] += 1
+            continue
+        gap, lost = fields[1] != "null", fields[2] == "true"
+        cause = {(True, True): "both", (True, False): "gap", (False, True): "alignment"}
+        counts[cause.get((gap, lost), "unknown")] += 1
+    return counts
+
+
+def miss_reviews(lines):
+    """A proposal can reappear and gain strength without a new throw or an edit."""
+    seen = set()
+    for line in lines:
+        event = re.search(r"miss review (proposed|applied|reverted)\b.*? first=(\d+)\b", line)
+        if not event:
+            continue
+        kind, first = event.groups()
+        if kind == "applied":
+            kind = "automatic" if "automatic=true" in line else "confirmed"
+        if kind == "proposed" and "strong=true" in line:
+            seen.add(("strong", first))
+        seen.add((kind, first))
+    return Counter(kind for kind, _ in seen)
+
+
 def audit(folder):
     logs = list(folder.glob("dartnet_log*.txt"))
     if len(logs) != 1:
@@ -34,6 +66,9 @@ def audit(folder):
     print("eligible", sum("eligible=true" in line for line in shafts),
           "recovered", sum("auto4 recovered " in line for line in lines),
           "interruptions", sum(" interrupted video=" in line for line in lines))
+
+    print("interruption causes", dict(interruption_causes(lines)))
+    print("miss reviews by first-seen time", dict(miss_reviews(lines)))
 
     # Only the tracker's logged observations are available. Times are rounded
     # to seconds. A gap here is not a measurement of physical pull duration.
