@@ -5,6 +5,17 @@ from audit_auto_visits import decisions, interruption_causes, miss_reviews
 
 
 class CameraHealthTests(unittest.TestCase):
+    def test_manual_advance_and_help_are_not_automatic_clears(self):
+        events = decisions([
+            "auto5 clear help at=100 darts=2 rejected=6 remaining=null removed=95 method=BOARD",
+            "auto5 manual next at=200",
+            "manual board clear at=300",
+            "auto5 pull callback at=400 player=0 hits=2 next=1 deferred=false",
+        ])
+        self.assertEqual(["clear_help", "manual_next", "manual_clear", "pull"], [e["event"] for e in events])
+        self.assertEqual("null", events[0]["remaining"])
+        self.assertEqual("95", events[0]["removed"])
+
     def test_pull_and_reveal_edit_are_separate_from_first_score(self):
         rows = decisions([
             "auto5 game id=7 first=100 at=200 hit=T20 result=REVEALED",

@@ -54,6 +54,23 @@ The [private retry](https://www.kaggle.com/code/yaswann/open-darts-yolox-persona
 
 Generate the retry with `python -B training/personal_update_notebook.py --recovered --out models/personal-retry.ipynb`. The default still generates the original v1 starting configuration. Both now redirect each child process to a temporary file and forward new output to the notebook. A message after a minute of silence only indicates that the child is still open. To check progress, use the iteration numbers, validation metrics and checkpoint writes. With an authenticated Kaggle CLI, use `kaggle kernels logs -f yaswann/open-darts-yolox-personal-v2-retry/2`. For Kaggle MCP queries use version label `v2`.
 
+### Retry results, 30 December
+
+The private retry finished all ten epochs. Epoch 10 was best at 82.7172% validation AP across the five classes, with 60.367% dart AP. The corresponding Personal v1 figures were 83.9044% and 59.782%. The root and trainer copies of the best checkpoint were identical. The model loaded strictly and all tensors were finite. The checkpoint and original TFLite agreed at the 0.35 dart threshold on 24 sampled flat inputs. On 385 archived phone inputs including 91 reflected views, the two v2 CPU graphs had no threshold flips or decoded tip disagreements. Maximum score difference was 0.0000185 and maximum coordinate difference was 0.000245 pixels.
+
+The following comparisons use the same reviewed corners, automatic reflection rule and single RGB pass for both models. Matches use a 25 mm radius. Scoring requires the correct segment and ring. Extra marks are per image. The test archive has two views per original, so the 238 views represent 119 photos.
+
+| Set | Personal | Correct / contacts | Missed | Matched wrong | Extra | Perfect photos | Tip error median / P90 mm |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Holdout validation | v1 | 553 / 569 | 10 | 6 | 6 | 350 / 370 | 0.84 / 2.07 |
+| Holdout validation | v2 | 555 / 569 | 8 | 6 | 6 | 352 / 370 | 0.83 / 2.14 |
+| Holdout2 test | v1 | 142 / 151 | 5 | 4 | 4 | 112 / 119 | 1.00 / 1.92 |
+| Holdout2 test | v2 | 142 / 151 | 4 | 5 | 3 | 113 / 119 | 0.98 / 1.97 |
+
+On Holdout2, v2 gained one correct contact and lost one. Both changes were among the 115 reflected photos. The four direct photos cannot establish performance from that side. The validation gains came from two direct photos. Keep v1 for the [handover trial](auto_clear_trial.md). These historical sets include repeated appearances. The new phone log has no images for a head-to-head replay. A comparison on fresh games, including GPU output and both camera sides, is still needed before promoting v2.
+
+To reproduce, use the existing V4 photo index and run `training/check_personal_colors.py` for each RGB graph with `--source Holdout` and `--source Holdout2`. Use the RGB rows. For parity run `training/audit_inference.py Screenshots/Training-auto-5-plus --original <v2-original> --candidate <v2-folded> --out <new.jsonl>`. The saved phone outputs came from earlier models. Only the candidate versus original CPU comparison tests the v2 fold.
+
 ### Reproduction
 
 Run from the repository root in the export environment. Use a fresh output directory and retain the local review decisions from the same index.

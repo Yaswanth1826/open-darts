@@ -67,6 +67,8 @@ def decisions(lines):
             pending = None
         else:
             for prefix, kind in (("auto5 pull callback ", "pull"), ("camera deferred pull ", "deferred_pull"),
+                                 ("auto5 clear help ", "clear_help"), ("manual board clear ", "manual_clear"),
+                                 ("auto5 manual next ", "manual_next"),
                                  ("auto5 reveal first=", "reveal_edit")):
                 if prefix in line:
                     fields = dict(re.findall(r"(\w+)=([^\s]+)", line[line.index(prefix):]))
@@ -101,6 +103,8 @@ def audit(folder, timeline=None):
     print("interruption causes", dict(interruption_causes(lines)))
     print("miss reviews by first-seen time", dict(miss_reviews(lines)))
     events = decisions(lines)
+    print("handover events", dict(Counter(e["event"] for e in events if e["event"] in
+                                         {"pull", "clear_help", "manual_clear", "manual_next"})))
     tips = [e for e in events if e["event"] == "tip"]
     if tips:
         print("game decisions", dict(Counter(e.get("result") for e in tips)))

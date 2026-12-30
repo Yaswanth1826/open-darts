@@ -20,7 +20,7 @@ class PullReplay {
         int op;
         while ((op = in.read()) != -1) {
             if (op == 3) {
-                proof.cleared();
+                proof.cleared(List.of(), 0L);
                 continue;
             }
             List<Point> corners = Collections.nCopies(4, null);
