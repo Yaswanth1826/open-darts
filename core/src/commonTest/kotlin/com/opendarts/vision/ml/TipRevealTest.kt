@@ -53,6 +53,18 @@ class TipRevealTest {
         assertEquals(BoardGeometry.hitInPicture(back), (events.single() as TrackerEvent.DartLanded).hit)
     }
 
+    @Test fun nearWireAndSplitShaftReadingsWaitForBetterEvidence() {
+        val split = Visit()
+        val wire = Visit()
+        val besideTreble = Point(4.5, 95.5)
+        assertTrue(BoardGeometry.wireMarginMm(besideTreble) in 1.0..2.0)
+        repeat(4) {
+            assertTrue(split.look(Point(0.0, 114.0), Point(0.0, 119.0)).isEmpty())
+            assertTrue(wire.look(front, besideTreble).isEmpty())
+        }
+        assertEquals(front, split.tracker.remembered().single().board)
+    }
+
     @Test fun repeatedMovingHandCannotScoreAFalseTip() {
         val v = Visit()
         repeat(4) { i ->

@@ -69,6 +69,8 @@ def run(args):
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc, args.out.open("w") as out:
         for line in (args.folder / "pairs.jsonl").read_text().splitlines():
             row = json.loads(line)
+            if args.late_tip and not row["old"]:
+                continue
             if args.idle_shift:
                 if row["variant"] != "original":
                     continue
@@ -78,6 +80,10 @@ def run(args):
                       if args.dropout or args.idle_shift else marks(row))
             with np.load(args.folder / (row["key"] + ".npz")) as data:
                 before, after = data["before"], data["after"]
+            if args.late_tip:
+                # The silhouette is present before Personal resolves the second
+                # mark. Only the supplied detections change between these looks.
+                before = after
             if args.idle_shift:
                 # Model residual registration error on a still board, after
                 # calibration. No new dart and no new Personal marks.
@@ -135,7 +141,8 @@ def run(args):
                         truth = "-"
                     result = {f"auto{v}": s for v, s in zip(versions, [base, trial])}
                     result.update(key=row["key"], truth=truth, decision=action, calls=calls,
-                                  mirror=row["mirror"], dropout=args.dropout, idle_shift=args.idle_shift)
+                                  mirror=row["mirror"], dropout=args.dropout, idle_shift=args.idle_shift,
+                                  late_tip=args.late_tip)
                     results.append(result)
                     print(json.dumps(result), file=out, flush=True)
                     break
@@ -162,4 +169,8 @@ if __name__ == "__main__":
     modes.add_argument("--verified", action="store_true", help="compare the original Auto 5 with verified Auto 5")
     parser.add_argument("--dropout", action="store_true", help="simulate Personal losing every new mark")
     parser.add_argument("--idle-shift", action="store_true", help="still boards with 2px residual shift and brighter exposure")
-    run(parser.parse_args())
+    parser.add_argument("--late-tip", action="store_true", help="hold final pixels still while new detections appear beside old darts")
+    args = parser.parse_args()
+    if args.late_tip and (args.idle_shift or args.dropout):
+        parser.error("--late-tip needs the original detections and unshifted final image")
+    run(args)

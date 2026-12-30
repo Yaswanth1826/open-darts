@@ -486,6 +486,7 @@ class MlDartTracker(
         val change = if (steady && (retry || unmatched.isNotEmpty() || unseen.isNotEmpty())) reference.compare(frame) else null
         // No hand has been near a dart that is suddenly read somewhere else a little further off: the same dart, not a new one.
         // Unless the picture changed there: a dart that has just landed next to it also shows up as a new mark, and it is not the old dart moving.
+        var shiftedContacts = emptyList<Point>()
         if (!handInWay && (proof == null || !moving && found.fresh)) for (dart in unseen) {
             if (lastHandLook > dart.seenAt) continue
             val near = unmatched.minByOrNull { dist(it.first, dart.board) } ?: continue
@@ -498,6 +499,10 @@ class MlDartTracker(
                 dart.personal = null
                 dart.board = near.first
                 dart.pixel = near.second
+            } else if (unmatched.isNotEmpty()) {
+                // A second mark close to this provisional match could be the
+                // same shaft. Keep the usual neighbour guard at both positions.
+                shiftedContacts = shiftedContacts + near.first
             }
             dart.misses = 0
             dart.seenAt = looks
@@ -519,7 +524,8 @@ class MlDartTracker(
         // counts while the calm picture shows nothing new there: a dart that really lands changes the picture.
         fun looksNeeded(board: Point, best: Float): Int {
             val weak = best < config.doubtfulScore
-            val beside = known.any { dist(it.board, board) <= config.nearDartMm }
+            val beside = known.any { dist(it.board, board) <= config.nearDartMm } ||
+                shiftedContacts.any { dist(it, board) <= config.nearDartMm }
             return when {
                 !weak && !beside -> needed
                 change == null -> maxOf(needed, config.confirmLooksDoubtful)
@@ -566,7 +572,7 @@ class MlDartTracker(
             known.none { it.ignored } && adoptNext == 0) {
             unmatched.singleOrNull()?.takeIf { mark ->
                 mark.score in .75f..1f && hypot(mark.first.x, mark.first.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
-                    BoardGeometry.wireMarginMm(mark.first) >= maxOf(1.0, cornerUncertaintyMm)
+                    BoardGeometry.wireMarginMm(mark.first) >= maxOf(2.0, cornerUncertaintyMm)
             }
         } else null
         val front = reveal?.let { mark ->
