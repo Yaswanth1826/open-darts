@@ -51,9 +51,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     testOptions { unitTests.isIncludeAndroidResources = true }
+}
+
+// Earlier camera trials all identified themselves as 0.1.0 (1). Give the
+// next debug APK a distinct upgrade path and keep release versioning separate.
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.outputs.forEach { output ->
+        if (!project.hasProperty("versionCode")) output.versionCode.set(2)
+        if (!project.hasProperty("versionName")) {
+            output.versionName.set("${android.defaultConfig.versionName}-debug.${output.versionCode.get()}")
+        }
+    }
 }
 
 // Sign-in and purchases need the Firebase config, which stays out of git. Without it the app still builds and the camera

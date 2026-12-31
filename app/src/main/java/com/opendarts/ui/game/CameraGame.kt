@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
+import com.opendarts.BuildConfig
 import com.opendarts.ui.setup.BullOffPanel
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -144,7 +145,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         if (DetectionOptions.candidatePresent(context)) {
             session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (" + TfliteDartNet.label(model) + ")" else TfliteDartNet.label(model)
         }
-        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto5=$auto5 requested=${detectorMode.name} gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far}")
+        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto5=$auto5 requested=${detectorMode.name} gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far} version=${BuildConfig.VERSION_NAME} build=${BuildConfig.VERSION_CODE}")
         val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, personalAsset, log = log::write) else null
         var decisionId = 0L
         if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")

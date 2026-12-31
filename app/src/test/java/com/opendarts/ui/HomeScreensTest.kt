@@ -62,6 +62,7 @@ class HomeScreensTest {
                     }
                 }
             }
+            rule.onNodeWithText("Build ${com.opendarts.BuildConfig.VERSION_CODE}").assertExists()
             for (name in listOf("Auto 3", "Auto 4", "Auto 6", "Auto 7", "Compare", "Personal", "Close-pair zoom")) {
                 rule.onNodeWithText(name).assertDoesNotExist()
             }

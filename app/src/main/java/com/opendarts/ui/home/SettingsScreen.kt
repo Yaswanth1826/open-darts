@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.opendarts.BuildConfig
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
 import com.opendarts.ui.camera.DetectionOptions
@@ -233,7 +234,10 @@ internal fun CameraScoringSettings() {
     }
     SectionLabel("Camera scoring", Modifier.padding(top = 12.dp))
     Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Next camera game", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Next camera game", modifier = Modifier.weight(1f), color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+            Text("Build ${BuildConfig.VERSION_CODE}", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
+        }
         if (auto) {
             Segmented(listOf(DetectorMode.AUTO5, DetectorMode.AUTO, DetectorMode.STANDARD), mode, { it.label }, ::select)
         }
