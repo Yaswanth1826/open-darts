@@ -155,6 +155,7 @@ class MlDartTracker(
         var usedRetry = false
         var ambiguous = false
         var simultaneous = false
+        var nearFrameEdge = false
         var review: ContactAdvice? = null
         var correction: Point? = null
         var newImpactAfterClear = false
@@ -599,6 +600,10 @@ class MlDartTracker(
         // Change 3: the score is provisional until enough independent sightings agree; it is then the median of them, not the first prediction.
         fun stable(c: Candidate): Boolean {
             val outside = hypot(c.board.x, c.board.y) > BoardGeometry.DOUBLE_OUTER_RADIUS
+            // A hand can carry a dart along the very edge of the camera view.
+            // It must actually settle before it can consume a slot as a miss.
+            if (c.nearFrameEdge && (c.freshSightings < 3 || !c.settled(3, 1.5) ||
+                    nowMillis - c.bornMs < 350)) return false
             val sightings = maxOf(if (c.best < config.commitScore) config.commitSightings else 1, if (outside) config.missSightings else 1)
             if (config.auto3 && aligned) {
                 // A weak echo beside a scored tip must settle. Repeating an
@@ -672,6 +677,9 @@ class MlDartTracker(
             }
             if (candidate != null) candidates.remove(candidate)
             val best = maxOf(score, candidate?.best ?: 0f)
+            val nearFrameEdge = proof != null && aligned && hypot(board.x, board.y) >= 190 &&
+                minOf(pixel.x, pixel.y, frame.width - pixel.x, frame.height - pixel.y) <
+                    minOf(frame.width, frame.height) * .01
             // Same target again immediately after a pull. Require a real change
             // at the tip in two consecutive views against the calm empty image.
             val repeatImpact = proof?.recentlyEmptied(board, nowMillis) == true &&
@@ -712,6 +720,7 @@ class MlDartTracker(
                 return true
             }
             if (candidate != null) {
+                candidate.nearFrameEdge = candidate.nearFrameEdge || nearFrameEdge
                 if (config.accuracyFirst && (handInWay || nowMillis - candidate.lastCountMs < config.minSightingGapMs)) { next += candidate; continue }
                 if (candidate.retryLook != null) {
                     candidate.retryLook = null
@@ -747,6 +756,7 @@ class MlDartTracker(
             } else {
                 if (config.accuracyFirst && handInWay) continue
                 val dart = Candidate(board, pixel, looks, best = score, bornMs = nowMillis).also { it.count(found.fresh) }
+                dart.nearFrameEdge = nearFrameEdge
                 dart.newImpactAfterClear = repeatImpact
                 dart.simultaneous = config.auto3 && aligned && unmatched.any {
                     it.score > score && dist(it.first, board) <= 18.0
@@ -755,7 +765,7 @@ class MlDartTracker(
                 val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
                 if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
                 // A fleeting tip as the hand withdraws must survive a second look.
-                val defer = repeatImpact || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
+                val defer = repeatImpact || nearFrameEdge || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
                     (dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact))
                 if (!defer && (fast || (!holding && recover(dart)) ||
                     (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))

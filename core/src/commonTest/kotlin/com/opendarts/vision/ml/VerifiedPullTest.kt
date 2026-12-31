@@ -175,6 +175,39 @@ class VerifiedPullTest {
     private val highMiss = Point(43.3, 199.2)
     private val faceDarts = listOf(Point(0.0, 92.5), Point(2.3, 73.1))
 
+    @Test fun aDistantMissAtTheCameraEdgeMustStopMovingBeforeScoring() {
+        val miss = Point(-38.2, -209.3)
+        val frame = picture(listOf(miss))
+        var marks = emptyList<Point>()
+        var fresh = true
+        var time = 0L
+        fun camera(p: Point) = pixel(p).let { Point(it.x, it.y + 24) }
+        val tracker = MlDartTracker({ view, _ ->
+            FrameDetections(BoardGeometry.MODEL_CALIBRATION_POINTS.map(::camera),
+                marks.map(::camera), fresh = fresh, aligned = view)
+        }, MlTrackerConfig.VERIFIED)
+        fun look(p: Point?, ms: Long = 300): List<TrackerEvent> {
+            time += ms
+            marks = listOfNotNull(p)
+            return tracker.process(if (p == null) picture(emptyList()) else frame, time)
+        }
+        repeat(4) { assertTrue(look(null).isEmpty()) }
+        // A hand carries the shaft out of view after two similar readings.
+        repeat(2) { assertTrue(look(miss).isEmpty()) }
+        assertTrue(look(Point(-58.3, -204.8)).isEmpty())
+        repeat(3) { assertTrue(look(null).isEmpty()) }
+        assertEquals(0, tracker.darts)
+        assertTrue(look(miss).isEmpty())
+        assertTrue(look(miss, 120).isEmpty())
+        assertTrue(look(miss, 120).isEmpty())
+        fresh = false
+        assertTrue(look(miss).isEmpty())
+        fresh = true
+        assertTrue(look(miss).single() is TrackerEvent.DartLanded)
+        repeat(5) { assertTrue(look(miss).isEmpty()) }
+        assertEquals(1, tracker.darts)
+    }
+
     private fun cropped(visible: List<Point> = emptyList()): ColorFrame =
         picture(visible).also { it.rgb.fill(114, 0, 640*64*3) }
 
