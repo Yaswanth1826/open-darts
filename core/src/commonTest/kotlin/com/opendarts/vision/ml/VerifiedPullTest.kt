@@ -172,6 +172,91 @@ class VerifiedPullTest {
         assertFalse(proof.check(view(clipped), spots).accepted)
     }
 
+    private val highMiss = Point(43.3, 199.2)
+    private val faceDarts = listOf(Point(0.0, 92.5), Point(2.3, 73.1))
+
+    private fun cropped(visible: List<Point> = emptyList()): ColorFrame =
+        picture(visible).also { it.rgb.fill(114, 0, 640*64*3) }
+
+    @Test fun onlyACompleteVisitCanRetireOneFarMissWhenTheOriginalCropReturns() {
+        fun view(image: ColorFrame, shift: Double = 0.0) =
+            FrameDetections(corners().map { Point(it.x, it.y + shift) }, emptyList(), aligned = image)
+        val proof = VisitProof()
+        val all = faceDarts + highMiss
+        val empty = view(cropped())
+        val full = view(picture(all), 75.0)
+        proof.landed(full)
+        assertFalse(proof.check(empty, all).accepted)
+        proof.baseline(empty)
+        proof.landed(view(picture(all)))
+        assertFalse(proof.check(empty, all).accepted)
+        proof.landed(full)
+        for (one in faceDarts) {
+            assertFalse(proof.check(view(cropped(listOf(one))), all).accepted)
+            assertFalse(proof.check(empty, listOf(one, highMiss)).accepted)
+        }
+        assertFalse(proof.check(view(cropped(listOf(spots.first()))), all).accepted)
+        assertFalse(proof.check(view(cropped(), 30.0), all).accepted)
+        assertFalse(proof.check(empty, faceDarts + Point(0.0, 187.0)).accepted)
+        assertFalse(proof.check(empty, listOf(faceDarts.first(), Point(1.0, 91.0), highMiss)).accepted)
+        assertFalse(proof.check(empty, listOf(faceDarts.first(), Point(80.0, -50.0), highMiss)).accepted)
+        val result = proof.check(empty, all)
+        assertTrue(result.accepted)
+        assertEquals(VisitProof.Method.CROPPED_MISS, result.method)
+        assertEquals(highMiss, result.retainedMiss?.board)
+        assertFalse(proof.check(empty, all, allowCroppedMiss = false).accepted)
+    }
+
+    @Test fun aCroppedMissCannotScoreAgainAfterRestartUntilTheSpotIsVisibleAndEmpty() {
+        val v = Visit(faceDarts + highMiss)
+        v.tracker.markBoardEmpty()
+        val blank = cropped()
+        repeat(5) { v.look(blank) }
+        v.marks = faceDarts
+        val pair = cropped(faceDarts)
+        repeat(8) { v.look(pair) }
+        assertEquals(2, v.tracker.darts)
+        v.shift = 75.0
+        v.marks = v.darts
+        repeat(12) { v.look() }
+        assertEquals(3, v.tracker.darts)
+        v.shift = 0.0
+        v.marks = emptyList()
+        val partial = cropped(faceDarts.take(1))
+        repeat(15) { assertTrue(v.look(partial).isEmpty()) }
+        repeat(2) { assertTrue(v.look(blank).isEmpty()) }
+        v.tracker.interruptVideo()
+        repeat(2) { assertTrue(v.look(blank).isEmpty()) }
+        assertEquals(0, v.look(blank).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+        repeat(18) { assertTrue(v.look(blank).isEmpty()) }
+        val memory = v.tracker.memory()
+        assertNotNull(memory.croppedMiss)
+        val next = Visit()
+        next.tracker.restore(memory)
+        next.marks = spots.take(1)
+        val nextDart = cropped(next.marks)
+        assertEquals(1, List(6) { next.look(nextDart) }.flatten().filterIsInstance<TrackerEvent.DartLanded>().size)
+        assertEquals(1, next.tracker.darts)
+
+        val resumed = Visit()
+        resumed.tracker.restore(memory)
+        resumed.marks = listOf(highMiss)
+        val returned = picture(resumed.marks)
+        repeat(12) { assertTrue(resumed.look(returned).isEmpty()) }
+        resumed.marks = emptyList()
+        repeat(5) { assertTrue(resumed.look(returned).isEmpty()) }
+        assertNotNull(resumed.tracker.memory().croppedMiss)
+        val clear = picture(emptyList())
+        assertTrue(resumed.look(clear).isEmpty())
+        resumed.tracker.interruptVideo()
+        assertTrue(resumed.look(clear).isEmpty())
+        assertNotNull(resumed.tracker.memory().croppedMiss)
+        assertTrue(resumed.look(clear).isEmpty())
+        assertNull(resumed.tracker.memory().croppedMiss)
+        resumed.marks = listOf(highMiss)
+        assertTrue(List(8) { resumed.look(returned) }.flatten().single() is TrackerEvent.DartLanded)
+    }
+
     @Test fun anOlderCleanReferenceCanResolveContaminationNearTheRim() {
         val proof = VisitProof()
         fun view(image: ColorFrame) = FrameDetections(corners(), emptyList(), aligned = image)

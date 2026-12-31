@@ -221,6 +221,10 @@ class MlDartTracker(
     private var rejectedBlanks = 0
     private var lastMeasurementRequest = 0L
     private var checkMethod = VisitProof.Method.BOARD
+    // A distant miss may remain above the crop after the scoring face clears.
+    // It takes no slot in a new visit and cannot score again on camera motion.
+    private var croppedMiss: VisitProof.RetainedMiss? = null
+    private var visibleBlankAt = -1L
     /** Request a new BoardNet fit on the next look, leaving the visit intact. */
     var remeasureBoard = false
         private set
@@ -234,6 +238,7 @@ class MlDartTracker(
      * A real pose shift will invalidate the raw reference in process(). */
     fun interruptVideo() {
         visiblePair?.reset()
+        visibleBlankAt = -1L
         proof?.forgetClearedSpots()
         if (proof != null) vacantLooks = 0
         candidates.clear()
@@ -341,20 +346,26 @@ class MlDartTracker(
 
     /** In-memory only. A replacement camera needs the pre-pull view if all darts
      * were taken out during a pause. Pending scores and blank votes never transfer. */
-    class Memory internal constructor(val darts: List<RememberedDart>, internal val images: VisitProof.Snapshot?) {
-        fun retired() = Memory(darts.map { it.copy(ignored = true) }, images)
+    class Memory internal constructor(
+        val darts: List<RememberedDart>, internal val images: VisitProof.Snapshot?,
+        internal val croppedMiss: VisitProof.RetainedMiss?,
+    ) {
+        fun retired() = Memory(darts.map { it.copy(ignored = true) }, images, croppedMiss)
     }
 
-    fun memory() = Memory(remembered(), proof?.snapshot())
+    fun memory() = Memory(remembered(), proof?.snapshot(), croppedMiss)
 
     fun restore(memory: Memory) {
         remember(memory.darts)
         memory.images?.let { proof?.restore(it) }
+        if (proof != null) croppedMiss = memory.croppedMiss
     }
 
     /** Carries on where an earlier tracker stopped: these darts are on the board and already scored, so they are matched, not scored again. */
     fun remember(darts: List<RememberedDart>) {
         finishClearCheck()
+        croppedMiss = null
+        visibleBlankAt = -1L
         proof?.reset()
         known.clear()
         history?.clear()
@@ -384,6 +395,7 @@ class MlDartTracker(
     /** Reacquire the camera fit. Scored and ignored tips belong to the board, even if its pixels change. */
     fun rescan() {
         finishClearCheck()
+        visibleBlankAt = -1L
         if (darts == 0) proof?.lostView()
         clearObservations()
         state = TrackerState.WAITING_FOR_BOARD
@@ -407,6 +419,8 @@ class MlDartTracker(
     /** Forgets the darts and takes the board as empty. */
     fun markBoardEmpty() {
         finishClearCheck()
+        croppedMiss = null
+        visibleBlankAt = -1L
         proof?.reset()
         adopt(0)
         known.clear()
@@ -485,6 +499,9 @@ class MlDartTracker(
 
         val events = ArrayList<TrackerEvent>()
         val unmatched = seenNow.toMutableList()
+        croppedMiss?.let { miss ->
+            unmatched.removeAll { dist(it.first, miss.board) <= config.driftMm }
+        }
 
         var removed = 0
         val unseen = ArrayList<Known>()
@@ -786,6 +803,7 @@ class MlDartTracker(
         // The legacy fusion path below remains available for baseline replay.
         var cleared = false
         var emptied = emptyList<Point>()
+        var retainMiss: VisitProof.RetainedMiss? = null
         if (proof != null) {
             val counted = known.filterNot { it.ignored }
             // After NEXT the previous darts still protect against duplicate scores.
@@ -795,17 +813,29 @@ class MlDartTracker(
             val stable = aligned && found.fresh && steady && !moving
             val blank = stable && found.darts.isEmpty() && found.heldDarts.isEmpty() &&
                 arrived.isEmpty() && candidates.isEmpty() && temporal == null
+            croppedMiss?.let { miss ->
+                if (!blank || found.found != 4 || !proof.missGone(found, miss)) visibleBlankAt = -1L
+                else if (visibleBlankAt < 0 || nowMillis - visibleBlankAt !in 0..2500) visibleBlankAt = nowMillis
+                else if (nowMillis - visibleBlankAt >= 100) {
+                    croppedMiss = null
+                    visibleBlankAt = -1L
+                }
+            }
             if (blank && known.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
             if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
-            val check = if (blank && missing) proof.check(found, contacts.map { it.board }) else null
+            val check = if (blank && missing) proof.check(
+                found, contacts.map { it.board },
+                allowCroppedMiss = counted.size == 3 && known.size == 3 && adoptNext == 0 && croppedMiss == null,
+            ) else null
             // Neither elapsed time nor repeated misses can clear the visit.
             if (counted.isEmpty() || taken.any { !it.ignored } || check?.accepted == true) stopRetrying()
             else if (check?.accepted == false || (stable && missing && arrived.isNotEmpty() &&
                     counted.size >= config.maxDartsOnBoard)) retryRemoval(nowMillis, check)
             if (check?.accepted == true) {
-                val changedSide = (checkMethod == VisitProof.Method.RELOCATED) !=
-                    (check.method == VisitProof.Method.RELOCATED)
-                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || changedSide) {
+                val changedView = checkMethod != check.method &&
+                    (checkMethod == VisitProof.Method.RELOCATED || check.method == VisitProof.Method.RELOCATED ||
+                        checkMethod == VisitProof.Method.CROPPED_MISS || check.method == VisitProof.Method.CROPPED_MISS)
+                if (vacantLooks == 0 || nowMillis - vacantSince !in 0..2500 || changedView) {
                     checkMethod = check.method
                     vacantSince = nowMillis
                     vacantLooks = 0
@@ -818,6 +848,7 @@ class MlDartTracker(
                 vacantLooks++
                 val required = if (checkMethod == VisitProof.Method.BOARD) 2 else 3
                 cleared = vacantLooks >= required && nowMillis - vacantSince in 100..2500
+                if (cleared) retainMiss = check.retainedMiss
                 if (cleared && checkMethod == VisitProof.Method.BOARD) emptied = counted.map { it.board }
             } else {
                 vacantLooks = 0
@@ -860,6 +891,11 @@ class MlDartTracker(
             }
         }
         if (calmLooks >= config.calmLooksToRemove && graceLooks == 0) {
+            if (retainMiss != null) {
+                croppedMiss = retainMiss
+                visibleBlankAt = -1L
+                log?.invoke("auto5 cropped miss retained at=$nowMillis")
+            }
             val boardEmptied = known.isNotEmpty() && known.all { it.misses > 0 }
             val afterHand = if (boardEmptied) config.removeAllAfterMisses else config.removeAfterMisses
             known.removeAll {
@@ -973,6 +1009,7 @@ class MlDartTracker(
     /** A look without a usable board: keep the last fit for a while so a passing hand does not lose the game. */
     private fun lostBoard(nowMillis: Long, why: String): List<TrackerEvent> {
         vacantLooks = 0
+        visibleBlankAt = -1L
         if (darts == 0) proof?.lostView()
         if (config.videoRecovery) clearObservations() else history?.clear()
         if (outageSince == null) {

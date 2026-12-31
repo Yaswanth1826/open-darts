@@ -27,6 +27,25 @@ internal class VisitProof {
 
     val hasOccupied get() = occupied != null
 
+    class RetainedMiss(val board: Point, val occupied: ByteArray)
+
+    // Two missing detections alone cannot release a miss that has come back
+    // into view. Require a visible change at the old tip as well.
+    fun missGone(found: FrameDetections, miss: RetainedMiss): Boolean {
+        val spot = miss.board
+        if (!sample(found) || clipped(spot)) return false
+        val x = (160 + spot.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (160 - spot.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        var gone = 0
+        for (row in maxOf(1, y-8)..minOf(SIDE-2, y+8)) for (col in maxOf(1, x-8)..minOf(SIDE-2, x+8)) {
+            val i = row * SIDE + col
+            val old = miss.occupied[i].toInt() and 255
+            if (old == 114 || current[i].toInt() == 114) continue
+            if (outside(old, current, i, 48) && ++gone >= 6) return true
+        }
+        return false
+    }
+
     // The references are private copies, never the detector's reusable buffer.
     // Only current is written in place. A snapshot can share these read-only
     // grids while the old analyzer finishes a look during screen recreation.
@@ -101,10 +120,15 @@ internal class VisitProof {
         occupied = null
     }
 
-    enum class Method { BOARD, RELOCATED, CONTACT }
-    data class Check(val remaining: Int?, val removed: Int, val accepted: Boolean, val method: Method = Method.BOARD)
+    enum class Method { BOARD, RELOCATED, CONTACT, CROPPED_MISS }
+    data class Check(
+        val remaining: Int?, val removed: Int, val accepted: Boolean,
+        val method: Method = Method.BOARD, val retainedMiss: RetainedMiss? = null,
+    )
 
-    fun check(found: FrameDetections, darts: List<Point>): Check {
+    fun check(found: FrameDetections, darts: List<Point>): Check = check(found, darts, allowCroppedMiss = true)
+
+    fun check(found: FrameDetections, darts: List<Point>, allowCroppedMiss: Boolean): Check {
         val full = occupied ?: return Check(null, 0, false)
         if (!sample(found)) return Check(null, 0, false)
         val baseline = empty
@@ -117,7 +141,10 @@ internal class VisitProof {
         if (remaining != null && remaining >= BLOCKED && prior != null) {
             remaining = minOf(remaining, peak(current, prior))
         }
-        if (darts.any { clipped(it) }) return Check(remaining, 0, false)
+        if (darts.any { clipped(it) }) {
+            if (allowCroppedMiss && found.found == 4) croppedMiss(darts, baseline, full)?.let { return it }
+            return Check(remaining, 0, false)
+        }
         if (remaining != null && remaining >= BLOCKED) {
             if (baseline == null || padding >= 500 || darts.isEmpty() ||
                 darts.any { hypot(it.x, it.y) > 170.0 }) return Check(remaining, 0, false)
@@ -164,6 +191,41 @@ internal class VisitProof {
         val gone = if (baseline != null) removed >= 9 else
             removed in 12..255 && darts.all { changedNear(it) } && peak(current, full) < 280
         return Check(remaining, removed, gone)
+    }
+
+    // A completed three-dart visit can include a miss in the surround. After
+    // the camera returns to its old position, that part of the surround may
+    // be off screen again. Verify both scoring darts and retain the missed
+    // position separately. Never infer that the hidden dart was removed.
+    private fun croppedMiss(darts: List<Point>, baseline: ByteArray?, full: ByteArray): Check? {
+        if (baseline == null || darts.size != 3 || padding >= 500) return null
+        val miss = darts.singleOrNull { clipped(it) } ?: return null
+        if (hypot(miss.x, miss.y) < 190.0) return null
+        val face = darts.filterNot { it == miss }
+        if (face.size != 2 || face.any { hypot(it.x, it.y) > 170.0 } ||
+            hypot(face[0].x - face[1].x, face[0].y - face[1].y) < 12.0) return null
+        val now = sampledPose ?: return null
+        val start = emptyPose ?: return null
+        val last = occupiedPose ?: return null
+        fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+        val diameter = (distance(start[0], start[1]) + distance(start[2], start[3])) / 2
+        if (diameter <= 0 || now.indices.any {
+                distance(now[it], start[it]) > diameter * .03 ||
+                    distance(now[it], last[it]) < diameter * .05
+            }) return null
+        val x = (160 + miss.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (160 - miss.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        if (x !in 3 until SIDE-3 || y !in 3 until SIDE-3) return null
+        val i = y * SIDE + x
+        if (!wasPadding(current, i) || !wasPadding(baseline, i) || clipped(miss, full)) return null
+        // Check the whole scoring face plus a margin outside the doubles.
+        // Only old padding may be explained by the intervening wider view.
+        val residual = peak(current, baseline, 130)
+        if (residual >= 9 || peak(current, baseline, revealedRim = full) >= 32) return null
+        if (peak(full, baseline, 125) < BLOCKED || face.any { !changedNear(it) }) return null
+        val removed = peak(full, current, 125)
+        if (removed < BLOCKED || face.any { !changedNear(it) }) return null
+        return Check(residual, removed, true, Method.CROPPED_MISS, RetainedMiss(miss, full))
     }
 
     private fun sameView(pose: List<Point>?): Boolean {
@@ -241,12 +303,12 @@ internal class VisitProof {
 
     // Calibration may still return a fit while the camera swings off a dart.
     // Missing camera pixels can never prove a removal.
-    private fun clipped(p: Point): Boolean {
+    private fun clipped(p: Point, image: ByteArray = current): Boolean {
         val x = (160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
         val y = (160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
         if (x !in 2 until SIDE - 2 || y !in 2 until SIDE - 2) return true
         var missing = 0
-        for (j in y-2..y+2) for (i in x-2..x+2) if (current[j*SIDE+i].toInt() == 114) missing++
+        for (j in y-2..y+2) for (i in x-2..x+2) if (image[j*SIDE+i].toInt() == 114) missing++
         return missing >= 13
     }
 
