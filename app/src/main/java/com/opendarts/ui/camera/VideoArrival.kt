@@ -3,6 +3,7 @@ package com.opendarts.ui.camera
 import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Homography
 import com.opendarts.geometry.Point
+import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.ml.ContactAdvice
 import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.RememberedDart
@@ -39,6 +40,9 @@ internal class VideoArrival(
     private var proposal: TemporalArrival? = null
     private var attempted: TemporalArrival? = null
     private var signature: Signature? = null
+    private var hidden: HiddenThrow? = null
+    private var observed: HiddenThrow? = null
+    private var visible = emptyList<Point>()
     data class Probe(val before: ByteArray, val estimate: ShaftContact.Estimate, val eligible: Boolean,
         val origin: Pair<Int, Int>? = null, val personal: Point? = null, val confidence: Float? = null)
     var probe: Probe? = null
@@ -60,7 +64,12 @@ internal class VideoArrival(
 
     fun reset(clearDarts: Boolean = false) {
         probe = null
-        if (clearDarts) recovered.clear()
+        if (clearDarts) {
+            recovered.clear()
+            hidden = null
+        }
+        observed = null
+        visible = emptyList()
         referenceTime = null
         referenceCorners = null
         currentCorners = null
@@ -96,6 +105,12 @@ internal class VideoArrival(
         val fit = Homography.fromFourPoints(BoardGeometry.MODEL_CALIBRATION_POINTS, corners)
         val inverse = fit.inverse()
         val tips = found.darts.map { inverse.apply(it) }
+        observed = null
+        val waiting = hidden
+        if (waiting != null && (!waiting.valid(now, corners) || known.any { it.ignored } ||
+                known.size != (if (waiting.waitingForReveal) 2 else 1))) hidden = null
+        visible = if (hidden != null && tips.size == 2 && found.found == 4 &&
+            tips.indices.all { found.strengthOf(it) >= .75f }) tips else emptyList()
         recovered.removeAll { sig -> known.none { !it.ignored && distance(it.board, sig.board) <= 8 } }
         val retained = recovered.filter { it.present(current) }.map { it.board }
         fun matches(dart: RememberedDart, tip: Point) =
@@ -115,7 +130,9 @@ internal class VideoArrival(
             // A small registration error can move hundreds of bright wire
             // pixels. Only filter the initial Auto 5 search, never a retry.
             first == null && cropNet != null && !cropFailed && !locator.hasNewStructure(before, current) -> null
-            else -> search(now, old, capture, first)
+            else -> search(now, old, capture, first, known.singleOrNull()?.takeIf {
+                !it.ignored && tips.size == 1 && found.found == 4 && !motionSearch
+            }?.board)
         }
         val index = newMarks.singleOrNull()
         val advice = when {
@@ -147,20 +164,41 @@ internal class VideoArrival(
     }
 
     /** Called after the normal hand, motion, removal and capacity checks. */
-    fun finish(now: Long, stable: Boolean, pendingPersonal: Boolean, scored: List<Point>) {
+    fun finish(now: Long, stable: Boolean, pendingPersonal: Boolean, scored: List<Point>): TrackerEvent.EarlierImpact? {
         val corners = currentCorners
         if (!stable || corners == null) {
+            if (scored.isNotEmpty()) hidden = null
             reset()
-            return
+            return null
+        }
+        val earlier = when {
+            scored.isNotEmpty() -> checkOrder(now, scored)
+            else -> {
+                if (!pendingPersonal && !pending && hidden == null) hidden = observed
+                null
+            }
         }
         val contact = attempted?.board
         if (contact != null && scored.any { distance(contact, it) < 1 }) {
             signature?.let { recovered += it }
         }
-        if (pendingPersonal || pending) return
+        if (pendingPersonal || pending) return earlier
         current.copyInto(before)
         referenceCorners = corners
         referenceTime = now
+        return earlier
+    }
+
+    private fun checkOrder(now: Long, scored: List<Point>): TrackerEvent.EarlierImpact? {
+        val evidence = hidden ?: return null
+        hidden = null
+        val tip = scored.singleOrNull() ?: return null
+        if (visible.size != 2 || visible.none { distance(it, tip) <= 3 }) return null
+        val other = visible.singleOrNull { distance(it, tip) > 3 } ?: return null
+        val first = !evidence.waitingForReveal
+        val earlier = evidence.confirm(now, tip, other, current)
+        if (first && evidence.waitingForReveal) hidden = evidence
+        return earlier
     }
 
     private fun changed(limit: Int = 1150): Boolean {
@@ -356,7 +394,8 @@ internal class VideoArrival(
         return TemporalArrival(hit.board, now)
     }
 
-    private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?): TemporalArrival? {
+    private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?,
+                       front: Point? = null): TemporalArrival? {
         val start = System.currentTimeMillis()
         val crop = if (cropNet != null && !cropFailed && first != null && now-first.firstSeen in 100..1200)
             ShaftContact.videoCrop(before, current, first.board, cropValues) else null
@@ -379,6 +418,9 @@ internal class VideoArrival(
             old.none { distance(p, it) <= 20 }
         val indices = if (eligible) shaftChanges(estimate) else emptyList()
         val allow = indices.size >= 32
+        if (!allow && hidden == null && first == null && front != null && cropNet != null && !cropFailed) {
+            observed = HiddenThrow.observe(front, estimate, now, requireNotNull(currentCorners), before, current)
+        }
         if (capture && support >= 8) probe = Probe(before.copyOf(), estimate, allow, crop?.let { it.x to it.y })
         signature = if (allow) Signature(p, indices, ByteArray(indices.size) { current[indices[it]] }) else null
         log?.invoke("auto4 shaft ${BoardGeometry.hitInPicture(p)} board=$p support=$support barrel=${estimate.shaft} eligible=$allow ms=$elapsed")

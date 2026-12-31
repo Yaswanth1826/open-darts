@@ -161,7 +161,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                             val current = session.game ?: return@delivery
                             val before = current.turnHits.size
                             val player = current.currentPlayerIndex
-                            val result = session.acceptAutoTip(event.hit, event.board, event.firstSeenMillis, event.newImpactAfterClear)
+                            val earlier = event.earlierImpact?.takeIf { editing == null && reviewing == null }
+                            val result = session.acceptAutoTip(event.hit, event.board, event.firstSeenMillis, event.newImpactAfterClear, earlier)
+                            if (earlier != null) log.write("auto5 order shaft=${earlier.atMillis} " +
+                                "reveal=${event.firstSeenMillis} visit=${current.turnHits.joinToString(",")}")
                             log.write("auto5 game id=${++decisionId} first=${event.firstSeenMillis} at=${System.currentTimeMillis()} " +
                                 "result=$result player=$player before=$before after=${current.turnHits.size} hit=${event.hit} " +
                                 "x=${event.board.x} y=${event.board.y} revision=${session.revision} newImpact=${event.newImpactAfterClear}")

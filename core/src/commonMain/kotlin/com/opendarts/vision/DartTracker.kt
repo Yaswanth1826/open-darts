@@ -26,10 +26,15 @@ data class TrackerConfig(
 )
 
 sealed interface TrackerEvent {
+    /** The shaft appeared behind [front] before [following] landed. No score
+     * is inferred until the hidden contact is independently confirmed. */
+    data class EarlierImpact(val front: Point, val following: Point, val atMillis: Long)
+
     data class DartLanded(
         val hit: DartHit, val board: Point, val pixel: Point, val firstSeenMillis: Long? = null,
         /** Two fresh readings of new structure at a recently verified empty contact. */
         val newImpactAfterClear: Boolean = false,
+        val earlierImpact: EarlierImpact? = null,
     ) : TrackerEvent
     /** [remaining] darts are still in the board; 0 means the board is clear and the next turn can start. */
     data class DartsRemoved(val remaining: Int) : TrackerEvent

@@ -115,7 +115,7 @@ class ScoringCamera(
     }.copy(auto3 = auto5, videoRecovery = auto5, fusion = auto5, verifyPulls = auto5)
     private val useVideo = auto5 && boardNet != null && net != null
     private val recorder = if (debuggable && useVideo) collector?.sequences("auto5") else null
-    private val video = if (useVideo) VideoLoop(fast = true, recorder = recorder) else null
+    private val video = if (useVideo) VideoLoop(fast = true, cacheReference = true, recorder = recorder) else null
     private val recheck = if (useVideo) MissRecheck() else null
     private var reviewFrame: FrameDetections? = null
     @Volatile private var currentReview: MissReview? = null
@@ -525,7 +525,7 @@ class ScoringCamera(
                 videoSample = sample.copy(pose = null, onset = null)
             }
             diagnostics?.reset()
-            arrival?.reset()
+            arrival?.reset(clearDarts = rescan)
             missedLooks = 0
             lastCapture = null
             sharedCorners = null
@@ -545,11 +545,15 @@ class ScoringCamera(
         while (true) tracker.ignoreAt(ignores.poll() ?: break)
         val beforeFrame = tracker.referenceFrame
         val beforeFit = tracker.referenceFit
-        val events = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
+        val detected = tracker.process(colour, now).map { withSection(it, beforeFrame, beforeFit, colour, tracker) }
         if (released || !mlActive) return
-        arrival?.finish(now, sharedCorners != null && !tracker.handInWay && !tracker.cameraMoved &&
-            tracker.state == TrackerState.READY && events.none { it is TrackerEvent.DartsRemoved },
-            tracker.hasPendingDart, events.filterIsInstance<TrackerEvent.DartLanded>().map { it.board })
+        val pulled = detected.any { it is TrackerEvent.DartsRemoved && it.remaining == 0 }
+        if (pulled) arrival?.reset(clearDarts = true)
+        val earlier = arrival?.finish(now, sharedCorners != null && !tracker.handInWay && !tracker.cameraMoved &&
+            tracker.state == TrackerState.READY && detected.none { it is TrackerEvent.DartsRemoved },
+            tracker.hasPendingDart, detected.filterIsInstance<TrackerEvent.DartLanded>().map { it.board })
+        val dart = detected.singleOrNull() as? TrackerEvent.DartLanded
+        val events = if (earlier != null && dart != null) listOf(dart.copy(earlierImpact = earlier)) else detected
         video?.urgent = tracker.checkingRemoval || arrival?.pending == true || tracker.wantsFreshLook || tracker.handInWay || tracker.state != TrackerState.READY
         // Serial in opt-in debug runs so both trackers see every frame selected by the analyzer.
         // Queue before the game events so a board clear closes the same visit for both.

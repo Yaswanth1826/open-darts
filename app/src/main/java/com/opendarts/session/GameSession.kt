@@ -22,6 +22,7 @@ import com.opendarts.game.x01.X01Game
 import com.opendarts.game.x01.X01State
 import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Point
+import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.ml.MissReview
 import com.opendarts.vision.ml.MlTrackerConfig
 import com.opendarts.vision.ml.MlDartTracker
@@ -472,19 +473,67 @@ class GameSession : ViewModel() {
 
     internal enum class CameraDecision { SCORED, REVEALED, REJECTED, BULL_OFF }
 
-    internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?, newImpactAfterClear: Boolean = false): CameraDecision {
+    // Ordering evidence belongs only to two uninterrupted automatic scores.
+    // Editing, undo, NEXT and a restored game invalidate the revision.
+    private var autoRevision = -1
+    private var frontTime = 0L
+    private var followingTime = 0L
+
+    internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?, newImpactAfterClear: Boolean = false,
+                               earlier: TrackerEvent.EarlierImpact? = null): CameraDecision {
         val g = game ?: return CameraDecision.REJECTED
         if (first != null && bindHiddenDart(hit, spot, first) != null) return CameraDecision.REVEALED
         val bull = bullOff != null
         val before = g.turnHits.size
+        val continuous = autoRevision == revision
+        if (continuous && earlier != null && first != null && !bull &&
+            insertRevealedTip(g, hit, spot, first, earlier)) return CameraDecision.SCORED
         recordDart(hit, fromCamera = true, spot = spot, behind = null, byBot = false, firstSeenMillis = first,
             newImpactAfterClear = newImpactAfterClear && first != null && before == 0 && setup.input == InputMode.CAMERA)
+        if (!bull && first != null && g.turnHits.size == before + 1) {
+            if (before == 0) {
+                frontTime = first
+                autoRevision = revision
+            } else if (before == 1 && continuous) {
+                followingTime = first
+                autoRevision = revision
+            }
+        }
         return when {
             bull -> CameraDecision.BULL_OFF
             g.turnHits.size > before -> CameraDecision.SCORED
             else -> CameraDecision.REJECTED
         }
     }
+
+    private fun insertRevealedTip(g: DartGame<*>, hit: DartHit, spot: Point, first: Long,
+                                  earlier: TrackerEvent.EarlierImpact): Boolean {
+        if (setup.input != InputMode.CAMERA || g.isFinished || g.turnOver || g.currentPlayer.isBot ||
+            g.dartsPerTurn != 3 || g.turnHits.size != 2 || trace.spotOf(0) != earlier.front ||
+            trace.spotOf(1) != earlier.following || earlier.atMillis <= frontTime ||
+            followingTime - earlier.atMillis < 350 || first <= followingTime || first - earlier.atMillis > 12000 ||
+            hit != BoardGeometry.hitInPicture(spot) || hit == DartHit.MISS || staleContact(spot)) return false
+
+        // One transaction, with a single save, beep and visit call. Replay the
+        // third throw only if the real second throw left the visit open.
+        val third = g.turnHits[1]
+        if (!g.editDart(1, hit)) return false
+        log.add(GameAction.Edit(1, hit))
+        trace.moved(1, spot)
+        if (!g.turnOver && !g.isFinished) {
+            g.throwDart(third)
+            log.add(GameAction.Throw(third))
+            trace.landed(g.turnHits.size, DartTrace(earlier.following))
+        }
+        cameraReport.landed(g.turnHits, true, System.currentTimeMillis() - first, insertBeforeLast = true)
+        message = "Dart 2 was hidden. Scored ${hit.label}."
+        changed()
+        scored(g, hit)
+        return true
+    }
+
+    private fun staleContact(spot: Point) = System.currentTimeMillis() - lastTurnAt < STALE_MS &&
+        lastTurnSpots.any { hypot(it.x - spot.x, it.y - spot.y) <= STALE_MM }
 
     internal fun resolveReveal(proposal: RevealedDart, asNew: Boolean): Boolean {
         val g = game ?: return false
@@ -532,8 +581,7 @@ class GameSession : ViewModel() {
             return
         }
         if (fromCamera && spot != null && !byBot && !newImpactAfterClear) {
-            val old = lastTurnSpots.firstOrNull { System.currentTimeMillis() - lastTurnAt < STALE_MS && hypot(it.x - spot.x, it.y - spot.y) <= STALE_MM }
-            if (old != null) {
+            if (staleContact(spot)) {
                 // The camera lost a dart that was still in the board while the others came out and now sees it again: it belongs to the player who already threw it.
                 onForget?.invoke(spot)
                 message = "A dart from ${previousName(g)}'s turn is still in the board \u2013 not counted"

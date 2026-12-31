@@ -1,5 +1,7 @@
 # Auto 5 field review and Build 3
 
+For the newer APK and follow-up checks, see [Auto 5 Build 4](auto5_build4.md).
+
 31 December 2026 · Android debug · Personal RGB v2
 
 Install **Open-Darts-Build-3-Personal-v2.apk** over the previous debug app. Check **Settings → Camera scoring → Next camera game** for **Build 3** and **Auto 5 (Personal RGB v2)**. The settings footer should show **0.1.0-debug.3**. The first Personal v2 APK and the earlier v1 trials shared a version number. Only the older v1 trials contained the **Board empty?** button. The [v2 model and settings](personal_v2_trial.md) are unchanged from Build 2.

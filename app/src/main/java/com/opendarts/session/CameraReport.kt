@@ -58,8 +58,12 @@ class CameraReport {
     var comparisonError by mutableStateOf<String?>(null)
         private set
 
-    internal fun landed(hits: List<DartHit>, camera: Boolean, delayMs: Long?) {
-        current.slots.add(Slot(hits.last(), camera, delayMs?.takeIf { it >= 0 }))
+    internal fun landed(hits: List<DartHit>, camera: Boolean, delayMs: Long?, insertBeforeLast: Boolean = false) {
+        val index = if (insertBeforeLast) current.slots.lastIndex else current.slots.size
+        val hit = if (insertBeforeLast) hits[1] else hits.last()
+        current.slots.add(index, Slot(hit, camera, delayMs?.takeIf { it >= 0 }))
+        // A revealed second dart may itself finish the leg or bust the visit.
+        if (insertBeforeLast && current.slots.size > hits.size) current.slots.removeAt(current.slots.lastIndex)
         current.hits = hits
     }
 
