@@ -19,6 +19,31 @@ internal class ImpactLocator {
     var broad = false
         private set
 
+    // A first full-board search only needs a small amount of new structure.
+    // Stop well before the eight connected sites required for a crop.
+    fun hasNewStructure(before: ByteArray, after: ByteArray): Boolean {
+        var count = 0
+        for (y in 18 until 622 step 4) for (x in 18 until 622 step 4) {
+            val i = y * 640 + x
+            val v = after[i].toInt() and 255
+            val original = before[i].toInt() and 255
+            if (abs(original - v) >= 36 && unexplained(before, i, original, v) && ++count >= 4) return true
+        }
+        return false
+    }
+
+    private fun unexplained(before: ByteArray, i: Int, original: Int, v: Int): Boolean {
+        var lo = original
+        var hi = original
+        for (offset in neighbours) {
+            val b = before[i+offset].toInt() and 255
+            lo = minOf(lo, b)
+            hi = maxOf(hi, b)
+            if (v <= hi + 34 && v >= lo - 34) return false
+        }
+        return true
+    }
+
     fun locate(before: ByteArray, after: ByteArray, reflected: Boolean): Point? {
         broad = false
         concentrated = false
@@ -36,15 +61,7 @@ internal class ImpactLocator {
                 broad = true
                 return null
             }
-            var lo = original
-            var hi = original
-            for (offset in neighbours) {
-                val b = before[i+offset].toInt() and 255
-                lo = minOf(lo, b)
-                hi = maxOf(hi, b)
-                if (v <= hi + 34 && v >= lo - 34) break
-            }
-            if (v > hi + 34 || v < lo - 34) {
+            if (unexplained(before, i, original, v)) {
                 grid[y*160+x] = true
                 count++
             }

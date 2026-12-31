@@ -111,8 +111,11 @@ internal class VideoArrival(
         val next = when {
             !ready || newMarks.isNotEmpty() -> null
             motionSearch && !cropFailed && cropNet != null -> locate(now, old, capture, first, mirrored, hints)
-            changed() -> search(now, old, capture, first)
-            else -> null
+            !changed() -> null
+            // A small registration error can move hundreds of bright wire
+            // pixels. Only filter the initial Auto 5 search, never a retry.
+            first == null && cropNet != null && !cropFailed && !locator.hasNewStructure(before, current) -> null
+            else -> search(now, old, capture, first)
         }
         val index = newMarks.singleOrNull()
         val advice = when {

@@ -63,7 +63,7 @@ android {
 // next debug APK a distinct upgrade path and keep release versioning separate.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.forEach { output ->
-        if (!project.hasProperty("versionCode")) output.versionCode.set(2)
+        if (!project.hasProperty("versionCode")) output.versionCode.set(3)
         if (!project.hasProperty("versionName")) {
             output.versionName.set("${android.defaultConfig.versionName}-debug.${output.versionCode.get()}")
         }

@@ -93,6 +93,35 @@ class VideoArrivalTest {
         assertFalse(video.pending)
     }
 
+    @Test fun smallWireShiftDoesNotStartAFullSearchButANewImpactStillDoes() {
+        fun wire(offset: Int, impact: Boolean = false): ColorFrame {
+            val image = if (impact) changed() else ColorFrame(640, 640, blank.rgb.copyOf())
+            for (row in 100..500) {
+                val i = (row * 640 + 200 + offset) * 3
+                image.rgb.fill(-1, i, i + 6 * 3)
+            }
+            return image
+        }
+        var searches = 0
+        var confirmations = 0
+        val hit = ShaftContact.Estimate(point, 10.0, 4.0, 14.0, 1.0, 0.0)
+        val video = VideoArrival({ _, _ -> searches++; hit }, null, { confirmations++; hit })
+        video.read(found(wire(0)), emptyList(), false, 1000)
+        video.finish(1000, true, false, emptyList())
+        video.read(found(wire(2)), emptyList(), false, 1200)
+        assertEquals(0, searches)
+        assertFalse(video.pending)
+        video.finish(1200, true, false, emptyList())
+        val dart = wire(0, impact = true)
+        video.read(found(dart), emptyList(), false, 1400)
+        assertEquals(1, searches)
+        assertTrue(video.pending)
+        video.finish(1400, true, false, emptyList())
+        assertNotNull(video.read(found(dart), emptyList(), false, 1600).temporal)
+        assertEquals(1, searches)
+        assertEquals(1, confirmations)
+    }
+
     @Test fun fullBoardDecoderRequiresSpatiallySeparatedShaftSources() {
         val output = FloatArray(160*160*6)
         val tip = (60*160 + 80)*6
