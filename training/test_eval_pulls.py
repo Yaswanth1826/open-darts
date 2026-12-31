@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 from eval_pulls import run
+from replay_relocation import views
 
 
 class ReplayTest(unittest.TestCase):
@@ -63,6 +65,24 @@ class ReplayTest(unittest.TestCase):
         self.game["obscured"].append(name)
         with self.assertRaises(ValueError):
             self.replay()
+
+    def test_explicit_views_can_include_partial_visits_without_becoming_labels(self):
+        baseline, pair, full, later = [self.root / f"{n}.jpg" for n in range(4)]
+        samples = [pair, full, later]
+        self.assertEqual(list(views(baseline, full, samples=samples)), [(p, None) for p in samples])
+        for invalid in [baseline, self.root / "other" / later.name]:
+            with self.assertRaises(ValueError):
+                list(views(baseline, full, samples=[invalid]))
+        with self.assertRaises(ValueError):
+            list(views(baseline, full, later, samples))
+
+    def test_relocation_range_requires_reviewed_labels(self):
+        baseline, full, after, end = [self.root / f"{n}.jpg" for n in range(4)]
+        for path, reviewed in [(after, False), (end, True)]:
+            path.touch()
+            path.with_suffix(".labels.json").write_text(json.dumps(dict(reviewed=reviewed, darts=[])))
+        with patch("replay_relocation.load_meta", return_value={"note": "sample"}):
+            self.assertEqual(list(views(baseline, full, end)), [(end, 0)])
 
 
 if __name__ == "__main__":

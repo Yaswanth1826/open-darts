@@ -4,7 +4,7 @@
 
 ### Identify the installed build
 
-The tip reveal, auto clear and first Personal v2 debug APKs all reported version 0.1.0, code 1. The first two contain the **Board empty?** button and its confirmation dialog. The Personal v2 APK omits both. Install **Open-Darts-Build-2-Personal-v2.apk** as an update and check for **Build 2** beside **Next camera game** under **Settings → Camera scoring**. The Settings footer shows 0.1.0-debug.2. The camera log now includes the version and build on each tracker startup line. Look at the latest startup when a file contains several sessions.
+The tip reveal, auto clear and first Personal v2 debug APKs all reported version 0.1.0, code 1. The first two contain the **Board empty?** button and its confirmation dialog. The Personal v2 APK omits both. Build 2 added a build number beside **Next camera game** under **Settings → Camera scoring** and in the camera log on each tracker startup line. Look at the latest startup when a file contains several sessions. Use [Build 3 for the next field test](auto5_dec30.md).
 
 ### Camera model
 
