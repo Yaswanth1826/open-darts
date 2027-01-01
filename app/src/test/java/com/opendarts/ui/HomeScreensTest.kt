@@ -28,6 +28,7 @@ import com.opendarts.session.InputMode
 import com.opendarts.session.MatchPlayer
 import com.opendarts.session.MatchRecord
 import com.opendarts.ui.home.OpenDartsApp
+import com.opendarts.ui.home.X01Deep
 import com.opendarts.ui.theme.OpenDartsTheme
 import java.io.File
 import org.junit.Rule
@@ -132,6 +133,24 @@ class HomeScreensTest {
         rule.onNodeWithText("DeepDarts", substring = true).assertDoesNotExist()
         rule.onNodeWithText("dartscribe", substring = true, ignoreCase = true).assertDoesNotExist()
         rule.onNodeWithText("Close").performClick()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun x01BigScoresShowFourBandsAndFlagPartialOlderRecords() {
+        val player = MatchPlayer("Ann", true, darts = 18, points = 501, sixtyPlus = 3, hundredPlus = 1, oneFortyPlus = 1)
+        val recent = MatchRecord(2, GameKind.X01, "501", InputMode.MANUAL, 6, listOf(player))
+        val older = recent.copy(id = 1, players = listOf(player.copy(sixtyPlus = null)))
+        rule.setContent {
+            OpenDartsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    X01Deep(listOf(recent, older), "Ann", premium = true, onUpgrade = {})
+                }
+            }
+        }
+        for (band in listOf("60+", "100+", "140+", "180")) rule.onNodeWithText(band).assertExists()
+        rule.onNodeWithText("The 60+ count excludes older games.").performScrollTo().assertExists()
+        rule.waitForIdle()
+        shot("x01-exclusive-bands")
     }
 
     private fun seedHistory() {

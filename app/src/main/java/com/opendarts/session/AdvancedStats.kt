@@ -71,10 +71,10 @@ fun List<MatchRecord>.toCsv(): String {
         r.players.map { p ->
             listOf(
                 date.format(Date(r.id)), r.kind.title, r.title, if (r.input == InputMode.CAMERA) "camera" else "keypad", p.name, if (p.bot) "bot" else "player",
-                if (p.won) "yes" else "no", p.darts, p.points, "%.2f".format(Locale.US, p.average), p.bestVisit, p.hundredPlus, p.oneFortyPlus, p.oneEighties,
+                if (p.won) "yes" else "no", p.darts, p.points, "%.2f".format(Locale.US, p.average), p.bestVisit, p.sixtyPlus ?: "", p.hundredPlus, p.oneFortyPlus, p.oneEighties,
                 p.checkoutPercent ?: "",
             ).joinToString(",") { cell(it.toString()) }
         }
     }
-    return (listOf("date,game,title,scoring,player,type,won,darts,points,average,best_visit,100plus,140plus,180s,checkout_percent") + rows).joinToString("\n") + "\n"
+    return (listOf("date,game,title,scoring,player,type,won,darts,points,average,best_visit,60plus,100plus,140plus,180s,checkout_percent") + rows).joinToString("\n") + "\n"
 }

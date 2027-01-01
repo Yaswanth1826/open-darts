@@ -65,13 +65,30 @@ class X01Insights(val points: List<X01Point>) {
     fun series(of: (X01Point) -> Double?): List<Double> = points.mapNotNull(of)
 }
 
-/** Totals of the scoring milestones of [who] in X01 games among [records]. */
-data class Milestones(val hundredPlus: Int, val oneFortyPlus: Int, val oneEighties: Int)
+/** Each scored X01 visit belongs to one band. An absent 60-99 count is different from zero. */
+data class Milestones(
+    val sixtyPlus: Int?,
+    val hundredPlus: Int,
+    val oneFortyPlus: Int,
+    val oneEighties: Int,
+    val includesOlderGames: Boolean,
+)
 
-fun List<MatchRecord>.milestones(who: String?): Milestones {
-    val p = filter { it.kind == GameKind.X01 }.flatMap { r -> r.players.filter { !it.bot && (who == null || it.name.trim() == who.trim()) } }
-    return Milestones(p.sumOf { it.hundredPlus }, p.sumOf { it.oneFortyPlus }, p.sumOf { it.oneEighties })
+internal fun List<MatchPlayer>.visitBands(): Milestones {
+    val sixties = mapNotNull { it.sixtyPlus }
+    return Milestones(
+        sixtyPlus = sixties.takeIf { it.isNotEmpty() }?.sum(),
+        hundredPlus = sumOf { it.hundredPlus },
+        oneFortyPlus = sumOf { it.oneFortyPlus },
+        oneEighties = sumOf { it.oneEighties },
+        includesOlderGames = sixties.size < size,
+    )
 }
+
+fun List<MatchRecord>.milestones(who: String?): Milestones =
+    filter { it.kind == GameKind.X01 }
+        .flatMap { r -> r.players.filter { !it.bot && (who == null || it.name.trim() == who.trim()) } }
+        .visitBands()
 
 /** Doubles of [who] (or everyone) over [records], the most tried first. */
 fun List<MatchRecord>.doublesOf(who: String?): List<DoubleFigure> {

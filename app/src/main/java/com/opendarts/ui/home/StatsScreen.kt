@@ -356,12 +356,14 @@ private fun PlayerCard(s: PlayerStats, colourIndex: Int, onManage: () -> Unit) {
             IconButton(onManage) { Icon(Icons.Default.MoreVert, "Manage ${s.name}", tint = Pal.Muted) }
         }
         if (s.x01Games > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Figure("60+", s.sixtyPlus?.toString() ?: "\u2014", Modifier.weight(1f))
             Figure("100+", s.hundredPlus.toString(), Modifier.weight(1f))
             Figure("140+", s.oneFortyPlus.toString(), Modifier.weight(1f))
-            Figure("180s", s.oneEighties.toString(), Modifier.weight(1f))
-            Figure("Checkout", s.checkoutPercent?.let { "$it%" } ?: "-", Modifier.weight(1f))
+            Figure("180", s.oneEighties.toString(), Modifier.weight(1f))
         }
+        if (s.x01Games > 0) OlderVisitNote(s.milestones)
         if (s.x01Games > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Figure("Checkout", s.checkoutPercent?.let { "$it%" } ?: "-", Modifier.weight(1f))
             Figure("Best visit", s.bestVisit.toString(), Modifier.weight(1f))
             Figure("Best checkout", if (s.bestCheckout > 0) s.bestCheckout.toString() else "-", Modifier.weight(1f))
         }
@@ -403,7 +405,9 @@ private fun MatchDetail(record: MatchRecord) {
                 Text(p.name + if (p.won) "  \u2013 winner" else "", fontFamily = Display, fontSize = 16.sp)
                 if (record.kind == GameKind.X01) {
                     Text("Average %.1f \u00B7 ${p.darts} darts \u00B7 best visit ${p.bestVisit}".format(Locale.US, p.average), fontSize = 13.sp)
-                    Text("100+ ${p.hundredPlus} \u00B7 140+ ${p.oneFortyPlus} \u00B7 180s ${p.oneEighties} \u00B7 checkout ${p.checkoutPercent?.let { "$it%" } ?: "-"}${if (p.detail.bestCheckout > 0) " \u00B7 best out ${p.detail.bestCheckout}" else ""}", fontSize = 13.sp)
+                    val sixties = p.sixtyPlus?.toString() ?: "\u2014"
+                    Text("60+ ${sixties} \u00B7 100+ ${p.hundredPlus} \u00B7 140+ ${p.oneFortyPlus} \u00B7 180 ${p.oneEighties}", fontSize = 13.sp)
+                    Text("Checkout ${p.checkoutPercent?.let { "$it%" } ?: "-"}${if (p.detail.bestCheckout > 0) " \u00B7 best out ${p.detail.bestCheckout}" else ""}", fontSize = 13.sp)
                 }
             }
         }

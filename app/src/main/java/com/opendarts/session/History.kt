@@ -24,6 +24,8 @@ data class MatchPlayer(
     val bot: Boolean = false,
     /** Where every dart landed and the finishing and first-nine figures built from them. */
     val detail: ShotDetail = ShotDetail(),
+    /** Visits scoring 60-99. Older matches lack the visit boundaries needed to recover this count. */
+    val sixtyPlus: Int? = null,
 ) {
     /** Three-dart average. */
     val average: Double get() = if (darts == 0) 0.0 else points * 3.0 / darts
@@ -53,7 +55,7 @@ data class MatchRecord(
                 MatchPlayer(
                     name = player.name, won = i in won,
                     darts = s?.totalDarts ?: 0, points = s?.totalPoints ?: 0, bestVisit = s?.highestVisit ?: 0,
-                    hundredPlus = s?.hundredPlus ?: 0, oneFortyPlus = s?.oneFortyPlus ?: 0, oneEighties = s?.oneEighties ?: 0,
+                    sixtyPlus = s?.sixtyPlus, hundredPlus = s?.hundredPlus ?: 0, oneFortyPlus = s?.oneFortyPlus ?: 0, oneEighties = s?.oneEighties ?: 0,
                     finishingDarts = s?.finishingDarts ?: 0, checkoutHits = s?.checkoutHits ?: 0, legs = s?.legs ?: 0, sets = s?.sets ?: 0, bot = player.isBot, detail = details[i],
                 )
             }
@@ -71,13 +73,16 @@ data class PlayerStats(
     val darts: Int,
     val points: Int,
     val bestVisit: Int,
-    val hundredPlus: Int,
-    val oneFortyPlus: Int,
-    val oneEighties: Int,
+    val milestones: Milestones,
     val finishingDarts: Int,
     val checkoutHits: Int,
     val bestCheckout: Int = 0,
 ) {
+    val sixtyPlus: Int? get() = milestones.sixtyPlus
+    val hundredPlus: Int get() = milestones.hundredPlus
+    val oneFortyPlus: Int get() = milestones.oneFortyPlus
+    val oneEighties: Int get() = milestones.oneEighties
+
     /** Three-dart X01 average over all darts, so a long game counts for more than a short one. */
     val average: Double get() = if (darts == 0) 0.0 else points * 3.0 / darts
     val checkoutPercent: Int? get() = if (finishingDarts == 0) null else Math.round(checkoutHits * 100.0 / finishingDarts).toInt().coerceAtMost(100)
@@ -92,7 +97,7 @@ fun List<MatchRecord>.playerStats(): List<PlayerStats> {
         PlayerStats(
             name = name, games = games.size, wins = games.count { it.second.won }, x01Games = x01.size,
             darts = x01.sumOf { it.darts }, points = x01.sumOf { it.points }, bestVisit = x01.maxOfOrNull { it.bestVisit } ?: 0,
-            hundredPlus = x01.sumOf { it.hundredPlus }, oneFortyPlus = x01.sumOf { it.oneFortyPlus }, oneEighties = x01.sumOf { it.oneEighties },
+            milestones = x01.visitBands(),
             finishingDarts = x01.sumOf { it.finishingDarts }, checkoutHits = x01.sumOf { it.checkoutHits },
             bestCheckout = x01.maxOfOrNull { it.detail.bestCheckout } ?: 0,
         )
@@ -148,7 +153,11 @@ object HistoryCodec {
 
     fun encode(r: MatchRecord): String {
         val players = r.players.joinToString(";") { p ->
-            listOf(enc(p.name), p.won, p.darts, p.points, p.bestVisit, p.hundredPlus, p.oneFortyPlus, p.oneEighties, p.finishingDarts, p.checkoutHits, p.legs, p.sets, p.bot, p.detail.shots, p.detail.doubles, p.detail.first9Points, p.detail.first9Darts, p.detail.bestCheckout).joinToString(",")
+            // Keep the original cumulative columns for older clients and append the new exclusive 60-99 count.
+            val atLeast140 = p.oneFortyPlus + p.oneEighties
+            listOf(enc(p.name), p.won, p.darts, p.points, p.bestVisit, p.hundredPlus + atLeast140, atLeast140,
+                p.oneEighties, p.finishingDarts, p.checkoutHits, p.legs, p.sets, p.bot, p.detail.shots,
+                p.detail.doubles, p.detail.first9Points, p.detail.first9Darts, p.detail.bestCheckout, p.sixtyPlus ?: "").joinToString(",")
         }
         return listOf(r.id.toString(), r.kind.name, enc(r.title), r.input.name, r.rounds.toString(), players, r.finished.toString()).joinToString("|")
     }
@@ -157,8 +166,19 @@ object HistoryCodec {
         val f = line.split('|')
         val players = f[5].split(';').filter { it.isNotEmpty() }.map { text ->
             val p = text.split(',')
-            MatchPlayer(dec(p[0]), p[1].toBoolean(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toInt(), p[8].toInt(), p[9].toInt(), p[10].toInt(), p[11].toInt(), p.getOrNull(12).toBoolean(),
-                detail = ShotDetail(p.getOrNull(13).orEmpty(), p.getOrNull(14).orEmpty(), p.getOrNull(15)?.toIntOrNull() ?: 0, p.getOrNull(16)?.toIntOrNull() ?: 0, p.getOrNull(17)?.toIntOrNull() ?: 0))
+            val atLeast100 = p[5].toInt()
+            val atLeast140 = p[6].toInt()
+            val maximums = p[7].toInt()
+            MatchPlayer(
+                dec(p[0]), p[1].toBoolean(), p[2].toInt(), p[3].toInt(), p[4].toInt(),
+                hundredPlus = (atLeast100 - atLeast140).coerceAtLeast(0),
+                oneFortyPlus = (atLeast140 - maximums).coerceAtLeast(0), oneEighties = maximums,
+                finishingDarts = p[8].toInt(), checkoutHits = p[9].toInt(), legs = p[10].toInt(), sets = p[11].toInt(),
+                bot = p.getOrNull(12).toBoolean(),
+                detail = ShotDetail(p.getOrNull(13).orEmpty(), p.getOrNull(14).orEmpty(), p.getOrNull(15)?.toIntOrNull() ?: 0,
+                    p.getOrNull(16)?.toIntOrNull() ?: 0, p.getOrNull(17)?.toIntOrNull() ?: 0),
+                sixtyPlus = p.getOrNull(18)?.toIntOrNull(),
+            )
         }
         MatchRecord(f[0].toLong(), GameKind.valueOf(f[1]), dec(f[2]), InputMode.valueOf(f[3]),         f[4].toInt(), players, f.getOrNull(6) != "false")
     }.getOrNull()

@@ -135,6 +135,45 @@ class HistoryTest {
     }
 
     @Test
+    fun exclusiveVisitBandsSurviveStorageStatsAndCsvExport() {
+        val setup = GameSetup(playerNames = listOf("Ann"), x01 = X01Config(701))
+        val game = setup.buildGame()
+        val t = DartHit.treble(20)
+        val s = DartHit.single(20)
+        for (third in listOf(s, DartHit.double(18), t)) {
+            listOf(t, t, third).forEach { game.throwDart(it) }
+        }
+        repeat(3) { game.throwDart(s) }
+        listOf(t, s, s).forEach { game.throwDart(it) }
+        val record = MatchRecord.of(1, setup, game)
+        val encoded = HistoryCodec.encode(record)
+        val loaded = requireNotNull(HistoryCodec.decode(encoded))
+        assertEquals(record, loaded)
+        val expected = Milestones(1, 1, 2, 1, includesOlderGames = false)
+        val stats = listOf(loaded).playerStats().single()
+        assertEquals(expected, stats.milestones)
+        assertEquals(expected, listOf(loaded).milestones("Ann"))
+        assertEquals(636, stats.points)
+        assertEquals(15, stats.darts)
+        val csv = listOf(loaded).toCsv().lines()
+        assertEquals(listOf("60plus", "100plus", "140plus", "180s"), csv[0].split(',').subList(11, 15))
+        assertEquals(listOf("1", "1", "2", "1"), csv[1].split(',').subList(11, 15))
+    }
+
+    @Test
+    fun legacyCumulativeCountsAreConvertedOnceAndMissingSixtiesStayUnknown() {
+        val old = "1|X01|501|MANUAL|5|Ann,true,15,501,180,4,3,1,1,1,1,1,false,,,340,9,65|true"
+        val loaded = requireNotNull(HistoryCodec.decode(old))
+        assertEquals(Milestones(null, 1, 2, 1, true), listOf(loaded).milestones(null))
+        assertEquals(loaded, HistoryCodec.decode(HistoryCodec.encode(loaded)))
+        assertEquals("", listOf(loaded).toCsv().lines()[1].split(',')[11])
+        val newer = loaded.copy(id = 2, players = listOf(MatchPlayer("Ann", true, sixtyPlus = 2)))
+        val mixed = listOf(newer, loaded)
+        assertEquals(Milestones(2, 1, 2, 1, true), mixed.milestones("Ann"))
+        assertEquals(mixed.milestones("Ann"), mixed.playerStats().single().milestones)
+    }
+
+    @Test
     fun figuresAreAddedUpOverAllGamesAndLongGamesCountForMore() {
         fun record(id: Long, kind: GameKind, vararg p: MatchPlayer) = MatchRecord(id, kind, "x", InputMode.MANUAL, 3, p.toList())
         val records = listOf(

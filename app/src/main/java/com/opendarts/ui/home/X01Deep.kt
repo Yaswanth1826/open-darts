@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opendarts.session.MatchRecord
+import com.opendarts.session.Milestones
 import com.opendarts.session.X01Insights
 import com.opendarts.session.coachTip
 import com.opendarts.session.doublesOf
@@ -56,10 +57,12 @@ fun X01Deep(records: List<MatchRecord>, who: String?, premium: Boolean, onUpgrad
     Tiles(insights)
     SectionLabel("Big scores")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Milestone("60+", marks.sixtyPlus, Modifier.weight(1f))
         Milestone("100+", marks.hundredPlus, Modifier.weight(1f))
         Milestone("140+", marks.oneFortyPlus, Modifier.weight(1f))
         Milestone("180", marks.oneEighties, Modifier.weight(1f))
     }
+    OlderVisitNote(marks)
     if (tip != null) Column(Modifier.fillMaxWidth().panel(18.dp, colour = Pal.Raised, edge = Pal.Line).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("COACH TIP", color = Pal.Lime, fontFamily = Display, fontSize = 11.sp, letterSpacing = 2.sp)
         Text(tip, color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
@@ -127,9 +130,16 @@ private fun Tile(label: String, value: String, series: List<Double>, modifier: M
 }
 
 @Composable
-private fun Milestone(label: String, count: Int, modifier: Modifier) {
+internal fun OlderVisitNote(marks: Milestones) {
+    if (!marks.includesOlderGames) return
+    val note = if (marks.sixtyPlus == null) "Older games have no 60+ count." else "The 60+ count excludes older games."
+    Text(note, color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
+}
+
+@Composable
+private fun Milestone(label: String, count: Int?, modifier: Modifier) {
     Column(modifier.panel(16.dp).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(count.toString(), color = Pal.Text, fontFamily = Display, fontSize = 24.sp)
+        Text(count?.toString() ?: "\u2014", color = Pal.Text, fontFamily = Display, fontSize = 24.sp)
         Text(label, color = Pal.Muted, fontFamily = Body, fontSize = 12.sp)
     }
 }

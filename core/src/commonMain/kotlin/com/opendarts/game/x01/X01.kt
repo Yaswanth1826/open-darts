@@ -38,7 +38,8 @@ data class X01Player(
     val checkoutHits: Int = 0,
     /** Darts thrown when one dart could have finished the leg. */
     val finishingDarts: Int = 0,
-    /** Visits that scored 100 or more, 140 or more, and exactly 180. */
+    /** Exclusive visit bands. A 156 belongs only to 140-179. */
+    val sixtyPlus: Int = 0,
     val hundredPlus: Int = 0,
     val oneFortyPlus: Int = 0,
     val oneEighties: Int = 0,
@@ -120,13 +121,14 @@ class X01Game(players: List<Player>, val config: X01Config = X01Config()) : Dart
 
     override fun onTurnFinished(state: X01State, player: Int, turn: List<DartHit>, round: Int): FinishResult<X01State> {
         val p = state.players[player]
-        val points = p.turnPoints
-        if (points < 100) return FinishResult(state)
-        val counted = p.copy(
-            hundredPlus = p.hundredPlus + 1,
-            oneFortyPlus = p.oneFortyPlus + if (points >= 140) 1 else 0,
-            oneEighties = p.oneEighties + if (points == 180) 1 else 0,
-        )
+        if (turn.isEmpty()) return FinishResult(state)
+        val counted = when (p.turnPoints) {
+            in 60..99 -> p.copy(sixtyPlus = p.sixtyPlus + 1)
+            in 100..139 -> p.copy(hundredPlus = p.hundredPlus + 1)
+            in 140..179 -> p.copy(oneFortyPlus = p.oneFortyPlus + 1)
+            180 -> p.copy(oneEighties = p.oneEighties + 1)
+            else -> return FinishResult(state)
+        }
         return FinishResult(state.copy(players = state.players.toMutableList().also { it[player] = counted }))
     }
 
