@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import com.opendarts.billing.Access
 import com.opendarts.billing.EntitlementProvider
 import com.opendarts.game.bot.DartBot
 import com.opendarts.game.engine.BullOff
@@ -91,11 +92,11 @@ class GameSession : ViewModel() {
     fun attach(saver: GameSaver) {
         this.saver = saver
         if (game != null) return
-        val (saved, savedLog) = saver.load() ?: return
+        val (saved, savedLog, counted) = saver.load() ?: return
         val restored = runCatching { saved.buildGame().also { savedLog.replay(it) } }.getOrNull()
         if (restored == null) { saver.clear(); return }
         setup = saved
-        cameraCounted = saved.input == InputMode.CAMERA
+        cameraCounted = counted
         cancelMissReview()
         game = restored
         // The latest history entry is taken to be this game, finished or not, so it is updated rather than counted twice.
@@ -130,7 +131,7 @@ class GameSession : ViewModel() {
         cancelMissReview()
         revision++
         if (game != null) {
-            saver?.save(setup, log)
+            saveProgress()
             syncHistory(forceHistory)
         }
     }
@@ -249,16 +250,30 @@ class GameSession : ViewModel() {
     /** What the paywall is about when it is not the camera, e.g. "the dart bot". */
     var paywallFeature by mutableStateOf<String?>(null)
 
-    /** The running game already took its free camera game (or the player is subscribed). */
+    // Coverage belongs to the match, even after undo, restart, or a switch to keypad.
     private var cameraCounted = false
-    val hasCameraReport: Boolean get() = cameraCounted
+    val hasCameraReport: Boolean get() = cameraCounted || setup.input == InputMode.CAMERA
 
-    private fun claimCamera(newGame: Boolean): Boolean {
-        if (!newGame && cameraCounted) return true
-        val provider = entitlements ?: return true
-        val access = provider.access()
-        if (!access.canUseCamera) { paywall = true; return false }
-        if (!access.premium) provider.useFreeGame()
+    private fun saveProgress() { saver?.save(SavedGame(setup, log, cameraCounted)) }
+
+    private fun cameraAllowed(access: Access? = entitlements?.access()): Boolean {
+        if (access?.canUseCamera != false) return true
+        paywallFeature = null
+        paywall = true
+        return false
+    }
+
+    /** Called only after the game has accepted a camera throw for scoring or measurement. */
+    private fun claimCamera(): Boolean {
+        if (setup.input != InputMode.CAMERA) return false
+        if (cameraCounted) return true
+        val access = entitlements?.access()
+        if (!cameraAllowed(access)) {
+            switchInput(InputMode.MANUAL)
+            return false
+        }
+        if (access?.premium == false) entitlements?.useFreeGame()
+        cameraCounted = true
         return true
     }
 
@@ -267,16 +282,14 @@ class GameSession : ViewModel() {
         if (s.botLevel > 0 && entitlements?.access()?.premium == false) { paywallFeature = "the dart bot"; paywall = true; return false }
         if (s.kind == GameKind.WEAK_SPOTS && entitlements?.access()?.premium == false) { paywallFeature = "weak-spot drills"; paywall = true; return false }
         paywallFeature = null
-        if (s.input == InputMode.CAMERA && entitlements?.access()?.canUseCamera == false) { paywall = true; return false }
-        return true
+        return s.input != InputMode.CAMERA || cameraAllowed()
     }
 
     /** Starts a game; returns false (and raises [paywall]) when it needs the camera and the player may not use it. */
     fun start(requested: GameSetup): Boolean {
         val newSetup = requested.copy(seed = Random.nextInt())
         if (!preflight(newSetup)) return false
-        if (newSetup.input == InputMode.CAMERA && !claimCamera(newGame = true)) return false
-        cameraCounted = newSetup.input == InputMode.CAMERA
+        cameraCounted = false
         begin(newSetup)
         return true
     }
@@ -331,6 +344,11 @@ class GameSession : ViewModel() {
         val s = bullOff ?: return false
         val player = s.next ?: return false
         if (bullOffWait || player == s.bot || spot == null || !hypot(spot.x, spot.y).isFinite()) return false
+        if (!cameraCounted) {
+            if (!claimCamera()) return false
+            // A bull-off measurement does not go through the normal game log.
+            saveProgress()
+        }
         bullOff = s.thrown(player, Toss(hit, spot.x, spot.y))
         bullOffWait = true
         return true
@@ -442,8 +460,7 @@ class GameSession : ViewModel() {
 
     /** Switches between camera and keypad scoring in the middle of a game; the camera may be refused. */
     fun switchInput(mode: InputMode) {
-        if (mode == InputMode.CAMERA && !claimCamera(newGame = false)) return
-        cameraCounted = cameraCounted || mode == InputMode.CAMERA
+        if (mode == InputMode.CAMERA && !cameraCounted && !cameraAllowed()) return
         bullOff = null
         bullOffWait = false
         setup = setup.copy(input = mode)
@@ -457,6 +474,7 @@ class GameSession : ViewModel() {
         cancelMissReview()
         syncHistory(force = true)
         game = null
+        cameraCounted = false
         pullPending = false
         bullOff = null
         bullOffWait = false
@@ -606,6 +624,7 @@ class GameSession : ViewModel() {
                 return
             }
         }
+        if (fromCamera && !byBot && !claimCamera()) return
         val thrower = g.currentPlayer.name
         val outcome = g.throwDart(hit)
         cameraReport.landed(g.turnHits, fromCamera, firstSeenMillis?.let { System.currentTimeMillis() - it })

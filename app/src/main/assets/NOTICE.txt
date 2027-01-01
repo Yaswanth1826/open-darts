@@ -11,4 +11,4 @@ licensed under the SIL Open Font License 1.1 (https://openfontlicense.org).
 
 LIBRARIES
 
-AndroidX, Jetpack Compose and CameraX (Apache License 2.0), and TensorFlow Lite (Apache License 2.0).
+AndroidX, Jetpack Compose and CameraX (Apache License 2.0), and LiteRT (formerly TensorFlow Lite, Apache License 2.0).

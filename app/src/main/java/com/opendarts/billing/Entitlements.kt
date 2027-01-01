@@ -15,6 +15,6 @@ data class Access(val premium: Boolean, val freeLeft: Int, val signedIn: Boolean
 interface EntitlementProvider {
     fun access(): Access
 
-    /** Called once per game that starts using the camera; does nothing for a subscriber. */
+    /** Spends one trial on the first accepted camera score of a free match. */
     fun useFreeGame()
 }

@@ -5,7 +5,7 @@
   "main": "lib/index.js",
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test lib/",
+    "test": "tsc && node --test \"lib/*.test.js\"",
     "deploy": "npm run build && firebase deploy --only functions,firestore:rules"
   },
   "dependencies": {

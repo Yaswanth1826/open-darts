@@ -26,11 +26,11 @@ Debug and release use one pipeline. BoardNet supplies the pose, Personal RGB v2 
 
 * Keep `boardnet.tflite` in `app/src/main/assets/`.
 * Supply the private `personal_rgb_v2.tflite`, `shaft_auto3.tflite` and `shaft_auto4.tflite` in `app/src/debug/assets/` before building either variant. Keep these out of git.
-* A source-only debug build can run the keypad and tests. Camera scoring stays unavailable without the models. The release task fails if any of the four files are absent. A hosted runner needs separate private provisioning before it can build a camera release.
+* A source-only debug build can run the keypad and tests. Camera scoring stays unavailable without the models. The release task fails if any of the four files are absent. For the manual release workflow, set the repository secrets `CAMERA_MODELS_URL` to a private, short-lived HTTPS link to a ZIP with those three files at its root and `CAMERA_MODELS_SHA256` to the ZIP checksum. The runner verifies the archive before reading the three files. Local builds read the existing files directly.
 
 ## Requirements
 
-- Android Studio with Android SDK 35 installed
+- Android Studio with Android SDK 36 and Build Tools 36.0.0 installed
 - JDK 17 for the Android Gradle build (the app itself targets Android API 26+)
 - Internet access on the first build to download Gradle dependencies
 
@@ -52,7 +52,13 @@ Build a debug APK:
 
 The APK will be at `app/build/outputs/apk/debug/app-debug.apk` after a successful build.
 
+## Release checks
+
+With the private files present, run `./gradlew :app:bundleRelease :app:verifyReleasePageSizes`. The verification task checks the bundle configuration and every 64-bit native library for 16 KB compatibility. See [release testing](training/android_release_checks.md) for signing, Play test purchases and device checks.
+
 ## Camera data and access
+
+A free camera game counts at the first accepted camera score, including a bull-off measurement. Setup, permission requests and keypad scores cost nothing. Switching input, resuming, correcting a score or restarting the match keeps the same trial. A rematch starts a new game.
 
 Scoring runs on the phone. The app uses Firebase and Play Billing for account and camera access features. Training photos are saved locally when collection is enabled. Debug builds default to collecting them. Release builds default to off on a fresh install. Check the camera menu before playing. Impact sequence recording is a separate debug option.
 

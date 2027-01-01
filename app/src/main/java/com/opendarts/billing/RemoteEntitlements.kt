@@ -30,8 +30,8 @@ import java.util.UUID
 
 /**
  * Who the player is and what they may do, decided by the server (backend/functions): Google account, free-game counter and
- * Play subscription. The phone keeps a copy of the last answer so screens answer instantly, and every camera game that
- * starts is reported to the server, so clearing the app's data cannot bring free games back.
+ * Play subscription. The phone caches the last answer and reports the first camera score of each free match.
+ * The server remembers trial usage across reinstalls.
  * Debug builds count as subscribed so testing is never blocked, unless [simulateFreePlan] is on.
  */
 class RemoteEntitlements(context: Context) : EntitlementProvider {
@@ -73,21 +73,42 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         if (isDebugBuild && !simulateFreePlan) return Access(premium = true, freeLeft = FREE_CAMERA_GAMES)
         val user = auth?.currentUser ?: return Access(premium = false, freeLeft = 0, signedIn = false)
         if (prefs.getString(UID, null) != user.uid) return Access(premium = false, freeLeft = 0, known = false)
-        return Access(premium = prefs.getLong(UNTIL, 0) > System.currentTimeMillis(), freeLeft = prefs.getInt(FREE, 0))
+        return Access(premium = prefs.getLong(UNTIL, 0) > System.currentTimeMillis(), freeLeft = prefs.getInt(TrialLedger.FREE, 0))
     }
 
     override fun useFreeGame() {
-        if (access().premium) return
-        prefs.edit().putInt(FREE, (prefs.getInt(FREE, 0) - 1).coerceAtLeast(0)).putInt(PENDING, prefs.getInt(PENDING, 0) + 1).apply()
+        val owner = accountHash() ?: return
+        val access = access()
+        if (access.premium || !access.canUseCamera) return
+        TrialLedger(prefs, owner).spend()
         revision++
-        flush { }
+        refresh()
     }
 
-    /** Asks the server for the current plan (after reporting any games started while offline). Safe to call any time. */
+    private var syncingSession: String? = null
+
+    /** Run only one access request at a time. A game scored during a refresh is drained immediately afterwards. */
     fun refresh() {
         val user = auth?.currentUser ?: return
         claimed {
-            flush { call("getAccess", device()) { store(user.uid, it) } }
+            val session = prefs.getString(SESSION, null) ?: return@claimed
+            if (syncingSession == session) return@claimed
+            syncingSession = session
+            val ledger = TrialLedger(prefs, sha256(user.uid))
+            val trial = ledger.next
+            val previousExpiry = prefs.getLong(UNTIL, 0)
+            val request = if (trial == null) device() else device() + ("trialId" to trial)
+            val operation = if (trial == null) "getAccess" else "startCameraGame"
+            call(operation, request, onFail = { if (syncingSession == session) syncingSession = null }) { answer ->
+                syncingSession = null
+                val free = (answer["freeLeft"] as? Number)?.toInt() ?: return@call
+                val until = (answer["premiumUntil"] as? Number)?.toLong() ?: return@call
+                val editor = prefs.edit().putString(UID, user.uid)
+                // A verified purchase can arrive while a previous access request is still in flight.
+                if (prefs.getLong(UNTIL, 0) == previousExpiry) editor.putLong(UNTIL, until)
+                if (ledger.reconcile(trial, free, editor)) revision++
+                if (ledger.next != null) refresh()
+            }
         }
     }
 
@@ -97,7 +118,7 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
      */
     private fun claimed(onFail: (Exception) -> Unit = {}, then: () -> Unit) {
         if (prefs.getBoolean(CLAIMED, false) && prefs.getString(SESSION, null) != null) return then()
-        val id = prefs.getString(SESSION, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(SESSION, it).apply() }
+        if (prefs.getString(SESSION, null) == null) prefs.edit().putString(SESSION, UUID.randomUUID().toString()).apply()
         call("claimSession", device(), onFail) {
             prefs.edit().putBoolean(CLAIMED, true).apply()
             then()
@@ -114,31 +135,14 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
     }
 
     private fun forgetSession() {
-        prefs.edit().remove(UID).remove(UNTIL).remove(FREE).remove(PENDING).remove(SESSION).remove(CLAIMED).apply()
-    }
-
-    private fun flush(then: () -> Unit) {
-        val user = auth?.currentUser ?: return
-        if (prefs.getInt(PENDING, 0) <= 0) { then(); return }
-        call("startCameraGame", device()) { answer ->
-            prefs.edit().putInt(PENDING, (prefs.getInt(PENDING, 0) - 1).coerceAtLeast(0)).apply()
-            store(user.uid, answer)
-            flush(then)
-        }
-    }
-
-    /** Keeps the server's answer, minus the games already started that it has not heard about yet. */
-    private fun store(uid: String, answer: Map<*, *>) {
-        val premiumUntil = (answer["premiumUntil"] as? Number)?.toLong() ?: 0L
-        val free = ((answer["freeLeft"] as? Number)?.toInt() ?: 0) - prefs.getInt(PENDING, 0)
-        prefs.edit().putString(UID, uid).putLong(UNTIL, premiumUntil).putInt(FREE, free.coerceAtLeast(0)).apply()
-        revision++
+        syncingSession = null
+        prefs.edit().remove(UID).remove(UNTIL).remove(TrialLedger.FREE).remove("pending").remove(SESSION).remove(CLAIMED).apply()
     }
 
     /** Hands a Play purchase token to the server, which checks it with Google and unlocks the camera for this account. */
     fun verifyPurchase(token: String, done: (Boolean) -> Unit = {}) {
         val user = auth?.currentUser ?: return done(false)
-        call("verifyPurchase", device().plus("purchaseToken" to token), onFail = { done(false) }) { answer ->
+        api("verifyPurchase", mapOf("purchaseToken" to token), onFail = { done(false) }) { answer ->
             val ok = answer["ok"] == true
             if (ok) {
                 prefs.edit().putString(UID, user.uid).putLong(UNTIL, (answer["until"] as? Number)?.toLong() ?: 0L).apply()
@@ -198,6 +202,7 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         busy = true; message = null
         call("deleteAccount", device(), onFail = { busy = false; message = "Could not delete the account. Try again when you are online." }) {
             busy = false
+            accountHash()?.let { TrialLedger(prefs, it).clear() }
             signOut(activity)
             message = "Your account was deleted."
         }
@@ -220,10 +225,16 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
     }
 
     private fun call(name: String, data: Map<String, Any>, onFail: (Exception) -> Unit = {}, onOk: (Map<*, *>) -> Unit) {
+        // A callback from a previous sign-in must never replace the new account's balance or sign it out.
+        fun currentSession() = data["sessionId"] == prefs.getString(SESSION, null)
         runCatching {
             FirebaseFunctions.getInstance(REGION).getHttpsCallable(name).call(data)
-                .addOnSuccessListener { onOk(it.getData() as? Map<*, *> ?: emptyMap<Any, Any>()) }
+                .addOnSuccessListener {
+                    if (currentSession()) onOk(it.getData() as? Map<*, *> ?: emptyMap<Any, Any>())
+                    else onFail(IllegalStateException("session-changed"))
+                }
                 .addOnFailureListener { e ->
+                    if (!currentSession()) return@addOnFailureListener onFail(e)
                     val code = (e as? FirebaseFunctionsException)?.code
                     when {
                         code == FirebaseFunctionsException.Code.FAILED_PRECONDITION && e.message == "session-replaced" -> { onFail(e); replacedElsewhere() }
@@ -243,8 +254,6 @@ class RemoteEntitlements(context: Context) : EntitlementProvider {
         const val REGION = "europe-west1"
         const val UID = "uid"
         const val UNTIL = "until"
-        const val FREE = "free"
-        const val PENDING = "pending"
         const val FALLBACK_DEVICE = "device"
         const val SESSION = "session"
         const val CLAIMED = "claimed"

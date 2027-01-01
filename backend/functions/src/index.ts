@@ -66,18 +66,22 @@ export const getAccess = onCall(async (request) => {
   return accessOf(user, (device.data()?.freeUsed as number | undefined) ?? 0, Date.now());
 });
 
-/** Called once as a camera game starts. The free-game counter lives here, so clearing the app's data does not reset it. */
+/** Record the first camera score and its retry id in the same transaction. */
 export const startCameraGame = onCall(async (request) => {
   const uid = uidOf(request);
+  const trialId = request.data?.trialId;
+  if (trialId !== undefined && (typeof trialId !== "string" || !/^[0-9a-f-]{36}$/.test(trialId))) {
+    throw new HttpsError("invalid-argument", "Invalid trial id.");
+  }
   const userRef = db.doc(`users/${uid}`);
   const devRef = deviceRef(request.data?.deviceId);
   return db.runTransaction(async (tx) => {
     const [userSnap, devSnap] = await Promise.all([tx.get(userRef), tx.get(devRef)]);
     const user = { ...emptyUser(), ...(userSnap.data() as Partial<UserState> | undefined) };
     assertSession(user, request);
-    const result = decideStart(user, (devSnap.data()?.freeUsed as number | undefined) ?? 0, Date.now());
-    if (result.allowed && !result.access.premium) {
-      tx.set(userRef, { freeUsed: result.user.freeUsed }, { merge: true });
+    const result = decideStart(user, (devSnap.data()?.freeUsed as number | undefined) ?? 0, Date.now(), trialId);
+    if (result.user.freeUsed !== user.freeUsed) {
+      tx.set(userRef, { freeUsed: result.user.freeUsed, trialIds: result.user.trialIds ?? [] }, { merge: true });
       tx.set(devRef, { freeUsed: result.deviceUsed }, { merge: true });
     }
     return { allowed: result.allowed, ...result.access };
@@ -92,7 +96,11 @@ async function refresh(uid: string, token: string): Promise<{ ok: boolean; reaso
   const verdict = judgeSubscription(sub, productId.value(), sha256(uid), Date.now());
   const userRef = db.doc(`users/${uid}`);
   if (!verdict.ok) {
-    await userRef.set({ premiumUntil: 0 }, { merge: true });
+    // A restore can also return an old token or a purchase from another account.
+    await db.runTransaction(async (tx) => {
+      const current = await tx.get(userRef);
+      if (current.get("purchaseToken") === sha256(token)) tx.update(userRef, { premiumUntil: 0 });
+    });
     return { ok: false, reason: verdict.reason, until: 0 };
   }
   await userRef.set({ premiumUntil: verdict.until, purchaseToken: sha256(token), updatedAt: FieldValue.serverTimestamp() }, { merge: true });

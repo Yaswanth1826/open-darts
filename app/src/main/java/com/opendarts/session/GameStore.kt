@@ -12,24 +12,27 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /** Where an unfinished game is kept between app launches. */
+data class SavedGame(val setup: GameSetup, val log: GameLog, val cameraCounted: Boolean)
+
 interface GameSaver {
-    fun save(setup: GameSetup, log: GameLog)
-    fun load(): Pair<GameSetup, GameLog>?
+    fun save(game: SavedGame)
+    fun load(): SavedGame?
     fun clear()
 }
 
-/** Keeps the game in the app's preferences as two short pieces of text: the setup and the log of what was played. */
 class GameStore(context: Context) : GameSaver {
     private val prefs = context.getSharedPreferences("saved_game", Context.MODE_PRIVATE)
 
-    override fun save(setup: GameSetup, log: GameLog) {
-        prefs.edit().putString("setup", SetupCodec.encode(setup)).putString("log", log.encode()).apply()
+    override fun save(game: SavedGame) {
+        prefs.edit().putString("setup", SetupCodec.encode(game.setup)).putString("log", game.log.encode())
+            .putBoolean("cameraCounted", game.cameraCounted).apply()
     }
 
-    override fun load(): Pair<GameSetup, GameLog>? {
+    override fun load(): SavedGame? {
         val setup = prefs.getString("setup", null)?.let(SetupCodec::decode) ?: return null
         val log = prefs.getString("log", null)?.let(GameLog::decode) ?: return null
-        return setup to log
+        // Older versions spent a trial as soon as the player selected the camera.
+        return SavedGame(setup, log, prefs.getBoolean("cameraCounted", setup.input == InputMode.CAMERA))
     }
 
     override fun clear() {

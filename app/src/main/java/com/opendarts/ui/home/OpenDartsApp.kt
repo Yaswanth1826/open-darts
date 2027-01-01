@@ -5,14 +5,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
@@ -37,11 +41,14 @@ fun OpenDartsApp() {
     val session: GameSession = viewModel()
     val context = LocalContext.current
     val entitlements = remember { RemoteEntitlements(context) }
-    val billing = remember { PlayBilling(context, entitlements) }
+    val billing = remember(entitlements.uid) { PlayBilling(context, entitlements) }
     session.entitlements = entitlements
-    // Refresh the plan whenever the account changes, and look for a subscription bought earlier.
-    LaunchedEffect(entitlements.signedIn) {
-        if (entitlements.signedIn) { entitlements.refresh(); billing.connect() }
+    DisposableEffect(billing) { onDispose { billing.close() } }
+    if (entitlements.signedIn) key(billing) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            entitlements.refresh()
+            billing.connect()
+        }
     }
     val history = remember { HistoryStore(context.applicationContext) }
     session.history = history

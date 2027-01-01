@@ -77,9 +77,9 @@ class HiddenThrowTest {
     }
 
     @Test fun correctedOrderSurvivesSavingAndOneAutomaticHandover() {
-        var saved: Pair<GameSetup, GameLog>? = null
+        var saved: SavedGame? = null
         val saver = object : GameSaver {
-            override fun save(setup: GameSetup, log: GameLog) { saved = setup to GameLog.decode(log.encode())!! }
+            override fun save(game: SavedGame) { saved = game.copy(log = GameLog.decode(game.log.encode())!!) }
             override fun load() = saved
             override fun clear() { saved = null }
         }

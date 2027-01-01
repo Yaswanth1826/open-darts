@@ -18,9 +18,9 @@ import org.junit.Test
 
 class SavedGameTest {
     private class Memory : GameSaver {
-        var saved: Pair<GameSetup, GameLog>? = null
+        var saved: SavedGame? = null
         var cleared = 0
-        override fun save(setup: GameSetup, log: GameLog) { saved = setup to GameLog.decode(log.encode())!! }
+        override fun save(game: SavedGame) { saved = game.copy(log = GameLog.decode(game.log.encode())!!) }
         override fun load() = saved
         override fun clear() { saved = null; cleared++ }
     }
@@ -108,7 +108,7 @@ class SavedGameTest {
 
     @Test
     fun aDamagedSaveIsDroppedInsteadOfCrashing() {
-        val memory = Memory().also { it.saved = setup.copy(playerNames = emptyList()) to GameLog() }
+        val memory = Memory().also { it.saved = SavedGame(setup.copy(playerNames = emptyList()), GameLog(), false) }
         val s = GameSession().also { it.attach(memory) }
         assertFalse(s.isRunning)
         assertNull(memory.saved)

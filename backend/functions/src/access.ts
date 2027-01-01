@@ -5,6 +5,8 @@ export const FREE_CAMERA_GAMES = 3;
 /** What is stored per account (`users/{uid}`). Only the server writes it. */
 export interface UserState {
   freeUsed: number;
+  /** Successful trial charges, bounded by FREE_CAMERA_GAMES. A retried request keeps the same id. */
+  trialIds?: string[];
   /** Subscription end in epoch milliseconds, 0 when there is none. */
   premiumUntil: number;
   /** The one sign-in that may use the account right now; the newest sign-in replaces it. Absent until the first claim. */
@@ -45,13 +47,14 @@ export interface StartResult {
   deviceUsed: number;
 }
 
-/** A camera game is starting: subscribers pass for free, everyone else spends one free game or is refused. */
-export function startCameraGame(user: UserState, deviceUsed: number, now: number): StartResult {
+/** The first camera score of a match. Older clients do not include a trial id. */
+export function startCameraGame(user: UserState, deviceUsed: number, now: number, trialId?: string): StartResult {
   const before = accessOf(user, deviceUsed, now);
-  if (before.premium) return { allowed: true, access: before, user, deviceUsed };
+  if (before.premium || (trialId && user.trialIds?.includes(trialId))) return { allowed: true, access: before, user, deviceUsed };
   if (before.freeLeft <= 0) return { allowed: false, access: before, user, deviceUsed };
   const used = Math.max(user.freeUsed, deviceUsed) + 1;
   const next = { ...user, freeUsed: used };
+  if (trialId) next.trialIds = [...(user.trialIds ?? []), trialId];
   return { allowed: true, access: accessOf(next, used, now), user: next, deviceUsed: used };
 }
 

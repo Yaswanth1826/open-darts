@@ -1,3 +1,9 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.bundle.Config
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -19,12 +25,13 @@ android {
     sourceSets["main"].assets.setSrcDirs(listOf(stagedAssets))
     sourceSets["debug"].assets.setSrcDirs(emptyList<String>())
     namespace = "com.opendarts"
-    compileSdk = 35
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.opendarts"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -83,6 +90,49 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     }
 }
 
+// Play generates APKs from the bundle. Verify both the requested APK alignment
+// and every 64-bit ELF load segment, including native dependencies from AARs.
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val bundle = variant.artifacts.get(SingleArtifact.BUNDLE)
+    tasks.register("verifyReleasePageSizes") {
+        group = "verification"
+        inputs.file(bundle)
+        doLast {
+            ZipFile(bundle.get().asFile).use { zip ->
+                val config = zip.getInputStream(zip.getEntry("BundleConfig.pb")).use { Config.BundleConfig.parseFrom(it) }
+                val libs = config.optimizations.uncompressNativeLibraries
+                check(libs.enabled && libs.alignment == Config.UncompressNativeLibraries.PageAlignment.PAGE_ALIGNMENT_16K) {
+                    "Expected 16 KB APK alignment. Bundle requests ${libs.alignment} (enabled=${libs.enabled})."
+                }
+                val files = zip.entries().asSequence().filter {
+                    it.name.matches(Regex(".+/lib/(arm64-v8a|x86_64)/[^/]+[.]so"))
+                }.toList()
+                check(files.isNotEmpty()) { "Release bundle contains no 64-bit native libraries." }
+                for (file in files) {
+                    val elf = ByteBuffer.wrap(zip.getInputStream(file).use { it.readBytes() }).order(ByteOrder.LITTLE_ENDIAN)
+                    check(elf.getInt(0) == 0x464c457f && elf.get(4).toInt() == 2 && elf.get(5).toInt() == 1) {
+                        "${file.name} is not a little-endian ELF64 library"
+                    }
+                    val table = Math.toIntExact(elf.getLong(32))
+                    val size = elf.getShort(54).toInt()
+                    val count = elf.getShort(56).toInt()
+                    val loads = (0 until count).map { table + it * size }.filter { elf.getInt(it) == 1 }
+                    check(loads.isNotEmpty()) { "No PT_LOAD segments in ${file.name}" }
+                    for (header in loads) {
+                        val alignment = elf.getLong(header + 48)
+                        val offset = elf.getLong(header + 8)
+                        val address = elf.getLong(header + 16)
+                        check(alignment >= 16384 && (address - offset) % 16384 == 0L) {
+                            "${file.name} contains a PT_LOAD segment incompatible with 16 KB pages (alignment=$alignment)"
+                        }
+                    }
+                }
+                logger.lifecycle("Verified 16 KB bundle alignment and ${files.size} native libraries.")
+            }
+        }
+    }
+}
+
 // Earlier camera trials all identified themselves as 0.1.0 (1). Give the
 // next debug APK a distinct upgrade path and keep release versioning separate.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
@@ -117,9 +167,11 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
-    implementation("org.tensorflow:tensorflow-lite-gpu:2.16.1")
-    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.16.1")
+    // Keep the Interpreter and GPU delegate on the same 16 KB compatible LiteRT release.
+    val liteRtVersion = "1.4.2"
+    implementation("com.google.ai.edge.litert:litert:$liteRtVersion")
+    implementation("com.google.ai.edge.litert:litert-gpu:$liteRtVersion")
+    implementation("com.google.ai.edge.litert:litert-gpu-api:$liteRtVersion")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-functions")
@@ -128,7 +180,7 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
-    implementation("com.android.billingclient:billing:7.1.1")
+    implementation("com.android.billingclient:billing:9.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test.ext:junit:1.2.1")

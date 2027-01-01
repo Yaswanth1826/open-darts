@@ -24,6 +24,24 @@ test("each start spends one free game, then is refused", () => {
   assert.equal(refused.user.freeUsed, FREE_CAMERA_GAMES);
 });
 
+test("a lost response can be retried after intervening games without spending another trial", () => {
+  const first = startCameraGame(emptyUser(), 0, NOW, "first");
+  const second = startCameraGame(first.user, first.deviceUsed, NOW, "second");
+  const retry = startCameraGame(second.user, second.deviceUsed, NOW, "first");
+  assert.deepEqual(retry, second);
+  assert.equal(retry.access.freeLeft, FREE_CAMERA_GAMES - 2);
+  assert.deepEqual(retry.user.trialIds, ["first", "second"]);
+});
+
+test("the last paid trial can be retried without modifying the device counter", () => {
+  const last = startCameraGame(emptyUser(), FREE_CAMERA_GAMES - 1, NOW, "last");
+  const retry = startCameraGame(last.user, 0, NOW, "last");
+  assert.equal(retry.allowed, true);
+  assert.equal(retry.access.freeLeft, 0);
+  assert.equal(retry.deviceUsed, 0);
+  assert.equal(startCameraGame(retry.user, 0, NOW, "another").allowed, false);
+});
+
 test("a new account on a used-up device gets no new trial", () => {
   const r = startCameraGame(emptyUser(), FREE_CAMERA_GAMES, NOW);
   assert.equal(r.allowed, false);
