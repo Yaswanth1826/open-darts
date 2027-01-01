@@ -199,6 +199,7 @@ class DartNetLog(context: Context) {
 
     @Synchronized
     fun write(line: String) {
+        if (!com.opendarts.BuildConfig.DEBUG) return
         android.util.Log.i("OpenDartsDartNet", line)
         runCatching { file.appendText("${stamp.format(java.util.Date())} $line\n") }
     }

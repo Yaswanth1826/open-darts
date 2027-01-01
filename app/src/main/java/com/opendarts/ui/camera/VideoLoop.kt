@@ -1,5 +1,6 @@
 package com.opendarts.ui.camera
 
+import com.opendarts.geometry.Point
 import com.opendarts.vision.GrayFrame
 import com.opendarts.vision.ml.BoardFlow
 import com.opendarts.vision.ml.BoardLook
@@ -28,6 +29,16 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
     private val activity = VideoActivity()
     @Volatile private var key: Anchor? = null
     @Volatile var urgent = false
+    // The worker can see a more recent, independently owned half-resolution
+    // image by the time RGB inference finishes. No CameraX buffer crosses threads.
+    private class Tick(val time: Long, val image: GrayFrame)
+    @Volatile private var latest: Tick? = null
+
+    fun settled(sample: Sample, tip: Point): Boolean {
+        val tick = latest ?: return false
+        return tick.time - sample.time in 65..750 && stablePatch(sample.grey, tick.image, tip)
+    }
+
     private var active: Anchor? = null
     private var flow: BoardFlow? = null
     private var lastTick = 0L
@@ -49,6 +60,7 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
         if (sequence > 0 && now - lastTick !in 0..500) tickGapMs = now - lastTick
         lastTick = now
         val grey = camera.halfGray()
+        latest = Tick(now, grey)
         val anchor = key
         if (anchor !== active) {
             active = anchor
@@ -98,4 +110,34 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
         }
         worker.shutdown()
     }
+}
+
+/** A small registration error can move a wire one pixel. Count only differences
+ * outside the entire 3 by 3 neighbourhood of the later view. */
+internal fun stablePatch(first: GrayFrame, later: GrayFrame, tip: Point): Boolean {
+    if (first.width != later.width || first.height != later.height) return false
+    val r = (minOf(first.width, first.height) / 20).coerceIn(8, 36)
+    val x = (tip.x / 2).toInt()
+    val y = (tip.y / 2).toInt()
+    if (x !in 0 until first.width || y !in 0 until first.height) return false
+    var count = 0
+    var changed = 0
+    for (j in maxOf(1, y-r)..minOf(first.height-2, y+r)) {
+        for (i in maxOf(1, x-r)..minOf(first.width-2, x+r)) {
+            count++
+            val v = first[i,j]
+            val difference = v - later[i,j]
+            if (difference in -31..31) continue
+            var moved = true
+            check@ for (dy in -1..1) for (dx in -1..1) {
+                val d = v - later[i+dx,j+dy]
+                if (if (difference > 0) d < 32 else d > -32) {
+                    moved = false
+                    break@check
+                }
+            }
+            if (moved) changed++
+        }
+    }
+    return count > 0 && changed * 32 < count
 }

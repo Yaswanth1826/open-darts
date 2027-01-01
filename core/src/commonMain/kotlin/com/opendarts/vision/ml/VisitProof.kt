@@ -91,10 +91,12 @@ internal class VisitProof {
         }
     }
 
-    fun landed(found: FrameDetections) {
+    fun landed(found: FrameDetections, bullOff: Boolean = false) {
         forgetClearedSpots()
         if (sample(found)) {
-            if (reacquiring && !sameView(emptyPose)) {
+            // The calibrated board is still useful after a small nudge between
+            // bull-off throws. The full empty-image comparison remains mandatory.
+            if (reacquiring && !sameView(emptyPose) && !(bullOff && nearbyView(emptyPose))) {
                 empty = null
                 emptyPose = null
             }
@@ -128,7 +130,7 @@ internal class VisitProof {
 
     fun check(found: FrameDetections, darts: List<Point>): Check = check(found, darts, allowCroppedMiss = true)
 
-    fun check(found: FrameDetections, darts: List<Point>, allowCroppedMiss: Boolean): Check {
+    fun check(found: FrameDetections, darts: List<Point>, allowCroppedMiss: Boolean, bullOff: Boolean = false): Check {
         val full = occupied ?: return Check(null, 0, false)
         if (!sample(found)) return Check(null, 0, false)
         val baseline = empty
@@ -188,6 +190,15 @@ internal class VisitProof {
         }
         // A resumed visit may have no empty image. Require a localized disappearance
         // near every counted contact then, and reject broad changes such as a hand.
+        if (bullOff && baseline == null && darts.size == 1) {
+            // When the camera started with a dart already in view, a dark tip
+            // can disappear inside the wire tolerance of the whole-board check.
+            // Look closer at the tip and require three independent clear views.
+            val p = darts.single()
+            val gone = found.found == 4 && padding < 500 && nearbyView(occupiedPose) &&
+                removed in 12..255 && (changedNear(p) || thinTipGone(p, full)) && noNewObject(p, full)
+            return Check(null, removed, gone, Method.CONTACT)
+        }
         val gone = if (baseline != null) removed >= 9 else
             removed in 12..255 && darts.all { changedNear(it) } && peak(current, full) < 280
         return Check(remaining, removed, gone)
@@ -226,6 +237,49 @@ internal class VisitProof {
         val removed = peak(full, current, 125)
         if (removed < BLOCKED || face.any { !changedNear(it) }) return null
         return Check(residual, removed, true, Method.CROPPED_MISS, RetainedMiss(miss, full))
+    }
+
+    private fun nearbyView(pose: List<Point>?): Boolean {
+        val now = sampledPose ?: return false
+        if (pose == null) return false
+        fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+        val diameter = (distance(pose[0], pose[1]) + distance(pose[2], pose[3])) / 2
+        return diameter > 0 && pose.indices.all { distance(pose[it], now[it]) <= diameter * .03 }
+    }
+
+    private fun thinTipGone(p: Point, full: ByteArray): Boolean {
+        val x = (160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        val y = (160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE).roundToInt()
+        if (x !in 17 until SIDE-17 || y !in 17 until SIDE-17 || clipped(p, full)) return false
+        var near = 0
+        var gone = 0
+        for (dy in -16..16) for (dx in -16..16) {
+            val i = (y + dy) * SIDE + x + dx
+            if (full[i].toInt() == 114 || current[i].toInt() == 114) continue
+            if (outside(full[i].toInt() and 255, current, i, 48)) {
+                gone++
+                if (dx * dx + dy * dy <= 64) near++
+            }
+        }
+        return gone >= 8 && near >= 3
+    }
+
+    // Removing a dart can reveal a contrasting board. New structure away
+    // from the disappearing pixels may be a hand or another dart.
+    private fun noNewObject(p: Point, full: ByteArray): Boolean {
+        // Bound the entire added area, including two separate small objects
+        // which would each pass a local peak test.
+        peak(current, full)
+        if (blocks.sum() >= 280) return false
+        val x = 160 + p.x * SIDE * TwoPassDetector.FLAT_SCALE
+        val y = 160 - p.y * SIDE * TwoPassDetector.FLAT_SCALE
+        for (i in blocks.indices) {
+            if (blocks[i] < BLOCKED / 2) continue
+            val dx = (i % CELLS + .5) * CELL - x
+            val dy = (i / CELLS + .5) * CELL - y
+            if (dx * dx + dy * dy > 80 * 80) return false
+        }
+        return true
     }
 
     private fun sameView(pose: List<Point>?): Boolean {

@@ -172,6 +172,9 @@ class GameSession : ViewModel() {
     /** NEXT can advance before the camera has verified a pull. */
     var onManualHandover: (() -> Unit)? = null
 
+    /** The player explicitly confirmed a clear board during the bull-off. */
+    var onBullOffClear: (() -> Unit)? = null
+
     /** Set by the screen while it is showing: a dart was scored (from the camera or the keypad), and what to say when a visit ends. */
     var onDart: ((DartHit) -> Unit)? = null
     var onVisit: ((String) -> Unit)? = null
@@ -315,13 +318,22 @@ class GameSession : ViewModel() {
         message = "Bull-off: the closest to the bull throws first"
     }
 
-    private fun bullOffDart(hit: DartHit, spot: Point?) {
-        val s = bullOff ?: return
-        val player = s.next ?: return
-        if (player == s.bot) return
-        if (bullOffWait) { message = "Take the dart out of the board before ${game?.players?.getOrNull(player)?.name ?: "the next player"} throws"; return }
-        bullOff = s.thrown(player, Toss(hit, spot?.x, spot?.y))
+    val bullOffPlayer: Int? get() = if (bullOffWait) bullOff?.tosses?.keys?.lastOrNull() else null
+
+    /** The overlay and distance are projections of the same accepted throw. */
+    val bullOffSpot: Point? get() {
+        val player = bullOffPlayer ?: return null
+        val toss = bullOff?.tosses?.get(player) ?: return null
+        return Point(toss.x ?: return null, toss.y ?: return null)
+    }
+
+    private fun bullOffDart(hit: DartHit, spot: Point?): Boolean {
+        val s = bullOff ?: return false
+        val player = s.next ?: return false
+        if (bullOffWait || player == s.bot || spot == null || !hypot(spot.x, spot.y).isFinite()) return false
+        bullOff = s.thrown(player, Toss(hit, spot.x, spot.y))
         bullOffWait = true
+        return true
     }
 
     /** The bot's turn at the bull. */
@@ -335,22 +347,31 @@ class GameSession : ViewModel() {
 
     fun bullOffCloser(player: Int) { bullOff = bullOff?.closer(player) }
 
-    /** Takes back the latest dart; the camera is told to ignore it, so the player takes it out of the board and throws again. */
-    fun bullOffUndo() {
-        val s = bullOff ?: return
-        val back = s.undone()
-        if (s.picked == null) s.tosses.filter { (who, _) -> who !in back.tosses && who != s.bot }.values.forEach { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
-        bullOff = back
-        bullOffWait = false
+    fun bullOffDelete(player: Int) {
+        val state = bullOff ?: return
+        applyBullOffEdit(state.delete(player))
     }
 
-    /** The players say the dart is out of the board (the camera did not notice). */
+    fun bullOffUndo() {
+        val state = bullOff ?: return
+        applyBullOffEdit(state.undone())
+    }
+
+    private fun applyBullOffEdit(edited: BullOffState) {
+        val active = bullOffPlayer
+        if (active != null && active !in edited.tosses) {
+            // Invalidate queued readings and keep matching the deleted dart until it leaves.
+            onManualHandover?.invoke()
+            bullOffWait = false
+        }
+        bullOff = edited
+    }
+
+    /** A confirmed empty board also releases a repeat at exactly the old position. */
     fun bullOffDartOut() {
-        val s = bullOff ?: return
-        if (!bullOffWait) return
-        s.tosses.entries.lastOrNull { it.key != s.bot }?.value?.let { if (it.x != null && it.y != null) onForget?.invoke(Point(it.x!!, it.y!!)) }
-        bullOffWait = false
-        if (s.winner != null) bullOffStart(forget = false)
+        if (bullOff == null || !bullOffWait) return
+        onBullOffClear?.invoke()
+        dartsPulled()
     }
 
     /** Starts the game with the bull-off winner throwing first. [forget] when the darts are still in the board, so the camera does not count them. */
@@ -482,15 +503,15 @@ class GameSession : ViewModel() {
     internal fun acceptAutoTip(hit: DartHit, spot: Point, first: Long?, newImpactAfterClear: Boolean = false,
                                earlier: TrackerEvent.EarlierImpact? = null): CameraDecision {
         val g = game ?: return CameraDecision.REJECTED
+        if (bullOff != null) return if (bullOffDart(hit, spot)) CameraDecision.BULL_OFF else CameraDecision.REJECTED
         if (first != null && bindHiddenDart(hit, spot, first) != null) return CameraDecision.REVEALED
-        val bull = bullOff != null
         val before = g.turnHits.size
         val continuous = autoRevision == revision
-        if (continuous && earlier != null && first != null && !bull &&
+        if (continuous && earlier != null && first != null &&
             insertRevealedTip(g, hit, spot, first, earlier)) return CameraDecision.SCORED
         recordDart(hit, fromCamera = true, spot = spot, behind = null, byBot = false, firstSeenMillis = first,
             newImpactAfterClear = newImpactAfterClear && first != null && before == 0 && setup.input == InputMode.CAMERA)
-        if (!bull && first != null && g.turnHits.size == before + 1) {
+        if (first != null && g.turnHits.size == before + 1) {
             if (before == 0) {
                 frontTime = first
                 autoRevision = revision
@@ -499,11 +520,7 @@ class GameSession : ViewModel() {
                 autoRevision = revision
             }
         }
-        return when {
-            bull -> CameraDecision.BULL_OFF
-            g.turnHits.size > before -> CameraDecision.SCORED
-            else -> CameraDecision.REJECTED
-        }
+        return if (g.turnHits.size > before) CameraDecision.SCORED else CameraDecision.REJECTED
     }
 
     private fun insertRevealedTip(g: DartGame<*>, hit: DartHit, spot: Point, first: Long,
@@ -810,7 +827,12 @@ class GameSession : ViewModel() {
     /** A hand moved the dart the camera saw at [from] to [to] (board mm): it keeps its place in the turn and takes the score of its new spot, unless the player corrected it. */
     fun dartMoved(from: Point, hit: DartHit, to: Point) {
         val g = game ?: return
-        bullOff?.let { bullOff = it.moved(from.x, from.y, Toss(hit, to.x, to.y)); return }
+        bullOff?.let {
+            if (bullOffWait && hypot(to.x, to.y).isFinite() && from.x.isFinite() && from.y.isFinite()) {
+                bullOff = it.moved(from.x, from.y, Toss(hit, to.x, to.y))
+            }
+            return
+        }
         val index = (0 until g.turnHits.size).filter { trace.spotOf(it) != null }.minByOrNull { hypot(trace.spotOf(it)!!.x - from.x, trace.spotOf(it)!!.y - from.y) } ?: return
         val spot = trace.spotOf(index)!!
         if (hypot(spot.x - from.x, spot.y - from.y) > 12.0 || g.turnHits[index] != com.opendarts.geometry.BoardGeometry.hitInPicture(spot)) return

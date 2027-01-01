@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.opendarts.game.engine.BullOff
 import com.opendarts.game.engine.DartGame
 import com.opendarts.game.x01.X01Game
 import com.opendarts.geometry.Point
@@ -66,17 +68,8 @@ import com.opendarts.ui.camera.GuideOverlay
 import com.opendarts.ui.camera.ScoringCamera
 import com.opendarts.ui.camera.ClapTrigger
 import com.opendarts.ui.camera.VoiceTrigger
-import com.opendarts.ui.camera.SectionLog
-import com.opendarts.ui.camera.BoardCalMode
 import com.opendarts.ui.camera.DartNetLog
-import com.opendarts.ui.camera.DartSource
-import com.opendarts.ui.camera.JointNet
-import com.opendarts.ui.camera.TipRefiner
-import com.opendarts.ui.camera.WholeBoard
-import com.opendarts.ui.camera.WholeBoardLog
-import com.opendarts.ui.camera.SectionMode
 import com.opendarts.ui.camera.TfliteBoardNet
-import com.opendarts.ui.camera.TfliteSectionNet
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.DetectionOptions
 import com.opendarts.ui.camera.TrainingCollector
@@ -116,67 +109,44 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
     val detection = remember { DetectionOptions.settings(context) }
-    val boardNetPresent = remember { TfliteBoardNet.present(context) }
     var autoMissFix by remember(game) { mutableStateOf(false) }
     val log = remember { DartNetLog(context) }
     val camera = remember {
-        val detectorMode = detection.mode
-        val accuracyFirst = detection.accuracyFirst
-        val auto = detectorMode == DetectionOptions.DetectorMode.AUTO5 || detectorMode == DetectionOptions.DetectorMode.AUTO
-        val personal = auto || detectorMode == DetectionOptions.DetectorMode.PERSONAL
-        val personalAsset = DetectionOptions.personalAsset(context, detectorMode)
-        var model = if (personal) personalAsset else TfliteDartNet.chosen(context)
-        var primary = TfliteDartNet.loadOrNull(context, model,
-            precise = detectorMode == DetectionOptions.DetectorMode.AUTO5 && detection.preciseGpu, log = log::write)
-        if (personal && primary == null) {
-            model = TfliteDartNet.ASSET
-            primary = TfliteDartNet.loadOrNull(context, model)
-            saved = if (primary != null) "Personal could not load. Using Standard." else "Detector unavailable. Using classic detection."
-        }
-        val compare = detectorMode == DetectionOptions.DetectorMode.COMPARE && model == TfliteDartNet.ASSET
-        val boardNet = if (boardNetPresent) TfliteBoardNet.loadOrNull(context) {
+        val model = TfliteDartNet.ASSET
+        val primary = if (DetectionOptions.modelsPresent(context))
+            TfliteDartNet.loadOrNull(context, precise = detection.preciseGpu, log = log::write) else null
+        val boardNet = if (primary != null) TfliteBoardNet.loadOrNull(context) {
             log.write("BoardNet failed to load: $it")
         } else null
-        val autoSide = auto && model == personalAsset && primary != null && boardNet != null
-        val auto5 = autoSide && detectorMode == DetectionOptions.DetectorMode.AUTO5
-        if (auto && primary != null && model == personalAsset && boardNet == null) {
-            saved = "Board tracking unavailable. Using ${TfliteDartNet.label(model)} without Auto."
+        if (boardNet == null) {
+            session.cameraReport.detectorLabel = "Unavailable"
+            log.write("Camera scoring unavailable, check model assets")
+        } else {
+            session.cameraReport.detectorLabel = TfliteDartNet.LABEL
+            log.write("tracker=standard model=$model autoSide=true compare=false auto5=true requested=AUTO5 gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far} version=${BuildConfig.VERSION_NAME} build=${BuildConfig.VERSION_CODE}")
         }
-        if (DetectionOptions.candidatePresent(context)) {
-            session.cameraReport.detectorLabel = if (primary == null) "Classic" else if (autoSide) detectorMode.label + " (" + TfliteDartNet.label(model) + ")" else TfliteDartNet.label(model)
-        }
-        log.write("tracker=${if (accuracyFirst) "accuracy-first" else "standard"} model=$model autoSide=$autoSide compare=$compare auto5=$auto5 requested=${detectorMode.name} gpu=${detection.gpu} zoom=${detection.zoom} far=${detection.far} version=${BuildConfig.VERSION_NAME} build=${BuildConfig.VERSION_CODE}")
-        val candidate = if (compare && primary != null) TfliteDartNet.loadOrNull(context, personalAsset, log = log::write) else null
         var decisionId = 0L
-        if (compare && candidate == null) session.cameraReport.comparisonFailed("Could not load both detectors")
         ScoringCamera(
             store,
             experimentalTracker = true,
-            accuracyFirst = accuracyFirst,
-            trackerLog = log::write,
+            trackerLog = if (BuildConfig.DEBUG) log::write else null,
             onEvent = delivery@{ event ->
                 when (event) {
                     is TrackerEvent.DartLanded -> {
-                        if (auto5) {
-                            val current = session.game ?: return@delivery
-                            val before = current.turnHits.size
-                            val player = current.currentPlayerIndex
-                            val earlier = event.earlierImpact?.takeIf { editing == null && reviewing == null }
-                            val result = session.acceptAutoTip(event.hit, event.board, event.firstSeenMillis, event.newImpactAfterClear, earlier)
-                            if (earlier != null) log.write("auto5 order shaft=${earlier.atMillis} " +
-                                "reveal=${event.firstSeenMillis} visit=${current.turnHits.joinToString(",")}")
-                            log.write("auto5 game id=${++decisionId} first=${event.firstSeenMillis} at=${System.currentTimeMillis()} " +
-                                "result=$result player=$player before=$before after=${current.turnHits.size} hit=${event.hit} " +
-                                "x=${event.board.x} y=${event.board.y} revision=${session.revision} newImpact=${event.newImpactAfterClear}")
-                            if (result == GameSession.CameraDecision.REJECTED) return@delivery
-                            markers.add(event.board)
-                            if (result != GameSession.CameraDecision.REVEALED)
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            return@delivery
-                        }
-                        markers.add(event.board)
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        session.throwDart(event.hit, fromCamera = true, spot = event.board, firstSeenMillis = event.firstSeenMillis)
+                        val current = session.game ?: return@delivery
+                        val before = current.turnHits.size
+                        val player = session.bullOff?.next ?: current.currentPlayerIndex
+                        val earlier = event.earlierImpact?.takeIf { editing == null && reviewing == null }
+                        val result = session.acceptAutoTip(event.hit, event.board, event.firstSeenMillis, event.newImpactAfterClear, earlier)
+                        if (earlier != null) log.write("auto5 order shaft=${earlier.atMillis} " +
+                            "reveal=${event.firstSeenMillis} visit=${current.turnHits.joinToString(",")}")
+                        log.write("auto5 game id=${++decisionId} first=${event.firstSeenMillis} at=${System.currentTimeMillis()} " +
+                            "result=$result player=$player before=$before after=${current.turnHits.size} hit=${event.hit} " +
+                            "x=${event.board.x} y=${event.board.y} revision=${session.revision} newImpact=${event.newImpactAfterClear}")
+                        if (result == GameSession.CameraDecision.REJECTED) return@delivery
+                        if (result != GameSession.CameraDecision.BULL_OFF) markers.add(event.board)
+                        if (result != GameSession.CameraDecision.REVEALED)
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                     }
                     is TrackerEvent.DartMoved -> {
                         val at = markers.indices.minByOrNull { hypot(markers[it].x - event.from.x, markers[it].y - event.from.y) }
@@ -190,7 +160,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                             val hits = session.game?.turnHits?.size
                             session.cameraDartsRemoved(whileEditing = editing != null || reviewing != null)
                             if (!session.pullPending) session.dartsPulled()
-                            if (auto5) log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=${session.pullPending}")
+                            log.write("auto5 pull callback at=${System.currentTimeMillis()} player=$before hits=$hits next=${session.game?.currentPlayerIndex} deferred=${session.pullPending}")
                         }
                     }
                 }
@@ -198,16 +168,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             onStatus = { status = it },
             capture = DebugCapture(context),
             net = primary,
-            autoSide = autoSide,
-            auto5 = auto5,
-            candidateNet = candidate,
-            onComparison = { pair ->
-                val current = session.game
-                if (pair == null) session.cameraReport.comparisonFailed("Personal detector stopped")
-                else if (current != null && !current.isFinished && !current.currentPlayer.isBot && session.bullOff == null) {
-                    session.cameraReport.compare(pair.standard, pair.candidate)
-                }
-            },
+            autoSide = true,
+            auto5 = true,
             collector = collector,
             debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             modelName = model,
@@ -216,7 +178,8 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             boardNet = boardNet,
         ).also {
             if (session.manualCalibration) it.useManualCalibration()
-            it.resume(session.cameraMemory, adopt = game.turnHits.size)
+            it.bullOff = session.bullOff != null
+            it.resume(session.cameraMemory, adopt = if (session.bullOffWait) 1 else game.turnHits.size)
         }
     }
     var voiceOn by remember { mutableStateOf(false) }
@@ -251,6 +214,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     DisposableEffect(camera) {
+        session.onBullOffClear = camera::confirmBullOffClear
         session.onManualHandover = {
             if (camera.manualHandover()) markers.clear()
         }
@@ -263,6 +227,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             if (session.game != null && session.setup.input == InputMode.CAMERA) session.cameraMemory = camera.memory()
             session.onForget = null
             session.onManualHandover = null
+            session.onBullOffClear = null
             camera.release()
         }
     }
@@ -272,8 +237,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     }
 
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val round = roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
     val bull = session.bullOff
+    val round = if (bull != null) {
+        val player = session.bullOffPlayer
+        val toss = player?.let { bull.tosses[it] }
+        if (player != null && toss != null) "Bull-off \u00B7 ${BullOff.label(toss)} \u00B7 ${game.players[player].name}"
+        else "Bull-off"
+    } else roundLabel(session, game) + (aimHint(game)?.takeIf { it.length <= 24 }?.let { " \u00B7 " + it.replace("  ", " ") }.orEmpty())
+    SideEffect { camera.bullOff = bull != null }
+    val visibleMarkers = if (bull != null) listOfNotNull(session.bullOffSpot) else markers
+    val visibleStatus = if (bull != null) status.copy(darts = visibleMarkers.size) else status
     val canReview = status.auto5 && bull == null && !game.isFinished &&
         !game.currentPlayer.isBot && game.turnHits.isNotEmpty() && editing == null && !pulledWhileEditing
     val offer = status.missReview?.takeIf {
@@ -310,8 +283,13 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     }
     val cameraBox: @Composable (Modifier) -> Unit = { modifier ->
       Box(modifier) {
-        CameraArea(
-            camera, status, markers, aligning, guide, { guide = it }, showBoard, session.message, game.isFinished,
+        if (!camera.useVideo) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Camera models unavailable", color = Pal.Text)
+                Button(onClick = { session.switchInput(InputMode.MANUAL) }) { Text("Use keypad") }
+            }
+        } else CameraArea(
+            camera, visibleStatus, visibleMarkers, aligning, guide, { guide = it }, showBoard, session.message, game.isFinished,
             onAlign = { aligning = true }, onLock = { camera.useGuide(guide); aligning = false }, onCancelAlign = { aligning = false },
             onCalibrate = onCalibrate, onTips = { tips = true },
             zoom = zoom, zoomRange = zoomRange, onZoomRange = { low, high -> zoomRange = low..high }, onZoom = chooseZoom, modifier = Modifier.fillMaxSize(),
@@ -374,6 +352,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         }
     }
     GameMenu(session, game, menu, onClose = { menu = false }, onExit = onExit) { dismiss ->
+        if (!camera.useVideo) return@GameMenu
         if (status.auto5 && game is X01Game) {
             MenuItem((if (autoMissFix) "\u2713 " else "") + "Auto-correct new misses to doubles") {
                 dismiss()
@@ -443,7 +422,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
             },
         )
     }
-    if (tips) SetupTipsDialog { tips = false; CameraGuide.markSeen(context) }
+    if (tips && camera.useVideo) SetupTipsDialog { tips = false; CameraGuide.markSeen(context) }
     LaunchedEffect(editing, pulledWhileEditing, reviewing, reveal) {
         if (reviewing !== reveal) reviewing = null
         if (editing == null && reviewing == null && pulledWhileEditing) {
@@ -525,7 +504,7 @@ private fun CameraArea(
 
 /** Zoom steps the camera can do, for when the board does not fit the view (zoom out) or is small (zoom in); pinching works too. */
 @Composable
-private fun ZoomButtons(zoom: Float, range: ClosedFloatingPointRange<Float>, onZoom: (Float) -> Unit, modifier: Modifier) {
+internal fun ZoomButtons(zoom: Float, range: ClosedFloatingPointRange<Float>, onZoom: (Float) -> Unit, modifier: Modifier) {
     val steps = com.opendarts.ui.camera.CameraZoom.steps(range.start, range.endInclusive)
     if (steps.size < 2) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -535,7 +514,7 @@ private fun ZoomButtons(zoom: Float, range: ClosedFloatingPointRange<Float>, onZ
                 Modifier.size(width = 46.dp, height = 36.dp).clip(RoundedCornerShape(18.dp))
                     .background(if (chosen) Pal.Lime else Color(0xB312161C)).clickable { onZoom(step) },
                 contentAlignment = Alignment.Center,
-            ) { Text(if (step < 1f) "%.1fx".format(step) else "${step.toInt()}x", color = if (chosen) Pal.OnLime else Pal.Text, fontFamily = Display, fontSize = 15.sp) }
+            ) { Text(if (step < 1f) "%.1fx".format(step) else "${step.toInt()}x", color = if (chosen) Pal.OnLime else Color.White, fontFamily = Display, fontSize = 15.sp) }
         }
     }
 }
@@ -563,7 +542,7 @@ private fun StatusPill(status: CameraStatus, message: String, debug: Boolean, mo
         }
         else -> message
     } + if (debug && status.usingAi && status.lookMs > 0) {
-        val mode = if (status.auto5) "Auto 5" else "Auto 2"
+        val mode = "Auto 5"
         val side = when (status.reflected) {
             true -> "$mode mirrored \u00b7 "
             false -> "$mode \u00b7 "

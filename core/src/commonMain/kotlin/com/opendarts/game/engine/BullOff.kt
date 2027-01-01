@@ -83,6 +83,10 @@ data class BullOffState(
 
     fun thrown(player: Int, toss: Toss): BullOffState = if (player != next) this else copy(tosses = tosses + (player to toss))
 
+    /** Reopen just this human's throw, keeping the other distances and the tie-break order. */
+    fun delete(player: Int): BullOffState =
+        if (player == bot || player !in tosses) this else copy(tosses = tosses - player, picked = null)
+
     /** The tied players throw again. */
     fun again(): BullOffState = if (!tied) this else copy(eliminated = ranked(contenders - leaders.toSet()) + eliminated, contenders = leaders, tosses = emptyMap(), round = round + 1)
 
@@ -101,10 +105,10 @@ data class BullOffState(
         }
     }
 
-    /** The camera saw the dart that landed at ([fromX], [fromY]) get nudged to [to]; it replaces that player's toss. */
+    /** Only the last dart can still be on the board, even if a previous throw was closer to [fromX]. */
     fun moved(fromX: Double, fromY: Double, to: Toss): BullOffState {
-        val who = tosses.entries.filter { it.value.x != null }.minByOrNull { hypot(it.value.x!! - fromX, it.value.y!! - fromY) } ?: return this
-        if (hypot(who.value.x!! - fromX, who.value.y!! - fromY) > 12.0) return this
-        return copy(tosses = tosses + (who.key to to))
+        val (player, toss) = tosses.entries.lastOrNull() ?: return this
+        if (player == bot || toss.x == null || toss.y == null || hypot(toss.x - fromX, toss.y - fromY) > 12.0) return this
+        return copy(tosses = tosses + (player to to))
     }
 }

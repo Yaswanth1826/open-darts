@@ -43,6 +43,15 @@ class CameraHealthTests(unittest.TestCase):
         self.assertEqual([e.get("video") for e in events], ["8", "8", None])
         self.assertFalse(decisions(["score-delivered S20 firstSeenToCallbackMs=345"]))
 
+    def test_close_reveal_is_only_a_tracker_decision(self):
+        rows = decisions([
+            "auto5 close shaft at=100",
+            "auto5 close reveal first=1100 at=1500 hit=S7",
+            "auto5 game id=4 first=1100 at=1800 result=REJECTED hit=S7",
+        ])
+        self.assertEqual(["overlap_hint", "overlap_tip", "tip"], [r["event"] for r in rows])
+        self.assertEqual("REJECTED", rows[-1]["result"])
+
     def test_interruption_causes_preserve_the_old_total(self):
         lines = [
             "auto4 interrupted video=1 reacquiring",

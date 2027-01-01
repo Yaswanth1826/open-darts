@@ -123,7 +123,7 @@ internal class Auto3Diagnostics(
 
     private fun estimate(crop: ShaftContact.Crop): ShaftContact.Estimate? {
         val net = model ?: run {
-            val bytes = context.assets.open("shaft_auto3.tflite").use { it.readBytes() }
+            val bytes = context.assets.open(VideoShaftNet.CROP).use { it.readBytes() }
             val weights = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
             weights.put(bytes)
             weights.rewind()

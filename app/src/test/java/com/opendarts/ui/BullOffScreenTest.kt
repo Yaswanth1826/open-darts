@@ -5,8 +5,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.core.view.drawToBitmap
+import com.opendarts.game.model.DartHit
+import com.opendarts.geometry.Point
+import com.opendarts.session.GameSession
+import com.opendarts.session.GameSetup
+import com.opendarts.session.InputMode
+import com.opendarts.ui.setup.BullOffPanel
 import com.opendarts.ui.setup.BullOffScreen
 import com.opendarts.ui.theme.OpenDartsTheme
 import java.io.File
@@ -65,6 +73,47 @@ class BullOffScreenTest {
         rule.onNodeWithText("Bo throws first").assertExists()
         rule.onNodeWithText("Start game").performClick()
         assertEquals(1, winner)
+    }
+
+    @Test fun deleteSelectedDartReopensJustThatPlayerAfterPickingAWinner() {
+        show("Ann", "Bo")
+        tap("Miss")
+        tap("Miss")
+        tap("Bo was closer")
+        rule.onNodeWithContentDescription("Delete Ann's dart").performClick()
+        rule.onNodeWithText("Ann: what did your dart hit?").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Delete Ann's dart").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Delete Bo's dart").assertIsDisplayed()
+        tap("Bull")
+        rule.onNodeWithText("Ann throws first").assertIsDisplayed()
+    }
+
+    @Test fun cameraPanelOnlyShowsAcceptedDistancesAndDeletesTheSelectedDart() {
+        val session = GameSession()
+        session.start(GameSetup(playerNames = listOf("Ann", "Bo"), input = InputMode.CAMERA))
+        session.beginBullOff()
+        rule.setContent { OpenDartsTheme { BullOffPanel(session) } }
+        fun read(x: Double, y: Double) = rule.runOnIdle {
+            session.acceptAutoTip(DartHit.single(9), Point(x, y), 100)
+        }
+        read(-78.89, 46.72)
+        read(-53.39, 28.59)
+        rule.onNodeWithText("92 mm").assertIsDisplayed()
+        rule.onNodeWithText("61 mm").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Delete Bo's dart").assertDoesNotExist()
+        shot("bulloff-camera-wait")
+        tap("The dart is out")
+        read(-53.39, 28.59)
+        rule.onNodeWithText("61 mm").assertIsDisplayed()
+        rule.onNodeWithText("Bo throws first").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Delete Ann's dart").performClick()
+        rule.onNodeWithText("92 mm").assertDoesNotExist()
+        rule.onNodeWithText("61 mm").assertIsDisplayed()
+        tap("The dart is out")
+        read(-78.89, 46.72)
+        rule.onNodeWithContentDescription("Delete Ann's dart").performClick()
+        rule.onNodeWithText("Ann: throw at the bull.").assertIsDisplayed()
+        rule.onNodeWithText("61 mm").assertIsDisplayed()
     }
 
     @Test fun thePlayersCanSayWhoWasCloser() {

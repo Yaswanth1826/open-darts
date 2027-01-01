@@ -591,5 +591,82 @@ class VerifiedPullTest {
         assertEquals(VisitProof.Method.BOARD, next.method)
     }
 
+    @Test fun bullOffKeepsOneContactUntilVerifiedPullThenRestoresNormalVisits() {
+        var seen = emptyList<Point>()
+        val tracker = MlDartTracker({ view, _ ->
+            FrameDetections(corners(), seen.map(::pixel), seen.map { if (it == spots[0]) .85f else .94f }, aligned = view)
+        }, MlTrackerConfig.VERIFIED)
+        tracker.bullOff = true
+        var now = 0L
+        fun run(visible: List<Point>, reported: List<Point> = visible, frames: Int = 6): List<TrackerEvent> {
+            seen = reported
+            val frame = picture(visible)
+            return List(frames) { now += 250; tracker.process(frame, now) }.flatten()
+        }
+        run(emptyList())
+        val first = run(spots.take(2)).filterIsInstance<TrackerEvent.DartLanded>().single()
+        assertTrue(first.board.x < 0)
+        assertTrue(run(spots).isEmpty())
+        assertTrue(run(spots.take(1), emptyList()).isEmpty())
+        assertEquals(1, tracker.darts)
+        assertEquals(0, run(emptyList()).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+        tracker.bullOff = false
+        assertEquals(3, run(spots).filterIsInstance<TrackerEvent.DartLanded>().size)
+    }
+
+    @Test fun bullOffWithoutEmptyReferenceNeedsThreeClearViewsAndRestartsAfterInterruption() {
+        val v = Visit(spots.take(1))
+        v.tracker.bullOff = true
+        val blank = picture(emptyList())
+        repeat(5) { assertTrue(v.look().isEmpty()) }
+        repeat(2) { assertTrue(v.look(blank).isEmpty()) }
+        v.tracker.interruptVideo()
+        repeat(2) { assertTrue(v.look(blank).isEmpty()) }
+        assertEquals(0, v.look(blank).filterIsInstance<TrackerEvent.DartsRemoved>().single().remaining)
+    }
+
+    @Test fun bullOffCanUseThinTipByAWireOnlyWithLocalLossAndNoNewObject() {
+        val proof = VisitProof()
+        val p = Point(0.0, 0.0)
+        fun view(image: ColorFrame, shift: Double = 0.0) =
+            FrameDetections(corners().map { Point(it.x + shift, it.y) }, emptyList(), aligned = image)
+        fun frame(dart: Boolean, extra: Boolean = false): ColorFrame {
+            val f = picture(if (extra) spots.take(1) else emptyList())
+            for (row in 308..332) {
+                val i = (row * 640 + 320) * 3
+                f.rgb.fill(125, i + 12, i + 15) // wire, two samples away from the narrow tip
+                if (dart) f.rgb.fill(125, i, i + 3)
+                if (dart) f.rgb.fill(125, i + 120, i + 174) // flight
+            }
+            return f
+        }
+        val occupied = frame(true)
+        proof.landed(view(occupied), bullOff = true)
+        fun cleared(image: ColorFrame, shift: Double = 0.0, point: Point = p) =
+            proof.check(view(image, shift), listOf(point), allowCroppedMiss = false, bullOff = true).accepted
+        val empty = frame(false)
+        assertFalse(proof.check(view(empty), listOf(p)).accepted)
+        assertTrue(cleared(empty))
+        assertFalse(cleared(occupied))
+        assertFalse(cleared(empty, shift = 50.0))
+        assertFalse(cleared(empty, point = spots[1]))
+        assertFalse(cleared(frame(false, extra = true)))
+        assertFalse(cleared(picture(emptyList(), hand = true)))
+    }
+
+    @Test fun smallNudgeBeforeBullOffDartPreservesCalibratedEmptyView() {
+        val proof = VisitProof()
+        fun view(frame: ColorFrame, shift: Double) =
+            FrameDetections(corners().map { Point(it.x + shift, it.y) }, emptyList(), aligned = frame)
+        val empty = picture(emptyList())
+        for (shift in listOf(9.0, 80.0)) {
+            proof.reset()
+            proof.baseline(view(empty, 0.0))
+            proof.lostView()
+            proof.landed(view(picture(spots.take(1)), shift), bullOff = true)
+            assertEquals(shift == 9.0, proof.snapshot().empty != null)
+        }
+    }
+
     private fun corners() = BoardGeometry.MODEL_CALIBRATION_POINTS.map(::pixel)
 }

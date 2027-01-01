@@ -207,6 +207,8 @@ class MlDartTracker(
     private var lost = 0
     /** Live-test diagnostics: one line per confirmed dart (fresh or cached sightings, delay) and per calibration outage; null = silent. */
     var log: ((String) -> Unit)? = null
+    /** A later camera tick can veto a one-frame score, never create one. Input is a full-frame pixel. */
+    var settledOnVideo: ((Point) -> Boolean)? = null
     var calibrationFailures = 0
         private set
     private var outageSince: Long? = null
@@ -289,6 +291,9 @@ class MlDartTracker(
     var view: BoardView? = null
         private set
     val darts: Int get() = known.count { !it.ignored }
+
+    /** The camera switches to regular visits as soon as the bull-off ends. */
+    var bullOff = false
 
     /** Accuracy-first: has this candidate earned a score? Enough fresh sightings, stopped moving, and clear of every wire (or out of patience: then it is flagged ambiguous). */
     private fun accuracyReady(c: Candidate, doubtfulLooks: Int): Boolean {
@@ -630,7 +635,9 @@ class MlDartTracker(
         }
         val obscured = proof != null && aligned && (handInWay || moving)
         if (obscured) candidates.clear()
-        val canCount = !obscured && independent && (found.fresh || !config.freshWhilePending)
+        val awaitingPull = bullOff && darts > 0
+        if (awaitingPull) candidates.clear()
+        val canCount = !awaitingPull && !obscured && independent && (found.fresh || !config.freshWhilePending)
         // Keep the normal fast path for a visible impact. A newly exposed tip
         // can instead prove itself alongside the original on three fresh looks.
         val reveal = if (visiblePair != null && steady && aligned && !moving && found.fresh &&
@@ -767,9 +774,12 @@ class MlDartTracker(
                 // A fleeting tip as the hand withdraws must survive a second look.
                 val defer = repeatImpact || nearFrameEdge || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
                     (dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact))
-                if (!defer && (fast || (!holding && recover(dart)) ||
-                    (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart))))
-                    confirmed += dart else next += dart
+                val immediate = !defer && (fast || (!holding && recover(dart)) ||
+                    (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)))
+                if (immediate && proof != null && settledOnVideo?.invoke(pixel) == false) {
+                    log?.invoke("auto5 waiting for settled tip at=$nowMillis hit=${BoardGeometry.hitInPicture(board)}")
+                    next += dart
+                } else if (immediate) confirmed += dart else next += dart
             }
         }
         // A hand, a repeated frame or a queued zoom supplies no evidence either way.
@@ -786,18 +796,34 @@ class MlDartTracker(
             }
         }
         candidates = next
-        // Auto 4 may recover one independently verified impact only on an
-        // otherwise quiet, fully accounted-for board. Personal always wins.
+        // A shaft-only recovery needs isolation. A close reveal must instead
+        // match exactly one uncorrected anchor and one strong current reading.
+        fun temporalStrength(arrival: TemporalArrival): Float? {
+            val p = arrival.board
+            val front = arrival.revealedBehind ?: return 0f.takeIf { known.none { dist(it.board, p) <= 20.0 } }
+            if (proof == null || found.found != 4 || found.heldDarts.isNotEmpty() ||
+                known.size != seenNow.size || taken.size != known.size || known.any { it.ignored }) return null
+            val anchor = known.singleOrNull { dist(it.board, p) <= config.sameDartMm } ?: return null
+            if (anchor.board != front || anchor.personal != null || dist(front, p) < 3.5) return null
+            return seenNow.singleOrNull { it.score in .75f..1f && dist(it.first, p) < .25 }?.score
+        }
         val temporal = found.temporal
-        if (config.videoRecovery && !config.accuracyFirst && temporal != null && aligned && found.fresh &&
+        if (!awaitingPull && config.videoRecovery && !config.accuracyFirst && temporal != null && aligned && found.fresh &&
             steady && !moving && !holding && adoptNext == 0 && candidates.isEmpty() && confirmed.isEmpty() &&
             unmatched.isEmpty() && unseen.isEmpty() && darts < config.maxDartsOnBoard &&
-            nowMillis - temporal.firstSeen in 100..1200 &&
-            known.none { dist(it.board, temporal.board) <= 20.0 }) {
+            nowMillis - temporal.firstSeen in 100..1200) {
             val p = temporal.board
-            val clearance = if (config.fusion && temporal.crossChecked) 1.0 else 2.0
-            if (hypot(p.x, p.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS && BoardGeometry.wireMarginMm(p) >= clearance) {
-                val recovered = Candidate(p, fit.apply(p), looks, seen = 2, best = 0f, bornMs = temporal.firstSeen)
+            val strength = temporalStrength(temporal)
+            val clearance = when {
+                temporal.revealedBehind != null -> maxOf(1.0, cornerUncertaintyMm)
+                config.fusion && temporal.crossChecked -> 1.0
+                else -> 2.0
+            }
+            if (strength != null && hypot(p.x, p.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
+                BoardGeometry.wireMarginMm(p) >= clearance) {
+                if (temporal.revealedBehind != null)
+                    log?.invoke("auto5 close reveal first=${temporal.firstSeen} at=$nowMillis hit=${BoardGeometry.hitInPicture(p)}")
+                val recovered = Candidate(p, fit.apply(p), looks, seen = 2, best = strength, bornMs = temporal.firstSeen)
                 recovered.freshSightings = 2
                 confirmed += recovered
                 log?.invoke("auto4 recovered ${BoardGeometry.hitInPicture(p)} first=${temporal.firstSeen} at=$nowMillis")
@@ -831,10 +857,12 @@ class MlDartTracker(
                     visibleBlankAt = -1L
                 }
             }
-            if (blank && known.isEmpty() && calmLooks >= 2 && adoptNext == 0) proof.baseline(found)
-            if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found)
+            if (blank && known.isEmpty() && adoptNext == 0 &&
+                (calmLooks >= 2 || bullOff && found.found == 4 && lastHandLook < 0)) proof.baseline(found)
+            if (stable && !proof.hasOccupied && taken.any { !it.ignored }) proof.landed(found, bullOff)
             val check = if (blank && missing) proof.check(
                 found, contacts.map { it.board },
+                bullOff = bullOff && known.size == 1,
                 allowCroppedMiss = counted.size == 3 && known.size == 3 && adoptNext == 0 && croppedMiss == null,
             ) else null
             // Neither elapsed time nor repeated misses can clear the visit.
@@ -935,7 +963,10 @@ class MlDartTracker(
             finishClearCheck()
             removed = 0
         }
+        // Two confirmed candidates in the same frame are still just one bull-off throw.
+        if (bullOff) arrived.sortByDescending { it.best }
         for (candidate in arrived) {
+            if (bullOff && darts > 0) break
             history?.forget(candidate.board)
             if (darts >= config.maxDartsOnBoard) {
                 if (proof != null) continue
@@ -967,7 +998,7 @@ class MlDartTracker(
                 candidate.pixel = fit.apply(correction)
             }
             stopRetrying()
-            if (aligned && found.fresh) proof?.landed(found)
+            if (aligned && found.fresh) proof?.landed(found, bullOff)
             known += Known(candidate.board, candidate.pixel, looks, personal = original.takeIf { correction != null })
             if (adoptNext > 0) { adoptNext--; continue }
             val hit = BoardGeometry.hitInPicture(candidate.board)

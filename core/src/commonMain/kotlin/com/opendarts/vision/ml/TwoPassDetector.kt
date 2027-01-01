@@ -11,7 +11,11 @@ data class ContactAdvice(val personal: Point, val contact: Point, val review: Bo
                          val remote: Boolean = false)
 
 /** Independent shaft evidence from two fresh, registered video frames. */
-data class TemporalArrival(val board: Point, val firstSeen: Long, val crossChecked: Boolean = false)
+data class TemporalArrival(
+    val board: Point, val firstSeen: Long, val crossChecked: Boolean = false,
+    /** A Personal tip matched to this earlier dart after independently observing a second shaft. */
+    val revealedBehind: Point? = null,
+)
 
 /**
  * Where the network found the four calibration points (in frame pixels; null where one is missing) and the darts.
@@ -181,6 +185,28 @@ class TwoPassDetector(
             }
         } else detectNow(frame, hint)
         return result.also { cached = it; spent.detectMs = start.elapsedNow().inWholeMilliseconds }
+    }
+
+    private var reversed: ByteArray? = null
+
+    /** A second orientation of the same flat RGB image, only for isolated
+     * contacts where the flight can cover the point. Never feed these marks
+     * into ordinary dart discovery, calibration or the primary cache. */
+    fun reversedTips(view: ColorFrame, mirrored: Boolean): List<Point> {
+        val size = net.inputSize
+        require(view.width == size && view.height == size)
+        val source = view.rgb
+        val out = reversed ?: ByteArray(size*size*3).also { reversed = it }
+        // Flip vertically so the trained camera side stays the same.
+        val stride = size*3
+        for (row in 0 until size) {
+            source.copyInto(out, (size-1-row)*stride, row*stride, (row+1)*stride)
+        }
+        return runNet(ColorFrame(size, size, out)).mapNotNull { mark ->
+            if (mark.cls != DartClass.DART || mark.score !in .6f..1f) null
+            else Point((if (mirrored) .5 - mark.x else mark.x - .5) / FLAT_SCALE,
+                (mark.y - .5) / FLAT_SCALE)
+        }
     }
 
     private fun oppositeSide(corners: List<Point>): Boolean {

@@ -13,17 +13,12 @@ import org.tensorflow.lite.gpu.GpuDelegateFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/**
- * The trained dart detector, run with TensorFlow Lite. The model file is `assets/dartnet.tflite`
- * (see the `training` folder); without it the app falls back to the classic detection.
- * The standard and personal exports both accept and return float tensors. Their output layouts may differ.
- */
+/** Personal RGB v2. Verify GPU output against the same model on CPU before switching. */
 class TfliteDartNet private constructor(
     private val model: ByteBuffer,
     private val wantGpu: Boolean,
     private val threads: Int,
     private val precise: Boolean,
-    private val checkRgb: Boolean,
     private val log: ((String) -> Unit)?,
 ) : DartNet, AutoCloseable {
     private var interpreter = Interpreter(model, Interpreter.Options().setNumThreads(threads))
@@ -101,34 +96,28 @@ class TfliteDartNet private constructor(
                 log?.invoke("GPU unavailable, using $backend")
                 return false
             }
-            if (checkRgb) {
-                // Both interpreters see the identical normalized RGB bytes. Retain
-                // the CPU result until the delegate passes, even if it throws.
-                infer(interpreter)
-                reference = result.copyOf()
-            }
+            // Keep the CPU result until the delegate passes, even if it throws.
+            infer(interpreter)
+            reference = result.copyOf()
             val delegate = if (precise) GpuDelegate(GpuDelegateFactory.Options().setPrecisionLossAllowed(false))
                 else GpuDelegate()
             pending = delegate
             val accelerated = Interpreter(model, Interpreter.Options().addDelegate(delegate))
             trial = accelerated
             infer(accelerated)
-            if (reference != null) {
-                val check = PersonalParity.compare(reference, result)
-                log?.invoke("Personal RGB parity precise=$precise meanXY=${check.meanXY} maxScoreDelta=${check.maxScoreDelta} accepted=${check.accepted}")
-                if (!check.accepted) {
-                    rejected = true
-                    reference.copyInto(result)
-                    return true
-                }
+            val check = PersonalParity.compare(reference, result)
+            log?.invoke("Personal RGB parity precise=$precise meanXY=${check.meanXY} maxScoreDelta=${check.maxScoreDelta} accepted=${check.accepted}")
+            if (!check.accepted) {
+                rejected = true
+                reference.copyInto(result)
+                return true
             }
             interpreter.close()
             interpreter = accelerated
             gpu = delegate
             trial = null
             pending = null
-            // Reuse the checked frame. Preserve the existing warm-up for other models.
-            return checkRgb
+            return true
         } catch (e: Throwable) {
             log?.invoke("GPU startup failed (${e.javaClass.simpleName}), using CPU")
             reference?.copyInto(result)
@@ -156,52 +145,18 @@ class TfliteDartNet private constructor(
     }
 
     companion object {
-        const val ASSET = "dartnet.tflite"
-        const val CANDIDATE = "dartnet_personal.tflite"
-        const val RGB_CANDIDATE = "personal_rgb_v2.tflite"
-        const val LEGACY_RGB = "personal_rgb.tflite"
+        const val ASSET = "personal_rgb_v2.tflite"
+        const val LABEL = "Auto 5 (Personal RGB v2)"
         private val LUT = FloatArray(256) { it / 255f }
-
-        private const val PREFS = "opendarts_detector"
-        private const val CHOSEN = "asset"
-        /** Evaluation builds can carry several detectors side by side; this is the order they are offered in. */
-        private val KNOWN = listOf("dartnet_yolox_tiny.tflite", "dartnet_yolox_nano.tflite")
-
-        /** The personal export is available only through the debug detector selector. */
-        fun available(context: Context): List<String> {
-            val found = runCatching { context.assets.list("").orEmpty().filter { it.startsWith("dartnet") && it.endsWith(".tflite") } }.getOrDefault(emptyList())
-            return found.filterNot { it == CANDIDATE }.sortedBy { KNOWN.indexOf(it).let { i -> if (i < 0) KNOWN.size else i } }
-        }
-
-        fun label(asset: String): String = when (asset) {
-            "dartnet_yolox_tiny.tflite" -> "YOLOX-Tiny"
-            "dartnet_yolox_nano.tflite" -> "YOLOX-Nano"
-            ASSET -> "Standard"
-            CANDIDATE -> "Personal"
-            LEGACY_RGB -> "Personal RGB v1"
-            RGB_CANDIDATE -> "Personal RGB v2"
-            else -> asset.removePrefix("dartnet").removePrefix("_").removeSuffix(".tflite").replace('_', ' ').ifBlank { "Default" }
-        }
-
-        /** The detector to use: the player's pick if it is still shipped, else [ASSET], else the first one available. */
-        fun chosen(context: Context): String {
-            val all = available(context)
-            val picked = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CHOSEN, null)
-            return picked?.takeIf { it in all } ?: ASSET.takeIf { it in all } ?: all.firstOrNull() ?: ASSET
-        }
-
-        fun choose(context: Context, asset: String) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(CHOSEN, asset).apply()
-        }
 
         /** The loaded model, or null when the model file is not in the app or cannot be loaded. */
         fun loadOrNull(
-            context: Context, asset: String = ASSET, precise: Boolean = false, log: ((String) -> Unit)? = null,
+            context: Context, precise: Boolean = false, log: ((String) -> Unit)? = null,
         ): TfliteDartNet? = runCatching {
-            val bytes = context.assets.open(asset).use { it.readBytes() }
+            val bytes = context.assets.open(ASSET).use { it.readBytes() }
             val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
             TfliteDartNet(model, DetectionOptions.gpu(context), DetectionOptions.threads(context),
-                precise, asset == RGB_CANDIDATE || asset == LEGACY_RGB, log)
-        }.getOrNull()
+                precise, log)
+        }.onFailure { log?.invoke("Personal RGB v2 failed to load: ${it.javaClass.simpleName}") }.getOrNull()
     }
 }

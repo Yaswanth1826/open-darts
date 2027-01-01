@@ -70,6 +70,8 @@ def decisions(lines):
                                  ("auto5 pull retry ", "pull_retry"), ("auto5 clear help ", "clear_help"),
                                  ("manual board clear ", "manual_clear"),
                                  ("auto5 manual next ", "manual_next"),
+                                 ("auto5 close shaft ", "overlap_hint"),
+                                 ("auto5 close reveal ", "overlap_tip"),
                                  ("auto5 reveal first=", "reveal_edit")):
                 if prefix in line:
                     fields = dict(re.findall(r"(\w+)=([^\s]+)", line[line.index(prefix):]))
@@ -106,6 +108,7 @@ def audit(folder, timeline=None):
     events = decisions(lines)
     print("handover events", dict(Counter(e["event"] for e in events if e["event"] in
                                          {"pull", "pull_retry", "clear_help", "manual_clear", "manual_next"})))
+    print("close overlaps", dict(Counter(e["event"] for e in events if e["event"].startswith("overlap_"))))
     tips = [e for e in events if e["event"] == "tip"]
     if tips:
         print("game decisions", dict(Counter(e.get("result") for e in tips)))

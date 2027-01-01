@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import com.opendarts.ui.game.ZoomButtons
+import com.opendarts.ui.theme.ThemeMode
+import com.opendarts.ui.theme.ThemeSetting
 import com.opendarts.ui.camera.DetectionOptions
-import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.home.CameraScoringSettings
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,9 +43,39 @@ import org.robolectric.annotation.GraphicsMode
 class HomeScreensTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun shot(name: String) {
+    @Test fun lightModeZoomLabelsStayBrightOnTheCameraOverlay() {
+        val prior = ThemeSetting.current.value
+        try {
+            ThemeSetting.current.value = ThemeMode.LIGHT
+            var selected = 1f
+            rule.setContent {
+                OpenDartsTheme { ZoomButtons(1f, 1f..2f, { selected = it }, Modifier) }
+            }
+            rule.waitForIdle()
+            // Use the rendered window directly. Robolectric can time out
+            // waiting for an extra frame in Compose's captureToImage().
+            val pixels = shot("zoom-light").asImageBitmap().toPixelMap()
+            for (step in listOf("1x", "2x")) {
+                val bounds = rule.onNodeWithText(step).fetchSemanticsNode().boundsInWindow
+                val bright = (bounds.top.toInt() until bounds.bottom.toInt()).sumOf { y ->
+                    (bounds.left.toInt() until bounds.right.toInt()).count { x ->
+                        val color = pixels[x, y]
+                        color.red > .85f && color.green > .85f && color.blue > .85f
+                    }
+                }
+                org.junit.Assert.assertTrue("Expected bright text for $step", bright > 5)
+            }
+            rule.onNodeWithText("2x").performClick()
+            rule.runOnIdle { org.junit.Assert.assertEquals(2f, selected) }
+        } finally {
+            ThemeSetting.current.value = prior
+        }
+    }
+
+    private fun shot(name: String): android.graphics.Bitmap {
         val bitmap = rule.activity.window.decorView.drawToBitmap()
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
     }
 
 
@@ -52,7 +86,7 @@ class HomeScreensTest {
         val prefs = app.getSharedPreferences("detection_options", 0)
         try {
             app.applicationInfo.flags = original or android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
-            val auto = DetectionOptions.candidatePresent(app) && TfliteBoardNet.present(app)
+            val auto = DetectionOptions.modelsPresent(app)
             prefs.edit().clear().putString("detector_mode", "AUTO7").putBoolean("zoom", true)
                 .putBoolean("accuracy_first_tracker", true).apply()
             rule.setContent {
@@ -67,29 +101,37 @@ class HomeScreensTest {
                 rule.onNodeWithText(name).assertDoesNotExist()
             }
             if (auto) {
-                rule.onNodeWithText("Accuracy-first turns off shaft scoring", substring = true).assertExists()
+                rule.onNodeWithText("Auto 5 (Personal RGB v2)").assertExists()
                 rule.onNodeWithText("Use recommended settings").performScrollTo().performClick()
                 rule.onNodeWithText("Recommended settings active").assertExists()
                 org.junit.Assert.assertTrue(DetectionOptions.settings(app).recommended)
                 shot("camera-recommended")
-                rule.onNodeWithText("Auto 2").performClick()
-                org.junit.Assert.assertEquals(DetectionOptions.DetectorMode.AUTO, DetectionOptions.settings(app).mode)
-                rule.onNodeWithText("Auto 5").performClick()
+                rule.onNodeWithText("Advanced camera settings").performScrollTo().performClick()
+                rule.onNodeWithText("Close-pair zoom").assertExists()
+                for (name in listOf("Auto 2", "Standard", "Compare", "Detector tests", "Accuracy-first tracker")) {
+                    rule.onNodeWithText(name).assertDoesNotExist()
+                }
             } else {
-                rule.onNodeWithText("Auto 5").assertDoesNotExist()
-            }
-            rule.onNodeWithText("Advanced camera settings").performScrollTo().performClick()
-            rule.onNodeWithText("Close-pair zoom").assertExists()
-            if (auto) {
-                rule.onNodeWithText("Compare").performScrollTo().performClick()
-                org.junit.Assert.assertEquals(DetectionOptions.DetectorMode.COMPARE, DetectionOptions.settings(app).mode)
-                rule.onNodeWithText("Use recommended settings").performScrollTo().performClick()
-                org.junit.Assert.assertTrue(DetectionOptions.settings(app).recommended)
+                rule.onNodeWithText("Camera models missing").assertExists()
+                rule.onNodeWithText("Advanced camera settings").assertDoesNotExist()
             }
         } finally {
             app.applicationInfo.flags = original
             prefs.edit().clear().apply()
         }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
+    fun openSourceNoticesShowBundledSoftwareAndFont() {
+        rule.setContent { OpenDartsTheme { OpenDartsApp() } }
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Open-source notices").performScrollTo().performClick()
+        for (included in listOf("YOLOX", "Space Grotesk", "TensorFlow Lite")) {
+            rule.onNodeWithText(included, substring = true).assertExists()
+        }
+        rule.onNodeWithText("DeepDarts", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("dartscribe", substring = true, ignoreCase = true).assertDoesNotExist()
+        rule.onNodeWithText("Close").performClick()
     }
 
     private fun seedHistory() {

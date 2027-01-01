@@ -69,6 +69,42 @@ class ScoringCameraRescanTest {
     }
 
     @Test
+    fun confirmedBullOffClearDropsQueuedDotsAndAcceptsTheSameTargetAgain() {
+        val events = mutableListOf<TrackerEvent>()
+        val main = shadowOf(Looper.getMainLooper())
+        val board = Board().apply { second = true }
+        val camera = ScoringCamera(
+            CalibrationStore(RuntimeEnvironment.getApplication()), events::add, {},
+            net = board, experimentalTracker = true, zoomPass = false, farPass = false,
+        )
+        camera.bullOff = true
+        fun frame() {
+            camera.onFrame(CameraFrame({ error("AI only") }, { ColorFrame(128, 128, ByteArray(128 * 128 * 3)) }))
+        }
+        try {
+            frame()
+            Thread.sleep(225)
+            frame()
+            camera.confirmBullOffClear()
+            main.idle()
+            assertEquals(0, events.size)
+            assertEquals(0, camera.memory()?.darts.orEmpty().size)
+            repeat(2) {
+                Thread.sleep(225)
+                frame()
+                Thread.sleep(225)
+                frame()
+                main.idle()
+                assertEquals(it + 1, events.filterIsInstance<TrackerEvent.DartLanded>().size)
+                assertEquals(1, camera.memory()!!.darts.size)
+                camera.confirmBullOffClear()
+            }
+        } finally {
+            camera.release()
+        }
+    }
+
+    @Test
     fun rescanRechecksUnchangedImageAndKeepsBothTrackersInTheSameVisit() {
         val primary = Board()
         val shadow = Board()

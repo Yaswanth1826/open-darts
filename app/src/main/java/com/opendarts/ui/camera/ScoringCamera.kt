@@ -113,7 +113,7 @@ class ScoringCamera(
         experimentalTracker -> MlTrackerConfig.EXPERIMENTAL
         else -> MlTrackerConfig.LEGACY
     }.copy(auto3 = auto5, videoRecovery = auto5, fusion = auto5, verifyPulls = auto5)
-    private val useVideo = auto5 && boardNet != null && net != null
+    internal val useVideo = auto5 && boardNet != null && net != null
     private val recorder = if (debuggable && useVideo) collector?.sequences("auto5") else null
     private val video = if (useVideo) VideoLoop(fast = true, cacheReference = true, recorder = recorder) else null
     private val recheck = if (useVideo) MissRecheck() else null
@@ -129,6 +129,9 @@ class ScoringCamera(
     @Volatile private var lastTiming: String? = null
     private val detector2 = net?.let {
         TwoPassDetector(it, zoomPass = zoomPass, farPass = farPass).apply { videoWarp = auto5 }
+    }
+    init {
+        if (arrival != null && detector2 != null) arrival.reversedTips = detector2::reversedTips
     }
     private var comparison = candidateNet?.let { DetectorComparison(it, trackerConfig, zoomPass, farPass) }
     private var sharedCorners: List<Point>? = null
@@ -167,7 +170,12 @@ class ScoringCamera(
             result
         }, trackerConfig)
         else -> null
-    }.also { it?.log = trackerLog }
+    }.also { tracker ->
+        tracker?.log = trackerLog
+        if (tracker != null && video != null) {
+            tracker.settledOnVideo = { tip -> videoSample?.let { video.settled(it, tip) } == true }
+        }
+    }
 
     /** One look of the whole-board source: BoardNet flattens the board, the section model names the sections that hold darts. */
     private fun detectSections(frame: ColorFrame, board: WholeBoard, calibrator: BoardCalibrator): FrameDetections {
@@ -341,6 +349,22 @@ class ScoringCamera(
     // before processing a frame, using the same generation for event delivery.
     @Volatile private var clearGeneration = 0L
     private var appliedGeneration = 0L
+    @Volatile private var confirmedEmptyGeneration = 0L
+
+    @Volatile var bullOff = false
+
+    /** Discard both queued events and every old contact after an explicit "dart is out". */
+    fun confirmBullOffClear() {
+        if (!mlActive) {
+            startNow()
+            return
+        }
+        confirmedEmptyGeneration = clearGeneration + 1
+        clearGeneration = confirmedEmptyGeneration
+        currentReview = null
+        remembered = null
+        trackerLog?.invoke("auto5 bull-off clear at=${System.currentTimeMillis()}")
+    }
 
     /** Invalidate queued deliveries from the old player without assuming the board is clear. */
     fun manualHandover(): Boolean {
@@ -436,13 +460,15 @@ class ScoringCamera(
     }
 
     private fun handle(camera: CameraFrame) {
+        if (auto5 && !useVideo) return
         lastFrame = camera
         if (mlActive && mlTracker != null) {
-            if (video == null) look(camera, mlTracker)
+            val generation = clearGeneration
+            if (video == null) look(camera, mlTracker, generation)
             else video.offer(camera, System.currentTimeMillis(), searchAgain.get() || clearMlBoard.get()) { sample, rgb ->
                 if (!released && mlActive) {
                     try {
-                        look(null, mlTracker, sample, rgb)
+                        look(null, mlTracker, generation, sample, rgb)
                     } catch (e: Exception) {
                         currentReview = null
                         recheck?.reset()
@@ -485,7 +511,8 @@ class ScoringCamera(
 
     private val clearMlBoard = AtomicBoolean(false)
 
-    private fun look(camera: CameraFrame?, tracker: MlDartTracker, sample: VideoLoop.Sample? = null, rgb: ColorFrame? = null) {
+    private fun look(camera: CameraFrame?, tracker: MlDartTracker, generation: Long, sample: VideoLoop.Sample? = null, rgb: ColorFrame? = null) {
+        if (generation != clearGeneration) return
         val now = sample?.time ?: System.currentTimeMillis()
         val rescan = searchAgain.getAndSet(false)
         // Avoid spending a full inference on a frame too early for accuracy-first to count.
@@ -500,17 +527,19 @@ class ScoringCamera(
         }
         val diagnostics = collector?.diagnostics?.takeIf { auto5 && debuggable }
         detector2?.recordFlat = diagnostics != null && collecting
-        val generation = clearGeneration
         reviewFrame = null
         if (rescan) recheck?.reset()
-        if (appliedGeneration != generation) {
-            appliedGeneration = generation
+        tracker.bullOff = bullOff
+        val confirmedEmpty = confirmedEmptyGeneration > appliedGeneration && confirmedEmptyGeneration <= generation
+        if (appliedGeneration != generation && !confirmedEmpty) {
             recheck?.reset()
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)
             tracker.manualHandover()
         }
-        if (clearMlBoard.getAndSet(false)) {
+        appliedGeneration = generation
+        if (clearMlBoard.getAndSet(false) || confirmedEmpty) {
+            videoSample = sample?.copy(pose = null, onset = null)
             recheck?.reset()
             diagnostics?.reset()
             arrival?.reset(clearDarts = true)

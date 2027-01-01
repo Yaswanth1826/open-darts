@@ -30,8 +30,6 @@ import com.opendarts.BuildConfig
 import com.opendarts.billing.PlayBilling
 import com.opendarts.billing.RemoteEntitlements
 import com.opendarts.ui.camera.DetectionOptions
-import com.opendarts.ui.camera.DetectionOptions.DetectorMode
-import com.opendarts.ui.camera.TfliteBoardNet
 import com.opendarts.ui.camera.TfliteDartNet
 import com.opendarts.ui.camera.SequenceRecorder
 import com.opendarts.ui.camera.TrainingCollector
@@ -178,7 +176,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
             }
             SectionLabel("About", Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().panel(18.dp).clickable { notices = true }.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                Text("Open-source notices and credits", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
+                Text("Open-source notices", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
             }
             Text("Open Darts $version", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
         }
@@ -212,7 +210,7 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
         val text = remember { runCatching { context.assets.open("NOTICE.txt").bufferedReader().use { it.readText() } }.getOrDefault("Notices could not be loaded.") }
         AlertDialog(
             onDismissRequest = { notices = false },
-            title = { Text("Credits") },
+            title = { Text("Open-source notices") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text, fontSize = 13.sp) } },
             confirmButton = { TextButton(onClick = { notices = false }) { Text("Close") } },
         )
@@ -222,84 +220,51 @@ fun SettingsScreen(entitlements: RemoteEntitlements, billing: PlayBilling, sync:
 @Composable
 internal fun CameraScoringSettings() {
     val context = LocalContext.current
-    val personal = remember { DetectionOptions.candidatePresent(context) }
-    val auto = remember { personal && TfliteBoardNet.present(context) }
+    val available = remember { DetectionOptions.modelsPresent(context) }
     var options by remember { mutableStateOf(DetectionOptions.settings(context)) }
-    val mode = options.mode
-    var advanced by remember { mutableStateOf(mode == DetectorMode.PERSONAL || mode == DetectorMode.COMPARE) }
+    var advanced by remember { mutableStateOf(false) }
     fun reload() { options = DetectionOptions.settings(context) }
-    fun select(next: DetectorMode) {
-        DetectionOptions.setDetectorMode(context, next)
-        reload()
-    }
     SectionLabel("Camera scoring", Modifier.padding(top = 12.dp))
     Column(Modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Next camera game", modifier = Modifier.weight(1f), color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
             Text("Build ${BuildConfig.VERSION_CODE}", color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
         }
-        if (auto) {
-            Segmented(listOf(DetectorMode.AUTO5, DetectorMode.AUTO, DetectorMode.STANDARD), mode, { it.label }, ::select)
+        if (!available) {
+            Text("Camera models missing", color = Pal.Text)
+            return@Column
         }
-        Text("${mode.label}  \u00b7  ${mode.description}", color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
-        val model = remember(mode) {
-            when (mode) {
-                DetectorMode.STANDARD, DetectorMode.COMPARE -> "Standard"
-                else -> TfliteDartNet.label(DetectionOptions.personalAsset(context, mode))
-            }
-        }
+        Text(TfliteDartNet.LABEL, color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
         val summary = buildList {
-            add(model)
             add(if (options.gpu) "GPU preferred" else "CPU")
-            if (mode == DetectorMode.AUTO5 && options.gpu && options.preciseGpu) add("Higher precision")
-            if (options.accuracyFirst) add("Accuracy-first")
+            if (options.gpu && options.preciseGpu) add("Higher precision")
             if (options.zoom) add("Close-pair zoom")
             if (options.far) add("Far-miss")
             if (!options.zoom && !options.far) add("Extra passes off")
         }
         Text(summary.joinToString("  \u00b7  "), color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-        if (mode == DetectorMode.AUTO5 && options.accuracyFirst) {
-            Text("Accuracy-first turns off shaft scoring and can delay each throw.", color = Pal.Text, fontFamily = Body, fontSize = 14.sp)
-        }
-        if (auto) {
-            if (options.recommended) {
-                Text("Recommended settings active", color = Pal.Lime, fontFamily = Display, fontSize = 15.sp)
-            } else {
-                Text("For faster play, use Auto 5 with GPU on, higher precision, accuracy-first and extra passes off.",
-                    color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-                TextButton(onClick = { DetectionOptions.useRecommended(context); reload() }) {
-                    Text("Use recommended settings", color = Pal.Lime, fontFamily = Display, fontSize = 16.sp)
-                }
+        if (options.recommended) {
+            Text("Recommended settings active", color = Pal.Lime, fontFamily = Display, fontSize = 15.sp)
+        } else {
+            TextButton(onClick = { DetectionOptions.useRecommended(context); reload() }) {
+                Text("Use recommended settings", color = Pal.Lime, fontFamily = Display, fontSize = 16.sp)
             }
         }
     }
+    if (!available) return
     TextButton(onClick = { advanced = !advanced }) {
         Text(if (advanced) "Hide advanced settings" else "Advanced camera settings", color = Pal.Text, fontFamily = Display, fontSize = 16.sp)
     }
     if (!advanced) return
-    if (personal) {
-        Column(Modifier.fillMaxWidth().panel(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Detector tests", color = Pal.Text, fontFamily = Display, fontSize = 17.sp)
-            val tests = if (auto) listOf(DetectorMode.PERSONAL, DetectorMode.COMPARE)
-                else listOf(DetectorMode.STANDARD, DetectorMode.PERSONAL, DetectorMode.COMPARE)
-            Segmented(tests, mode, { it.label }, ::select)
-            Text("Personal RGB checks GPU results against the processor at startup. Compare runs both detectors.",
-                color = Pal.Muted, fontFamily = Body, fontSize = 13.sp)
-        }
-    }
     PassSwitch("Run on the graphics chip (GPU)", "Uses the processor if GPU acceleration fails.", options.gpu) {
         DetectionOptions.setGpu(context, it)
         reload()
     }
-    if (options.gpu && mode == DetectorMode.AUTO5) {
+    if (options.gpu) {
         PassSwitch("Higher GPU precision", "This can slow Personal detection.", options.preciseGpu) {
             DetectionOptions.setPreciseGpu(context, it)
             reload()
         }
-    }
-    PassSwitch("Accuracy-first tracker", "Waits for extra readings. Disables shaft scoring in Auto 5.", options.accuracyFirst) {
-        DetectionOptions.setAccuracyFirstTracker(context, it)
-        reload()
     }
     PassSwitch("Close-pair zoom", "Checks for a second dart close to another tip.", options.zoom) {
         DetectionOptions.setZoomPass(context, it)

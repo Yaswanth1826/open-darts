@@ -2,7 +2,7 @@
 
 Android plan, 30 December 2026. These are engineering targets for a release decision. They have not been achieved or approved as product claims.
 
-The first [visible-tip trial and private video review](tip_reveal.md) are ready for phone testing. Measure newly exposed tips separately from fully hidden contacts. Record duplicate scores, changes to the first dart, player switches and the delay from first visibility. Keep an independent record of missed throws.
+[Build 5](auto5_build5.md) freezes the four camera models and adds a check for independently reviewed sessions. Keep missed throws, duplicate scores, changes to the first dart, player switches and the delay from first visibility in that review.
 
 ## What the player should experience
 
@@ -10,11 +10,10 @@ Set up one phone, see whether the board is ready and play a whole two-player leg
 
 ## Where we are
 
-* The recommended debug configuration is [Auto 5 with Personal RGB](camera_settings.md). Auto 2 is the rollback. CameraX keeps the latest frame. `VideoLoop` follows the board in grayscale and requests fresh color inference when the view changes. Personal finds tips. ShaftNet compares aligned before and after images for a changed shaft. The tracker confirms arrivals, guards player changes and can offer a [Miss correction](miss_review.md). Saving clips is optional and separate from live scoring.
+* Both variants select Auto 5 with Personal RGB v2. BoardNet locates the board. VideoLoop follows it between measurements and requests fresh color inference. Two ShaftNet exports analyze the whole board and local changes. The tracker verifies new scores and pulls. Saving clips is optional and separate from live scoring.
 * The [verified pull review](verified_pull_trial.md) found seven immediate player changes with darts still visible in the Auto 7 run. The unsafe removal shortcut was shared across several modes. Keep the newer verification. Evaluate useful Auto 6/7 detection ideas separately with that protection in place.
 * In the [Personal RGB session](personal_rgb_recovery.md), 55 selected phone inputs agreed with desktop tip detections. First detection to callback was 462 ms median and 874 ms at the 90th percentile. A side change during removal still stranded a visit. The later recovery changes need live verification. Neither these timings nor validation AP measure complete gameplay.
-* The Kaggle retry trains the single-image detector. Keep the same tracker, shaft models and settings when comparing its best checkpoint with Personal RGB v1. Preserve v1 if the candidate regresses on either camera side, hidden tips or false scores.
-* `DetectionOptions.candidatePresent` requires a debuggable app. Personal RGB and both shaft assets are in the debug source set. A release build currently selects Standard. A debug result cannot qualify the store build.
+* The models remain private. A release build needs all four exports and independent phone qualification with diagnostics disabled. A debug result cannot qualify the store build.
 
 ## Proposed acceptance tests
 
@@ -31,12 +30,14 @@ Use the signed release candidate on at least three Android phones of different p
 
 Use an observer or synchronized video as ground truth, including throws the detector missed. Log the first visible impact, camera frame, detector result, tracker decision, game acceptance, displayed score and player transition against one time base. Record rejection reasons and later edits separately. A callback can be rejected by the game. A correction count misses errors players tolerated. The independent visit metric matters because errors compound across three throws.
 
-## Work in order
+## Earlier development plan
+
+The [Build 5 release decision](auto5_build5.md#release-decision) takes priority. Use the earlier experiments below for diagnosis if fresh evidence reopens a specific issue. Continue with the store checks in step 5 for qualification.
 
 1. **Build a repeatable game review.** Extend the existing visit audit with throw IDs, game acceptance, handover times and review labels. Start with the camera-settings APK on the same settings as v1. Reproduce the cropped rim and side-change cases. Fix premature changes and lost next throws before adjusting detection speed.
 2. **Replay the video evidence.** The private 30 December index has 136 Auto 6 clips from three sessions. Of 124 with at least 250 ms before and 400 ms after the trigger, 71 have no interruption flag and 53 include one. Twelve more have partial context. Across the 2,553 frame entries there are 2,320 distinct session/frame IDs. Group overlapping windows. Trigger time can differ from impact. Label real arrivals, occlusion, hand, pull, camera motion and idle. Check hidden tips against a known contact before accepting a label. Some associated photos were used for training, so these clips are development material.
 3. **Test one change at a time.** Compare v1 and the recovered-run candidate on identical inputs, including CPU/GPU agreement. Then hold weights fixed and test a short sequence of aligned frames around impact. Compare tip-only, current shaft assistance and multi-frame evidence on hidden recoveries, false additions, wire changes and delay. Run proposed changes in observation mode first. Collect new continuous games for missed triggers and independent evaluation. Train a sequence model only if reviewed examples cover the failure cases and simpler tracking still falls short.
 4. **Reduce player effort.** Give actionable setup feedback on board margin, motion and lighting. Check CPU/GPU agreement and sustained speed before recommending camera scoring. Show Ready, Reacquiring and Waiting for removal when useful. Keep one-tap editing, confirmed board recovery and free keypad play. Keep automatic Miss edits off pending live evidence. Hide numbered experiments and raw tuning controls from paying players.
-5. **Qualify the actual store build.** Select and package only the validated models after reviewing their provenance and distribution rights. Test the production detector selection, fallback and on-device performance with diagnostics off. Exercise sign-in, three free camera games, denied permissions, interrupted setup, resume, monthly/yearly purchase, restore and subscription expiry using test accounts. Avoid charging a trial for failed setup. Confirm photo and clip capture are opt-in, update the README and privacy descriptions to match the build, and test a closed release before wider rollout.
+5. **Qualify the actual store build.** Select and package only the validated models after reviewing their provenance and distribution rights. Test production model availability, the unavailable-camera screen and on-device performance with diagnostics off. Exercise sign-in, three free camera games, denied permissions, interrupted setup, resume, monthly/yearly purchase, restore and subscription expiry using test accounts. Avoid charging a trial for failed setup. Confirm photo and clip capture are opt-in, update the README and privacy descriptions to match the build, and test a closed release before wider rollout.
 
 For comparison, Dartsmind describes [continuous video analysis and device speed checks](https://www.dartsmind.com/index.php/faq/) and [single-phone and optional dual-camera play](https://www.dartsmind.com/). Its internal tracking and training design are unknown. Compare the apps with the same phone, board, lighting, dart sets and alternating equivalent games. Record corrections, missed throws, delays and handovers with the same rules. Prioritize a dependable single phone first.

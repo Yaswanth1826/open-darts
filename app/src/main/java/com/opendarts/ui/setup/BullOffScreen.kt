@@ -9,8 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,7 +71,7 @@ fun BullOffScreen(names: List<String>, botIndex: Int, botAverage: Int, onWinner:
                     color = Pal.Muted, fontFamily = Body, fontSize = 14.sp,
                 )
                 SectionLabel("Players")
-                BullOffRows(names, state, compact = false)
+                BullOffRows(names, state, compact = false) { state = state.delete(it) }
             }
             Column(Modifier.fillMaxWidth().background(Pal.Surface).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BullOffControls(
@@ -85,10 +91,12 @@ fun BullOffPanel(session: GameSession, modifier: Modifier = Modifier) {
     val names = session.game?.players?.map { it.name } ?: return
     Column(modifier.fillMaxWidth().panel(18.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Bull-off" + (if (state.round > 1) " \u00B7 round ${state.round}" else "") + ": everyone throws one dart at the bull, one at a time. Take each dart out after it is read. The closest to the centre throws first.",
+            "Bull-off" + (if (state.round > 1) " \u00B7 round ${state.round}" else "") + " \u00B7 One dart each. Closest to the bull starts.",
             color = Pal.Muted, fontFamily = Body, fontSize = 13.sp,
         )
-        Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) { BullOffRows(names, state, compact = true) }
+        Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
+            BullOffRows(names, state, compact = true, waiting = session.bullOffWait, onDelete = session::bullOffDelete)
+        }
         BullOffControls(
             names, state, handEntry = false, waiting = session.bullOffWait, onOut = session::bullOffDartOut,
             hint = "${state.winner?.let { names[it] }} throws first once the dart is out of the board.",
@@ -98,13 +106,17 @@ fun BullOffPanel(session: GameSession, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BullOffRows(names: List<String>, state: BullOffState, compact: Boolean) {
+private fun BullOffRows(
+    names: List<String>, state: BullOffState, compact: Boolean, waiting: Boolean = false, onDelete: (Int) -> Unit,
+) {
+    val active = if (waiting) state.tosses.keys.lastOrNull() else state.next
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)) {
         names.forEachIndexed { i, name ->
             val toss = state.tosses[i]
             Row(
-                Modifier.fillMaxWidth().panel(14.dp, if (i == state.next) Pal.Raised else Pal.Surface, if (i == state.winner) Pal.Lime else Pal.Line)
-                    .padding(horizontal = 10.dp, vertical = if (compact) 5.dp else 10.dp),
+                Modifier.fillMaxWidth().panel(14.dp, if (i == active) Pal.Raised else Pal.Surface, if (i == state.winner) Pal.Lime else Pal.Line)
+                    .heightIn(min = if (compact) 46.dp else 60.dp)
+                    .padding(horizontal = 10.dp, vertical = if (compact) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Avatar(name, i, if (compact) 26.dp else 36.dp)
@@ -112,13 +124,29 @@ private fun BullOffRows(names: List<String>, state: BullOffState, compact: Boole
                 Text(
                     when {
                         toss != null -> BullOff.label(toss)
+                        i == state.next && waiting -> "next"
                         i == state.next && i == state.bot -> "throwing\u2026"
                         i == state.next -> "to throw"
                         i !in state.contenders -> "out"
                         else -> ""
                     },
-                    color = if (toss != null && i == state.winner) Pal.Lime else Pal.Muted, fontFamily = Display, fontSize = if (compact) 15.sp else 17.sp,
+                    color = when {
+                        toss == null -> Pal.Muted
+                        i == state.winner -> Pal.Lime
+                        else -> Pal.Text
+                    },
+                    fontFamily = Display, fontSize = if (compact) 15.sp else 17.sp,
                 )
+                if (toss != null && i != state.bot) {
+                    IconButton(
+                        onClick = { onDelete(i) },
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = Pal.Coral.copy(alpha = 0.18f), contentColor = Pal.Coral,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Delete, "Delete ${name}'s dart", modifier = Modifier.size(19.dp))
+                    }
+                }
             }
         }
     }
@@ -159,6 +187,6 @@ private fun BullOffControls(
         next != null -> Text("${names[next]}: throw at the bull.", color = Pal.Text, fontFamily = Body, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     if (state.tosses.isNotEmpty() && next != state.bot) {
-        TextButton(onClick = onUndo, modifier = Modifier.fillMaxWidth()) { Text(if (handEntry) "Undo last dart" else "Wrong read? Remove that dart and throw again", color = Pal.Muted) }
+        TextButton(onClick = onUndo, modifier = Modifier.fillMaxWidth()) { Text(if (state.picked != null) "Undo choice" else "Undo last dart", color = Pal.Muted) }
     }
 }

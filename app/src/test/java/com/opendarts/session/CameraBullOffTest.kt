@@ -93,6 +93,115 @@ class CameraBullOffTest {
         assertEquals(1, s.bullOff!!.tosses.size)
     }
 
+    @Test fun onlyAnAcceptedTossGetsAMarkerAndDistance() {
+        val s = session()
+        val first = Point(-78.89, 46.72)
+        val second = Point(-53.39, 28.59)
+        assertEquals(GameSession.CameraDecision.BULL_OFF, s.acceptAutoTip(bull, first, 100))
+        assertEquals(GameSession.CameraDecision.REJECTED, s.acceptAutoTip(bull, second, 200))
+        assertEquals(first, s.bullOffSpot)
+        assertEquals(91.68, s.bullOff!!.tosses.getValue(0).distance!!, .02)
+        assertEquals(1, s.bullOff!!.next)
+        assertTrue(s.game!!.turnHits.isEmpty())
+        s.dartsPulled()
+        assertNull(s.bullOffSpot)
+        assertEquals(GameSession.CameraDecision.BULL_OFF, s.acceptAutoTip(bull, second, 300))
+        assertEquals(60.56, s.bullOff!!.tosses.getValue(1).distance!!, .02)
+        assertEquals(GameSession.CameraDecision.REJECTED, s.acceptAutoTip(bull, first, 400))
+        assertEquals(second, s.bullOffSpot)
+        s.dartsPulled()
+        assertNull(s.bullOffSpot)
+        assertNull(s.bullOff)
+        assertTrue(s.game!!.turnHits.isEmpty())
+    }
+
+    @Test fun missingOrNonFiniteCoordinatesCannotLeaveABlankDistance() {
+        val s = session()
+        s.throwDart(bull, fromCamera = true, spot = null)
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertEquals(GameSession.CameraDecision.REJECTED, s.acceptAutoTip(bull, Point(10.0, invalid), null))
+        }
+        assertFalse(s.bullOffWait)
+        assertNull(s.bullOffSpot)
+        assertEquals(0, s.bullOff!!.next)
+    }
+
+    @Test fun manualClearOnlyResetsOnceAndAllowsTheSameSpotInATieBreak() {
+        val s = session()
+        var clears = 0
+        s.onBullOffClear = { clears++ }
+        s.throwAt(4.0, 3.0)
+        s.bullOffDartOut()
+        s.bullOffDartOut()
+        assertEquals(1, clears)
+        s.throwAt(4.0, 3.0)
+        assertTrue(s.bullOff!!.tied)
+        s.bullOffAgain()
+        assertTrue(s.bullOffWait)
+        assertNull(s.bullOffSpot)
+        assertEquals(GameSession.CameraDecision.REJECTED, s.acceptAutoTip(bull, Point(4.0, 3.0), null))
+        s.bullOffDartOut()
+        assertEquals(2, clears)
+        s.throwAt(4.0, 3.0)
+        assertEquals(2, s.bullOff!!.round)
+        assertEquals(1, s.bullOff!!.next)
+    }
+
+    @Test fun deletingAnEarlierDartKeepsTheCurrentReadingAndItsRemovalGate() {
+        val s = session()
+        var retired = 0
+        s.onManualHandover = { retired++ }
+        s.throwAt(10.0, 0.0)
+        s.dartsPulled()
+        s.throwAt(5.0, 0.0)
+        s.bullOffDelete(0)
+        s.bullOffDelete(0)
+        s.bullOffDelete(-1)
+        assertEquals(0, retired)
+        assertEquals(0, s.bullOff!!.next)
+        assertNull(s.bullOff!!.winner)
+        assertEquals(Point(5.0, 0.0), s.bullOffSpot)
+        assertTrue(s.bullOffWait)
+        s.dartsPulled()
+        s.throwAt(1.0, 0.0)
+        assertEquals(0, s.bullOff!!.winner)
+        s.bullOffDelete(0)
+        assertEquals(1, retired)
+        assertFalse(s.bullOffWait)
+        assertNull(s.bullOffSpot)
+        assertEquals(setOf(1), s.bullOff!!.tosses.keys)
+        s.throwAt(12.0, 0.0)
+        s.dartsPulled()
+        assertEquals("Bo", s.game!!.currentPlayer.name)
+    }
+
+    @Test fun movementUpdatesOnlyTheActiveTossEvenWhenTwoThrowsNearlyCoincide() {
+        val s = session()
+        s.throwAt(5.0, 0.0)
+        s.dartsPulled()
+        s.dartMoved(Point(5.0, 0.0), bull, Point(1.0, 0.0))
+        assertEquals(5.0, s.bullOff!!.tosses.getValue(0).distance!!, 0.0)
+        s.throwAt(6.0, 0.0)
+        s.dartMoved(Point(5.2, 0.0), bull, Point(3.0, 0.0))
+        assertEquals(Point(3.0, 0.0), s.bullOffSpot)
+        assertEquals(5.0, s.bullOff!!.tosses.getValue(0).distance!!, 0.0)
+        assertEquals(1, s.bullOff!!.winner)
+    }
+
+    @Test fun botCannotBeDeletedOrReceiveACameraReading() {
+        val s = GameSession().also { it.start(setup.copy(playerNames = listOf("Ann", "Bot Club"), botLevel = 60)); it.beginBullOff() }
+        s.throwAt(20.0, 0.0)
+        s.dartsPulled()
+        assertEquals(GameSession.CameraDecision.REJECTED, s.acceptAutoTip(bull, Point(5.0, 0.0), null))
+        assertNull(s.bullOffSpot)
+        s.bullOffBot()
+        val bot = s.bullOff!!.tosses.getValue(1)
+        s.bullOffDelete(1)
+        s.bullOffDelete(0)
+        assertEquals(mapOf(1 to bot), s.bullOff!!.tosses)
+        assertEquals(0, s.bullOff!!.next)
+    }
+
     @Test fun aRematchStartsStraightAway() {
         val s = session()
         s.throwAt(9.0, 0.0)

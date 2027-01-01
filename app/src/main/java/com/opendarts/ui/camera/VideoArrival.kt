@@ -4,6 +4,7 @@ import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Homography
 import com.opendarts.geometry.Point
 import com.opendarts.vision.TrackerEvent
+import com.opendarts.vision.ml.ColorFrame
 import com.opendarts.vision.ml.ContactAdvice
 import com.opendarts.vision.ml.FrameDetections
 import com.opendarts.vision.ml.RememberedDart
@@ -23,6 +24,7 @@ internal class VideoArrival(
     private val log: ((String) -> Unit)?,
     private val cropNet: ((ShaftContact.Crop) -> ShaftContact.Estimate?)? = null,
 ) {
+    var reversedTips: ((ColorFrame, Boolean) -> List<Point>)? = null
     var motionSearch = false
     var targeted = false
     // Reuse a successful search window on the confirmation frame only.
@@ -40,6 +42,8 @@ internal class VideoArrival(
     private var proposal: TemporalArrival? = null
     private var attempted: TemporalArrival? = null
     private var signature: Signature? = null
+    private var overlap: CloseOverlap? = null
+    private var observedOverlap: CloseOverlap? = null
     private var hidden: HiddenThrow? = null
     private var observed: HiddenThrow? = null
     private var visible = emptyList<Point>()
@@ -49,7 +53,7 @@ internal class VideoArrival(
         private set
     private var disabled = false
     private val recovered = mutableListOf<Signature>()
-    val pending get() = proposal != null
+    val pending get() = proposal != null || overlap?.pending == true
 
     /** A local changed-pixel signature can retain a known dart, never add one. */
     private class Signature(val board: Point, val indices: List<Int>, val values: ByteArray) {
@@ -64,7 +68,10 @@ internal class VideoArrival(
 
     fun reset(clearDarts: Boolean = false) {
         probe = null
+        observedOverlap = null
+        overlap?.interrupt()
         if (clearDarts) {
+            overlap = null
             recovered.clear()
             hidden = null
         }
@@ -106,6 +113,8 @@ internal class VideoArrival(
         val inverse = fit.inverse()
         val tips = found.darts.map { inverse.apply(it) }
         observed = null
+        observedOverlap = null
+        if (known.any { it.ignored } || overlap?.valid(now, corners, known.map { it.board }) == false) overlap = null
         val waiting = hidden
         if (waiting != null && (!waiting.valid(now, corners) || known.any { it.ignored } ||
                 known.size != (if (waiting.waitingForReveal) 2 else 1))) hidden = null
@@ -123,6 +132,12 @@ internal class VideoArrival(
         val at = referenceTime
         val ready = at != null && now-at in 65..2500 && comparable && !missing && known.size < 3
         val first = proposal
+        val accounted = !missing && known.size in 1..2 && known.size == tips.size &&
+            found.heldDarts.isEmpty() && retained.isEmpty() && newMarks.isEmpty() &&
+            found.strengths.size == tips.size && found.strengths.all { it in .75f..1f } &&
+            known.none { it.ignored || it.personal != null }
+        val fronts = if (accounted && !motionSearch && cropNet != null && !cropFailed)
+            known.map { it.board }.filter { p -> tips.any { distance(p, it) <= 2 } } else emptyList()
         val next = when {
             !ready || newMarks.isNotEmpty() -> null
             motionSearch && !cropFailed && cropNet != null -> locate(now, old, capture, first, mirrored, hints)
@@ -132,10 +147,10 @@ internal class VideoArrival(
             first == null && cropNet != null && !cropFailed && !locator.hasNewStructure(before, current) -> null
             else -> search(now, old, capture, first, known.singleOrNull()?.takeIf {
                 !it.ignored && tips.size == 1 && found.found == 4 && !motionSearch
-            }?.board)
+            }?.board, fronts)
         }
         val index = newMarks.singleOrNull()
-        val advice = when {
+        val ordinary = when {
             cropNet == null || cropFailed -> null
             ready && index != null -> review(tips[index], found.strengthOf(index), old, capture)
             targeted && known.size < 3 && comparable && at != null && now-at in 65..2500 &&
@@ -151,12 +166,33 @@ internal class VideoArrival(
             }
             else -> null
         }
+        // A foreshortened dart can point at the camera. One earlier tip may
+        // now be hidden, so check separation from every remembered position.
+        val verify = reversedTips
+        val advice = ordinary ?: if (verify != null && index != null && found.strengthOf(index) in .8f..1f &&
+            cropNet != null && !cropFailed && !motionSearch && first == null && comparable &&
+            at != null && now-at in 65..2500 && known.size < 3 && known.none { it.ignored } &&
+            found.heldDarts.isEmpty() && retained.isEmpty()) {
+            val raw = tips[index]
+            val alternative = CompactContact.review(before, current, raw, old, cropValues, mirrorValues,
+                ::local) { verify(aligned, mirrored) }
+            if (alternative != null) {
+                log?.invoke("auto5 compact review at=$now raw=$raw contact=$alternative")
+                ContactAdvice(raw, alternative, review = true, remote = true)
+            } else null
+        } else null
         proposal = next
         if (first != null && next != null && now-first.firstSeen in 100..1200 &&
             distance(first.board, next.board) <= 2 &&
             BoardGeometry.hitInPicture(first.board) == BoardGeometry.hitInPicture(next.board)) {
             attempted = if (first.crossChecked && !next.crossChecked) first.copy(crossChecked = false) else first
             proposal = null
+        }
+        overlap?.let { evidence ->
+            val tip = if (accounted && next == null && first == null && advice == null)
+                tips.singleOrNull { t -> known.none { distance(it.board, t) <= 2 } } else null
+            val exposed = evidence.reveal(tip, now, current)
+            if (exposed != null) attempted = exposed
         }
         if (retained.isEmpty() && attempted == null && advice == null) return found
         return FrameDetections(found.corners, found.darts, found.strengths, true,
@@ -167,11 +203,26 @@ internal class VideoArrival(
     fun finish(now: Long, stable: Boolean, pendingPersonal: Boolean, scored: List<Point>): TrackerEvent.EarlierImpact? {
         val corners = currentCorners
         if (!stable || corners == null) {
-            if (scored.isNotEmpty()) hidden = null
+            if (scored.isNotEmpty()) {
+                hidden = null
+                overlap = null
+            }
             reset()
             return null
         }
+        val evidence = overlap
+        val exposed = attempted?.takeIf { it.revealedBehind != null && scored.singleOrNull() == it.board }
+        if (scored.isNotEmpty()) {
+            if (exposed != null || scored.size != 1 || evidence?.follow(scored.single(), now) != true) overlap = null
+        } else if (!pendingPersonal && !pending && evidence == null) {
+            overlap = observedOverlap
+            if (overlap != null) log?.invoke("auto5 close shaft at=$now")
+        }
         val earlier = when {
+            exposed != null -> {
+                hidden = null
+                evidence?.earlier()
+            }
             scored.isNotEmpty() -> checkOrder(now, scored)
             else -> {
                 if (!pendingPersonal && !pending && hidden == null) hidden = observed
@@ -179,7 +230,7 @@ internal class VideoArrival(
             }
         }
         val contact = attempted?.board
-        if (contact != null && scored.any { distance(contact, it) < 1 }) {
+        if (attempted?.revealedBehind == null && contact != null && scored.any { distance(contact, it) < 1 }) {
             signature?.let { recovered += it }
         }
         if (pendingPersonal || pending) return earlier
@@ -395,7 +446,7 @@ internal class VideoArrival(
     }
 
     private fun search(now: Long, old: List<Point>, capture: Boolean, first: TemporalArrival?,
-                       front: Point? = null): TemporalArrival? {
+                       front: Point? = null, fronts: List<Point> = emptyList()): TemporalArrival? {
         val start = System.currentTimeMillis()
         val crop = if (cropNet != null && !cropFailed && first != null && now-first.firstSeen in 100..1200)
             ShaftContact.videoCrop(before, current, first.board, cropValues) else null
@@ -418,10 +469,16 @@ internal class VideoArrival(
             old.none { distance(p, it) <= 20 }
         val indices = if (eligible) shaftChanges(estimate) else emptyList()
         val allow = indices.size >= 32
+        if (!allow && first == null && overlap == null) {
+            val anchor = fronts.singleOrNull { distance(it, p) <= 11 }
+            if (anchor != null) observedOverlap = CloseOverlap.observe(anchor, estimate, now,
+                requireNotNull(currentCorners), before, current)
+        }
         if (!allow && hidden == null && first == null && front != null && cropNet != null && !cropFailed) {
             observed = HiddenThrow.observe(front, estimate, now, requireNotNull(currentCorners), before, current)
         }
-        if (capture && support >= 8) probe = Probe(before.copyOf(), estimate, allow, crop?.let { it.x to it.y })
+        if (capture && (support >= 8 || observedOverlap != null))
+            probe = Probe(before.copyOf(), estimate, allow, crop?.let { it.x to it.y })
         signature = if (allow) Signature(p, indices, ByteArray(indices.size) { current[indices[it]] }) else null
         log?.invoke("auto4 shaft ${BoardGeometry.hitInPicture(p)} board=$p support=$support barrel=${estimate.shaft} eligible=$allow ms=$elapsed")
         return if (allow) TemporalArrival(p, now) else null

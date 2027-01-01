@@ -4,7 +4,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Both variants ship the same camera pipeline. Keep archived weights available
+// for offline comparisons without copying them into the APK or app bundle.
+val cameraAssets = listOf("boardnet.tflite", "personal_rgb_v2.tflite", "shaft_auto3.tflite", "shaft_auto4.tflite")
+val stagedAssets = layout.buildDirectory.dir("generated/scoringAssets")
+val stageScoringAssets by tasks.registering(Sync::class) {
+    from("src/main/assets") { exclude("**/*.tflite") }
+    from(listOf("src/main/assets", "src/debug/assets")) { include(cameraAssets) }
+    into(stagedAssets)
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
+
 android {
+    sourceSets["main"].assets.setSrcDirs(listOf(stagedAssets))
+    sourceSets["debug"].assets.setSrcDirs(emptyList<String>())
     namespace = "com.opendarts"
     compileSdk = 35
 
@@ -59,11 +72,22 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
+tasks.named("preBuild") { dependsOn(stageScoringAssets) }
+// Source-only checkouts can run tests without private weights, but must
+// never produce a store build with an incomplete detector.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(stageScoringAssets)
+    doFirst {
+        val missing = cameraAssets.filterNot { stagedAssets.get().file(it).asFile.isFile }
+        check(missing.isEmpty()) { "Missing camera assets: $missing" }
+    }
+}
+
 // Earlier camera trials all identified themselves as 0.1.0 (1). Give the
 // next debug APK a distinct upgrade path and keep release versioning separate.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.forEach { output ->
-        if (!project.hasProperty("versionCode")) output.versionCode.set(4)
+        if (!project.hasProperty("versionCode")) output.versionCode.set(6)
         if (!project.hasProperty("versionName")) {
             output.versionName.set("${android.defaultConfig.versionName}-debug.${output.versionCode.get()}")
         }
