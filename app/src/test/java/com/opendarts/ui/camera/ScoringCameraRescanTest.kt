@@ -2,6 +2,7 @@ package com.opendarts.ui.camera
 
 import android.os.Looper
 import com.opendarts.geometry.BoardGeometry
+import com.opendarts.geometry.Point
 import com.opendarts.vision.TrackerEvent
 import com.opendarts.vision.ml.ColorFrame
 import com.opendarts.vision.ml.DartNet
@@ -18,6 +19,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ScoringCameraRescanTest {
+    @Test fun correctionsAndDeletionsReachTheDebugLogWithoutPhotoCollection() {
+        val messages = mutableListOf<String>()
+        val camera = ScoringCamera(
+            CalibrationStore(RuntimeEnvironment.getApplication()), {}, {},
+            net = Board(), trackerLog = { messages.add(it) },
+        )
+        try {
+            val at = Point(-14.3, 74.3)
+            val five = BoardGeometry.hitInPicture(at)
+            val twelve = BoardGeometry.hitInPicture(Point(-78.4, 137.2))
+            camera.saveCorrection(five, twelve, at)
+            camera.saveCorrection(five, null, at)
+            val fixes = messages.filter { it.startsWith("auto5 correction at=") }
+            assertEquals(listOf("S5 now=S12 x=-14.3 y=74.3", "S5 now=- x=-14.3 y=74.3"),
+                fixes.map { it.substringAfter("was=") })
+        } finally {
+            camera.release()
+        }
+    }
+
     private class Board : DartNet {
         override val inputSize = 128
         var runs = 0

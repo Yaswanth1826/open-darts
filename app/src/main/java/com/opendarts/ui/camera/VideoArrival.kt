@@ -35,6 +35,9 @@ internal class VideoArrival(
     private var cropFailed = false
     private val before = ByteArray(640*640)
     private val current = ByteArray(before.size)
+    private val silhouette = DartSilhouette(before, current)
+    private data class ShaftPair(val tip: Point, val body: Point)
+    private var shaftPair: ShaftPair? = null
     private var referenceTime: Long? = null
     private var referenceCorners: List<Point>? = null
     private var currentCorners: List<Point>? = null
@@ -68,6 +71,7 @@ internal class VideoArrival(
 
     fun reset(clearDarts: Boolean = false) {
         probe = null
+        shaftPair = null
         observedOverlap = null
         overlap?.interrupt()
         if (clearDarts) {
@@ -132,6 +136,18 @@ internal class VideoArrival(
         val at = referenceTime
         val ready = at != null && now-at in 65..2500 && comparable && !missing && known.size < 3
         val first = proposal
+        // A rejected barrel can reappear after the true tip is scored. Keep
+        // the exclusion local to this unchanged view of this particular dart.
+        shaftPair = shaftPair?.takeIf { pair ->
+            ready && first == null && known.none { it.ignored } && found.heldDarts.isEmpty() && retained.isEmpty() &&
+                known.any { distance(it.board, pair.tip) <= 3 } && tips.any { distance(it, pair.tip) <= 3 } &&
+                silhouette.unchangedAt(pair.body)
+        }
+        shaftPair?.let { pair ->
+            val i = newMarks.singleOrNull()
+            if (i != null && found.strengthOf(i) < .75f && distance(tips[i], pair.body) <= 3)
+                return found.withoutBody(i, null)
+        }
         val accounted = !missing && known.size in 1..2 && known.size == tips.size &&
             found.heldDarts.isEmpty() && retained.isEmpty() && newMarks.isEmpty() &&
             found.strengths.size == tips.size && found.strengths.all { it in .75f..1f } &&
@@ -194,10 +210,40 @@ internal class VideoArrival(
             val exposed = evidence.reveal(tip, now, current)
             if (exposed != null) attempted = exposed
         }
+        // A barrel can produce a second persistent Personal peak. Only compare
+        // two new marks from the same look, never an old tip and a reveal.
+        if (ready && !motionSearch && verify != null && first == null && found.found == 4 &&
+            known.size <= 1 && known.none { it.ignored } && found.heldDarts.isEmpty() && retained.isEmpty() &&
+            newMarks.size == 2 && newMarks.all { found.strengthOf(it) in .35f..<.75f }) {
+            val (a, b) = newMarks
+            val behindA = silhouette.onShaft(tips[a], tips[b])
+            val behindB = silhouette.onShaft(tips[b], tips[a])
+            val body = when {
+                behindA && !behindB -> b
+                behindB && !behindA -> a
+                else -> null
+            }
+            if (body != null) {
+                val tip = tips[if (body == a) b else a]
+                val otherView = verify(aligned, mirrored)
+                if (otherView.any { distance(it, tip) <= 3 } && otherView.none { distance(it, tips[body]) <= 8 }) {
+                    log?.invoke("auto5 shaft duplicate at=$now tip=$tip body=${tips[body]}")
+                    shaftPair = ShaftPair(tip, tips[body])
+                    // Keep the original reading. Two fresh, stable views still
+                    // have to agree, including for a tip beside an older dart.
+                    return found.withoutBody(body, ContactAdvice(tip, tip, review = true, adjacent = true))
+                }
+            }
+        }
         if (retained.isEmpty() && attempted == null && advice == null) return found
         return FrameDetections(found.corners, found.darts, found.strengths, true,
             found.heldDarts + retained.map { fit.apply(it) }, aligned, attempted, advice, mirrored)
     }
+
+    private fun FrameDetections.withoutBody(index: Int, contact: ContactAdvice?) =
+        FrameDetections(corners, darts.filterIndexed { i, _ -> i != index },
+            strengths.filterIndexed { i, _ -> i != index }, aligned = aligned,
+            advice = contact, reflected = reflected)
 
     /** Called after the normal hand, motion, removal and capacity checks. */
     fun finish(now: Long, stable: Boolean, pendingPersonal: Boolean, scored: List<Point>): TrackerEvent.EarlierImpact? {
@@ -468,7 +514,14 @@ internal class VideoArrival(
             hypot(p.x, p.y) <= 170 && BoardGeometry.wireMarginMm(p) >= 2 &&
             old.none { distance(p, it) <= 20 }
         val indices = if (eligible) shaftChanges(estimate) else emptyList()
-        val allow = indices.size >= 32
+        val flight = indices.size >= 32 && crop != null && !motionSearch &&
+            silhouette.isFlight(estimate, previousSide) { aim ->
+                local(ShaftContact.videoCrop(before, current, aim, cropValues))
+            }
+        // A conflicting opposite endpoint can prove the flight is wrong.
+        // It cannot tell us the score of a buried tip. Leave the slot open.
+        if (flight) log?.invoke("auto5 rejected flight at=$now board=$p")
+        val allow = indices.size >= 32 && !flight
         if (!allow && first == null && overlap == null) {
             val anchor = fronts.singleOrNull { distance(it, p) <= 11 }
             if (anchor != null) observedOverlap = CloseOverlap.observe(anchor, estimate, now,

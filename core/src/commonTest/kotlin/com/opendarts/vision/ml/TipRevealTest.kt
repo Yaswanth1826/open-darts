@@ -26,8 +26,52 @@ class TipRevealTest {
         }
         init {
             tracker.remember(listOf(original))
-            repeat(5) { assertTrue(look(front).isEmpty()) }
+            repeat(5) { assertTrue(look(original.board).isEmpty()) }
         }
+    }
+
+    @Test fun closeDoublesWithBothTipsVisibleScoreTwiceAndStayAtTwo() {
+        for (mirror in listOf(false, true)) for (other in listOf(Point(4.0, 166.0), Point(4.8, 163.3))) {
+            val v = Visit()
+            val first = Point(0.0, 166.0)
+            v.tracker.markBoardEmpty()
+            repeat(4) { v.look(mirror = mirror) }
+            val hits = List(4) { v.look(first, mirror = mirror) }.flatten().toMutableList()
+            assertEquals(1, hits.size)
+            assertTrue(v.look(first, other, mirror = mirror).isEmpty())
+            assertTrue(v.look(other, first, mirror = mirror).isEmpty())
+            hits += v.look(first, other, mirror = mirror)
+            assertEquals(listOf("D20", "D20"), hits.map { (it as TrackerEvent.DartLanded).hit.toString() })
+            assertEquals(2, v.tracker.darts)
+            repeat(12) {
+                assertTrue(v.look(other, first, mirror = mirror).isEmpty())
+                assertTrue(v.look(other, mirror = mirror).isEmpty())
+            }
+        }
+    }
+
+    @Test fun closePairInTheSameSingleCanResolveWithSmallAnchorJitter() {
+        val v = Visit(RememberedDart(Point(31.94, -3.71), false))
+        val events = List(3) { v.look(Point(32.57, -3.64), Point(35.94, .10), strength = .89f) }.flatten()
+        assertEquals("S6", (events.single() as TrackerEvent.DartLanded).hit.toString())
+        assertEquals(2, v.tracker.darts)
+    }
+
+    @Test fun aDriftingDoubleOrUncertainSplitCannotProveTwoTips() {
+        val first = Point(0.0, 166.0)
+        val other = Point(4.5, 166.0)
+        val one = Visit(RememberedDart(first, false))
+        repeat(15) { assertTrue(one.look(if (it % 2 == 0) first else other).isEmpty()) }
+        for ((tip, strength) in listOf(Point(3.2, 166.0) to .91f, Point(4.1, 162.3) to .92f,
+            Point(0.0, 160.7) to .91f, other to .76f)) {
+            val v = Visit(RememberedDart(first, false))
+            repeat(5) { assertTrue(v.look(first, tip, strength = strength).isEmpty()) }
+        }
+        val v = Visit(RememberedDart(first, false))
+        repeat(2) { assertTrue(v.look(first, other).isEmpty()) }
+        repeat(5) { assertTrue(v.look(first, other, fresh = false).isEmpty()) }
+        repeat(2) { assertTrue(v.look(first, other).isEmpty()) }
+        assertEquals(1, v.tracker.darts)
     }
 
     @Test fun exposedPairScoresExactlyOnceEvenWhenTheShaftWasAlreadyVisible() {

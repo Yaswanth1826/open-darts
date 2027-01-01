@@ -109,7 +109,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val showBoard = outline ?: !status.usingAi
     var guide by remember { mutableStateOf(Guide()) }
     val detection = remember { DetectionOptions.settings(context) }
-    var autoMissFix by remember(game) { mutableStateOf(false) }
+    var autoScoreFix by remember(game) { mutableStateOf(true) }
     val log = remember { DartNetLog(context) }
     val camera = remember {
         val model = TfliteDartNet.ASSET
@@ -204,7 +204,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
         else voiceOn = true
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(camera) {
-        onPauseOrDispose { session.cancelMissReview(); session.dismissReveal() }
+        onPauseOrDispose { session.cancelScoreReview(); session.dismissReveal() }
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(voiceOn, clapOn) {
         if (voiceOn) voice.start() else if (clapOn) clap.start()
@@ -249,28 +249,30 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val visibleStatus = if (bull != null) status.copy(darts = visibleMarkers.size) else status
     val canReview = status.auto5 && bull == null && !game.isFinished &&
         !game.currentPlayer.isBot && game.turnHits.isNotEmpty() && editing == null && !pulledWhileEditing
-    val offer = status.missReview?.takeIf {
-        status.auto5 && !aligning && !menu && !tips && editing == null &&
-            !pulledWhileEditing && session.canReviewMiss(it, automatic = false, now = System.currentTimeMillis())
+    val offer = status.scoreReview?.takeIf {
+        canReview && !aligning && !menu && !tips && reviewing == null && session.revealedDart == null &&
+            !pulledWhileEditing && session.canReviewScore(it, automatic = false, now = System.currentTimeMillis())
     }
     var expired by remember(offer) { mutableStateOf(false) }
-    fun correctMiss(automatic: Boolean) {
+    fun correctScore(automatic: Boolean) {
         val proposal = offer ?: return
         if (!camera.stillVisible(proposal)) return
-        if (session.applyMissReview(proposal, automatic, System.currentTimeMillis())) {
+        if (session.applyScoreReview(proposal, automatic, System.currentTimeMillis())) {
+            camera.reviewed(proposal.from, proposal.to)
             val index = markers.indexOf(proposal.from)
             if (index >= 0) markers[index] = proposal.to
-            log.write("miss review applied=${proposal.hit} automatic=$automatic first=${proposal.firstSeenMillis}")
+            log.write("score review applied=${proposal.hit} was=${proposal.original} automatic=$automatic " +
+                "first=${proposal.firstSeenMillis} at=${System.currentTimeMillis()} frames=${proposal.videoFrames}")
         }
     }
-    LaunchedEffect(offer) {
+    LaunchedEffect(offer, autoScoreFix) {
         if (offer != null) {
-            if (autoMissFix && offer.automatic) correctMiss(automatic = true)
+            if (autoScoreFix && offer.automatic) correctScore(automatic = true)
             kotlinx.coroutines.delay((offer.observedAt + 1500 - System.currentTimeMillis()).coerceIn(0L, 1500L))
             expired = true
         }
     }
-    val reversible = session.reversibleMiss
+    val reversible = session.reversibleReview
     val reveal = session.revealedDart?.takeIf {
         it.revision == visitRevision && it.slot in game.turnHits.indices && status.auto5 &&
             (reviewing === it || canReview && !aligning && !menu && !tips)
@@ -304,15 +306,16 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
                 Button(onClick = { reviewing = reveal }) { Text("Review ${reveal.hit.label}") }
             } else if (reversible != null && canReview && !aligning) {
                 Button(onClick = {
-                    if (session.restoreMiss(reversible)) {
+                    if (session.restoreScore(reversible)) {
+                        camera.reviewed(reversible.to, reversible.from)
                         val index = markers.indexOf(reversible.to)
                         if (index >= 0) markers[index] = reversible.from
-                        log.write("miss review reverted first=${reversible.firstSeenMillis}")
+                        log.write("score review reverted=${reversible.original} first=${reversible.firstSeenMillis} at=${System.currentTimeMillis()}")
                     }
-                }) { Text("Keep Miss") }
+                }) { Text("Keep ${reversible.original.label}") }
             } else if (offer != null && !expired) {
-                Button(onClick = { correctMiss(automatic = false) }) {
-                    Text("Miss \u2192 ${offer.hit.label}?")
+                Button(onClick = { correctScore(automatic = false) }) {
+                    Text("${offer.original.label} \u2192 ${offer.hit.label}?")
                 }
             }
             if (status.usingAi) CaptureMenu(camera)
@@ -334,7 +337,7 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     val panel: @Composable (Boolean) -> Unit = { fill ->
         if (bull != null) BullOffPanel(session, if (fill) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier)
         else Column(if (fill) Modifier.fillMaxHeight() else Modifier) {
-            CurrentCard(game, if (fill) Modifier.weight(1f) else Modifier, fill = fill, onSlot = { session.cancelMissReview(); editing = it }, onDelete = deleteDart)
+            CurrentCard(game, if (fill) Modifier.weight(1f) else Modifier, fill = fill, onSlot = { session.cancelScoreReview(); editing = it }, onDelete = deleteDart)
             Spacer(Modifier.height(6.dp))
             NeighbourBar(game, session)
         }
@@ -354,10 +357,10 @@ fun CameraGame(session: GameSession, game: DartGame<*>, onExit: () -> Unit, onCa
     GameMenu(session, game, menu, onClose = { menu = false }, onExit = onExit) { dismiss ->
         if (!camera.useVideo) return@GameMenu
         if (status.auto5 && game is X01Game) {
-            MenuItem((if (autoMissFix) "\u2713 " else "") + "Auto-correct new misses to doubles") {
+            MenuItem((if (autoScoreFix) "\u2713 " else "") + "Auto-correct scores from video") {
                 dismiss()
-                session.cancelMissReview()
-                autoMissFix = !autoMissFix
+                session.cancelScoreReview()
+                autoScoreFix = !autoScoreFix
             }
         }
         MenuItem("Rescan board") { dismiss(); camera.findBoardAgain() }

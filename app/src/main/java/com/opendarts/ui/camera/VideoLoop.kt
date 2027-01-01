@@ -33,6 +33,10 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
     // image by the time RGB inference finishes. No CameraX buffer crosses threads.
     private class Tick(val time: Long, val image: GrayFrame)
     @Volatile private var latest: Tick? = null
+    private val recent = TipSequence()
+
+    fun stableFrames(previous: Long, sample: Sample, tip: Point) =
+        recent.stableFrames(previous, sample.time, tip)
 
     fun settled(sample: Sample, tip: Point): Boolean {
         val tick = latest ?: return false
@@ -61,6 +65,7 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
         lastTick = now
         val grey = camera.halfGray()
         latest = Tick(now, grey)
+        recent.append(now, grey, reset)
         val anchor = key
         if (anchor !== active) {
             active = anchor
@@ -109,6 +114,31 @@ internal class VideoLoop(private val fast: Boolean = false, private val cacheRef
             cleanup()
         }
         worker.shutdown()
+    }
+}
+
+/** Short in-memory history of the same half-size frames used for motion.
+ * The worker copies references under the lock and samples pixels outside it.
+ * Intervening movement matters even when both RGB detections look identical. */
+internal class TipSequence {
+    private class Frame(val time: Long, val grey: GrayFrame)
+    private val frames = ArrayDeque<Frame>()
+
+    fun append(time: Long, grey: GrayFrame, reset: Boolean) = synchronized(frames) {
+        if (reset || frames.lastOrNull()?.let { time - it.time !in 1..250 } == true) frames.clear()
+        while (frames.isNotEmpty() && (frames.size >= 20 || time - frames.first().time > 1600)) frames.removeFirst()
+        frames.addLast(Frame(time, grey))
+    }
+
+    fun stableFrames(start: Long, end: Long, tip: Point): Int {
+        val window = synchronized(frames) { frames.filter { it.time >= start } }
+        if (window.firstOrNull()?.time != start) return 0
+        val index = window.indexOfFirst { it.time == end }
+        if (index <= 0) return 0
+        // Check frames already received during inference too, but count them
+        // only in the next interval so a tick can never supply two votes.
+        val reference = window[index].grey
+        return if (window.all { it.grey === reference || stablePatch(reference, it.grey, tip) }) index else 0
     }
 }
 

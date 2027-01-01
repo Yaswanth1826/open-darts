@@ -14,17 +14,17 @@ class MissRecheckTest {
     private val reference = BoardGeometry.MODEL_CALIBRATION_POINTS
     private val fit = Homography.fromFourPoints(reference, reference)
     private val frame = ColorFrame(2, 2, ByteArray(12))
-    private val watch = MissRecheck()
+    private val watch = ScoreRecheck()
     private var known = listOf(RememberedDart(miss, false))
     private val landed = TrackerEvent.DartLanded(DartHit.MISS, miss, miss, 8900)
 
     private fun look(ms: Long, points: List<Point> = listOf(d4), score: Float = .91f,
                      events: List<TrackerEvent> = emptyList(), active: Boolean = false,
                      steady: Boolean = true, pending: Boolean = false, fresh: Boolean = true,
-                     uncertainty: Double = .5, held: List<Point> = emptyList()): MissReview? {
+                     uncertainty: Double = .5, held: List<Point> = emptyList()): ScoreReview? {
         val found = FrameDetections(reference, points, List(points.size) { score },
             fresh = fresh, aligned = frame, heldDarts = held)
-        return watch.observe(10000 + ms, events, known, found, fit, steady, active, pending, uncertainty)
+        return watch.observe(10000 + ms, events, known, found, fit, steady, active, pending, uncertainty) { _, _ -> 3 }
     }
 
     private fun start() = assertNull(look(0, listOf(miss), events = listOf(landed)))

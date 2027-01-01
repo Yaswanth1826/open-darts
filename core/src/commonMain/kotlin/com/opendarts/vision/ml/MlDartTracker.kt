@@ -28,7 +28,7 @@ data class MlTrackerConfig(
     val removeAfterMissesNoHand: Int = 16,
     /** A dart that is no longer seen where it was, with no hand about, and a detection this close to it (mm): the tip is read a little differently, it is still the same dart. */
     val driftMm: Double = 16.0,
-    /** Detections closer than this (mm on the board) are the same dart. Two real tips cannot be closer than a barrel width (about 7 mm), so a hidden dart that shows up beside another one is a new dart. */
+    /** Match radius for a known dart in mm. Each reading can match only one dart, even when two tips are closer. */
     val sameDartMm: Double = 8.0,
     /** Detections further than this from the bull are not darts in the board (the bezel, the logo, a hand), so they never count as a miss. */
     val ignoreBeyondMm: Double = 320.0,
@@ -143,6 +143,9 @@ class MlDartTracker(
     private class Known(var board: Point, var pixel: Point, var seenAt: Long, var misses: Int = 0, var ignored: Boolean = false, var rematched: Boolean = true, var vanished: Boolean = false, var personal: Point? = null) {
         /** The look where the dart became known. */
         val since: Long = seenAt
+        // A conflict belongs to this visit. A brief tracking loss must not
+        // make either of the disputed marks a new throw.
+        var disputed: List<Point> = emptyList()
     }
     /** [born] is the look where the dart was first seen, so darts confirmed together are scored in the order they landed. [best] is the highest score the network gave it. */
     private class Candidate(var board: Point, var pixel: Point, val born: Long, var seen: Int = 1, var best: Float = 1f, var bornMs: Long = 0L) {
@@ -198,6 +201,22 @@ class MlDartTracker(
     }
     /** A dart as read in one look: its place on the board and in the picture, and how sure the network was. */
     private data class Reading(val first: Point, val second: Point, val score: Float)
+
+    /** Both tips must be present in this frame. A lone mark moving between
+     * two nearby holes cannot prove that a second dart arrived. */
+    private fun separateTips(anchor: Point, original: Reading, added: Reading): Boolean {
+        val gap = minOf(dist(anchor, added.first), dist(original.first, added.first))
+        val margin = BoardGeometry.wireMarginMm(added.first)
+        if (gap >= TwoPassDetector.CLOSE_PAIR_MM && margin >= maxOf(2.0, cornerUncertaintyMm)) return true
+
+        // A tight pair in the same bed can share the normal 8 mm tracking
+        // radius. Require stronger evidence and agreement on the score of
+        // the stationary point. The usual three fresh looks still apply.
+        if (gap < 3.5 || minOf(original.score, added.score) < .80f ||
+            dist(anchor, original.first) > 1.5 || margin < maxOf(1.0, cornerUncertaintyMm)) return false
+        val hit = BoardGeometry.hitInPicture(anchor)
+        return BoardGeometry.hitInPicture(original.first) == hit && BoardGeometry.hitInPicture(added.first) == hit
+    }
 
     private val known = ArrayList<Known>()
     private var candidates = ArrayList<Candidate>()
@@ -349,6 +368,18 @@ class MlDartTracker(
 
     /** Where the darts known now are, for [remember] on a later tracker. */
     fun remembered(): List<RememberedDart> = known.map { RememberedDart(it.board, it.ignored, it.personal) }
+
+    /** Move the exact reviewed anchor on the inference thread. A queued
+     * correction must not attach to a later throw or revive a deleted tip. */
+    fun moveReviewedTip(from: Point, to: Point): Boolean {
+        val dart = known.lastOrNull() ?: return false
+        if (dart.board != from || dart.ignored || dart.personal != null ||
+            dist(from, to) !in 0.0..config.sameDartMm || known.dropLast(1).any { dist(it.board, to) <= config.driftMm }) return false
+        dart.board = to
+        boardToPixel?.let { dart.pixel = it.apply(to) }
+        visiblePair?.reset()
+        return true
+    }
 
     /** In-memory only. A replacement camera needs the pre-pull view if all darts
      * were taken out during a pause. Pending scores and blank votes never transfer. */
@@ -638,6 +669,33 @@ class MlDartTracker(
         val awaitingPull = bullOff && darts > 0
         if (awaitingPull) candidates.clear()
         val canCount = !awaitingPull && !obscured && independent && (found.fresh || !config.freshWhilePending)
+        // With one slot left, two distant weak peaks are competing explanations
+        // for the same throw. Persistence or list order cannot choose a winner.
+        val lastSlot = if (proof != null && !bullOff && known.size == config.maxDartsOnBoard - 1 &&
+            known.none { it.ignored } && adoptNext == 0) known.lastOrNull() else null
+        if (lastSlot != null && lastSlot.disputed.isEmpty() && canCount && aligned && steady &&
+            taken.size == known.size && unmatched.size >= 2 && unmatched.none { it.score >= config.commitScore }) {
+            val weak = unmatched.filter { it.score >= .35f && hypot(it.first.x, it.first.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
+                known.none { dart -> dist(dart.board, it.first) <= 20 } }
+            if (weak.any { a -> weak.any { b -> dist(a.first, b.first) > 20 } }) {
+                lastSlot.disputed = weak.map { it.first }
+                candidates.clear()
+                history?.clear()
+                log?.invoke("auto5 conflicting last dart at=$nowMillis marks=${lastSlot.disputed}")
+            }
+        }
+        val disputed = lastSlot?.disputed.orEmpty()
+        val resolving = disputed.isNotEmpty()
+        if (resolving) {
+            // A previously disputed mark becoming stronger during a pull is
+            // insufficient. A distinct exposed tip can still earn the slot.
+            val single = unmatched.singleOrNull { it.score >= .35f }
+            if (single == null || single.score < config.commitScore || !steady || !canCount ||
+                taken.size < known.size && disputed.any { dist(it, single.first) <= config.sameDartMm }) {
+                candidates.clear()
+                unmatched.clear()
+            } else unmatched.retainAll { it === single }
+        }
         // Keep the normal fast path for a visible impact. A newly exposed tip
         // can instead prove itself alongside the original on three fresh looks.
         val reveal = if (visiblePair != null && steady && aligned && !moving && found.fresh &&
@@ -646,15 +704,14 @@ class MlDartTracker(
             known.size in 1 until config.maxDartsOnBoard && taken.size == known.size &&
             known.none { it.ignored } && adoptNext == 0) {
             unmatched.singleOrNull()?.takeIf { mark ->
-                mark.score in .75f..1f && hypot(mark.first.x, mark.first.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS &&
-                    BoardGeometry.wireMarginMm(mark.first) >= maxOf(2.0, cornerUncertaintyMm)
+                mark.score in .75f..1f && hypot(mark.first.x, mark.first.y) <= BoardGeometry.DOUBLE_OUTER_RADIUS
             }
         } else null
         val front = reveal?.let { mark ->
             known.singleOrNull { dist(it.board, mark.first) <= config.nearDartMm }?.takeIf { dart ->
-                dart.personal == null && dist(dart.board, mark.first) >= TwoPassDetector.CLOSE_PAIR_MM &&
+                dart.personal == null &&
                     seenNow.any { it !== mark && it.score in .75f..1f && dist(it.first, dart.board) <= 2.0 &&
-                        dist(it.first, mark.first) >= TwoPassDetector.CLOSE_PAIR_MM }
+                        separateTips(dart.board, it, mark) }
             }
         }
         val pairReady = if (front != null)
@@ -738,25 +795,27 @@ class MlDartTracker(
                     looks == candidate.born + 1 && nowMillis - candidate.bornMs in 100..1100 &&
                     dist(candidate.board, board) <= 1.5 &&
                     BoardGeometry.hitInPicture(candidate.board) == BoardGeometry.hitInPicture(board)
-                candidate.correction = null
-                if (first != null && advice?.review == true && nowMillis - candidate.lastCountMs in 100..1200 &&
-                    dist(first.personal, board) <= 3.0 && dist(first.contact, advice.contact) <= 2.0 &&
-                    BoardGeometry.hitInPicture(first.contact) == BoardGeometry.hitInPicture(advice.contact)) {
-                    candidate.correction = advice.contact
+                val verified = advice?.takeIf {
+                    first != null && it.review && nowMillis - candidate.lastCountMs in 100..1200 &&
+                        dist(first.personal, board) <= 3.0 && dist(first.contact, it.contact) <= 2.0 &&
+                        BoardGeometry.hitInPicture(first.contact) == BoardGeometry.hitInPicture(it.contact)
                 }
+                // Agreement on the original tip must preserve its median and
+                // leave it eligible to anchor a later hidden-dart reveal.
+                candidate.correction = verified?.takeUnless { it.contact == it.personal }?.contact
                 candidate.review = advice?.takeIf { it.review }
                 candidate.lastCountMs = nowMillis
                 candidate.see(board, pixel)
                 candidate.seen++
                 candidate.count(found.fresh)
                 candidate.best = best
-                val verifiedPair = advice?.adjacent == true && first?.adjacent == true &&
-                    candidate.correction != null && candidate.settled(2, 1.5)
+                val verifiedPair = verified?.adjacent == true && first?.adjacent == true && candidate.settled(2, 1.5)
                 val exposed = pairReady && candidate.settled(3, 1.5) &&
                     BoardGeometry.hitInPicture(candidate.board) == BoardGeometry.hitInPicture(board)
                 val ready = if (config.accuracyFirst) accuracyReady(candidate, if (fresh(pixel)) 0 else looksNeeded(candidate.board, best))
                     else exposed || verifiedPair || candidate.seen >= looksNeeded(board, best) || (candidate.seen >= config.confirmLooksWithChange && fresh(pixel))
-                if (!holding && (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate))))) {
+                if (!holding && (!resolving || candidate.settled(2, 1.5)) &&
+                    (recover(candidate) || (ready && (config.accuracyFirst || stable(candidate))))) {
                     if (exposed) log?.invoke("auto5 visible pair first=${candidate.bornMs} at=$nowMillis")
                     confirmed += candidate
                 } else next += candidate
@@ -772,7 +831,7 @@ class MlDartTracker(
                 val fast = advice != null && !advice.review && !dart.simultaneous && fresh(pixel)
                 if (fast) log?.invoke("auto5 agreement ${BoardGeometry.hitInPicture(board)} score=$score")
                 // A fleeting tip as the hand withdraws must survive a second look.
-                val defer = repeatImpact || nearFrameEdge || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
+                val defer = resolving || repeatImpact || nearFrameEdge || (proof != null && calmLooks == 1 && lastHandLook >= 0) ||
                     (dart.review != null && !(advice?.adjacent == true && advice.personal == advice.contact))
                 val immediate = !defer && (fast || (!holding && recover(dart)) ||
                     (!config.accuracyFirst && config.confirmLooksWithChange <= 1 && fresh(pixel) && stable(dart)))
@@ -800,6 +859,7 @@ class MlDartTracker(
         // match exactly one uncorrected anchor and one strong current reading.
         fun temporalStrength(arrival: TemporalArrival): Float? {
             val p = arrival.board
+            if (resolving && arrival.revealedBehind == null) return null
             val front = arrival.revealedBehind ?: return 0f.takeIf { known.none { dist(it.board, p) <= 20.0 } }
             if (proof == null || found.found != 4 || found.heldDarts.isNotEmpty() ||
                 known.size != seenNow.size || taken.size != known.size || known.any { it.ignored }) return null

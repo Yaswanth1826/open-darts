@@ -1,10 +1,49 @@
 """Camera health counters should work across old and new phone logs."""
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from audit_auto_visits import decisions, interruption_causes, miss_reviews
+from audit_auto_visits import audit, decisions, interruption_causes, miss_reviews
 
 
 class CameraHealthTests(unittest.TestCase):
+    def test_video_edit_and_revert_do_not_rewrite_the_first_result(self):
+        lines = [
+            "auto5 game id=4 first=340 at=700 hit=S20 result=SCORED",
+            "score review proposed=D20 first=340 at=1720 was=S20 frames=15 strong=true",
+            "score review applied=D20 was=S20 automatic=true first=340 at=1900 frames=15",
+            "score review reverted=S20 first=340 at=2400",
+        ]
+        events = decisions(lines)
+        self.assertEqual(["tip", "score_review", "score_edit", "score_revert"], [e["event"] for e in events])
+        self.assertEqual("S20", events[0]["hit"])
+        self.assertEqual("15", events[2]["frames"])
+        self.assertEqual({"proposed": 1, "strong": 1, "automatic": 1, "reverted": 1}, miss_reviews(lines))
+
+    def test_standalone_log_does_not_mix_in_other_sessions(self):
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            log = Path(folder) / "dartnet_log-session.txt"
+            log.write_text("2027-01-01 18:14:36 auto5 correction at=2110 was=S5 now=S12 x=-14.3 y=74.3\n",
+                           encoding="utf-8-sig")
+            (Path(folder) / "dartnet_log-other.txt").write_text("another game", encoding="utf-8")
+            timeline = Path(folder) / "events.jsonl"
+            audit(log, timeline)
+            self.assertEqual("S12", json.loads(timeline.read_text(encoding="utf-8"))["now"])
+
+    def test_log_only_edit_preserves_the_original_camera_call(self):
+        events = decisions([
+            "auto5 game id=9 first=105 at=460 hit=S5 result=SCORED",
+            "auto5 correction at=2110 was=S5 now=S12 x=-14.3 y=74.3",
+            "auto5 correction at=3500 was=S3 now=- x=null y=null",
+        ])
+        self.assertEqual(["tip", "correction", "correction"], [e["event"] for e in events])
+        self.assertEqual("S5", events[0]["hit"])
+        self.assertEqual(("S5", "S12", "-14.3"), tuple(events[1][k] for k in ("was", "now", "x")))
+        self.assertEqual("-", events[2]["now"])
+
     def test_manual_advance_and_help_are_not_automatic_clears(self):
         events = decisions([
             "auto5 clear help at=100 darts=2 rejected=6 remaining=null removed=95 method=BOARD",

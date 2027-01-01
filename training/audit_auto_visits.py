@@ -1,4 +1,4 @@
-"""Audit one phone log per session folder, with its original training captures."""
+"""Audit standalone phone logs or session folders with their original captures."""
 import argparse
 from collections import Counter
 import json
@@ -34,7 +34,7 @@ def miss_reviews(lines):
     """A proposal can reappear and gain strength without a new throw or an edit."""
     seen = set()
     for line in lines:
-        event = re.search(r"miss review (proposed|applied|reverted)\b.*? first=(\d+)\b", line)
+        event = re.search(r"(?:miss|score) review (proposed|applied|reverted)\b.*? first=(\d+)\b", line)
         if not event:
             continue
         kind, first = event.groups()
@@ -70,6 +70,10 @@ def decisions(lines):
                                  ("auto5 pull retry ", "pull_retry"), ("auto5 clear help ", "clear_help"),
                                  ("manual board clear ", "manual_clear"),
                                  ("auto5 manual next ", "manual_next"),
+                                 ("auto5 correction ", "correction"),
+                                 ("score review proposed=", "score_review"),
+                                 ("score review applied=", "score_edit"),
+                                 ("score review reverted=", "score_revert"),
                                  ("auto5 close shaft ", "overlap_hint"),
                                  ("auto5 close reveal ", "overlap_tip"),
                                  ("auto5 reveal first=", "reveal_edit")):
@@ -82,14 +86,17 @@ def decisions(lines):
 
 
 def audit(folder, timeline=None):
-    logs = list(folder.glob("dartnet_log*.txt"))
+    logs = [folder] if folder.is_file() else list(folder.glob("dartnet_log*.txt"))
     if len(logs) != 1:
         raise ValueError(f"{folder} needs a single dartnet_log*.txt covering just these games")
     lines = logs[0].read_text(encoding="utf-8-sig").splitlines()
+    if not lines:
+        raise ValueError(f"{logs[0]} is empty")
     print(folder, lines[0][:19], lines[-1][:19])
-    notes = Counter((load_meta(str(p)) or {}).get("note", "") for p in folder.rglob("*.jpg"))
-    fixes = Counter({k: n for k, n in notes.items() if k and k.startswith("fix-")})
-    print(sum(notes.values()), "jpg", len(list(folder.rglob("*.png"))), "png", sum(fixes.values()), fixes)
+    if folder.is_dir():
+        notes = Counter((load_meta(str(p)) or {}).get("note", "") for p in folder.rglob("*.jpg"))
+        fixes = Counter({k: n for k, n in notes.items() if k and k.startswith("fix-")})
+        print(sum(notes.values()), "jpg", len(list(folder.rglob("*.png"))), "png", sum(fixes.values()), fixes)
     stats("first mark to callback", [int(m[1]) for line in lines if (m := re.search(r"firstSeenToCallbackMs=(\d+)", line))])
     frames = [line for line in lines if "scoring look " in line]
     print("scoring frames", len(frames), "reflected", sum("reflected=true" in line for line in frames))
@@ -104,8 +111,11 @@ def audit(folder, timeline=None):
           "interruptions", sum(" interrupted video=" in line for line in lines))
 
     print("interruption causes", dict(interruption_causes(lines)))
-    print("miss reviews by first-seen time", dict(miss_reviews(lines)))
+    print("score reviews by first-seen time", dict(miss_reviews(lines)))
     events = decisions(lines)
+    corrections = [(e["was"], e["now"]) for e in events if e["event"] == "correction" and "was" in e and "now" in e]
+    if corrections:
+        print("logged edits", dict(Counter(corrections)))
     print("handover events", dict(Counter(e["event"] for e in events if e["event"] in
                                          {"pull", "pull_retry", "clear_help", "manual_clear", "manual_next"})))
     print("close overlaps", dict(Counter(e["event"] for e in events if e["event"].startswith("overlap_"))))
@@ -153,10 +163,10 @@ def audit(folder, timeline=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folders", type=Path, nargs="+")
-    parser.add_argument("--timeline", type=Path, help="write camera decisions, reveal edits and pulls as private JSONL")
+    parser.add_argument("sessions", type=Path, nargs="+")
+    parser.add_argument("--timeline", type=Path, help="write camera decisions, corrections and pulls as private JSONL")
     args = parser.parse_args()
-    if args.timeline and len(args.folders) != 1:
-        parser.error("--timeline takes a single log folder")
-    for session in args.folders:
+    if args.timeline and len(args.sessions) != 1:
+        parser.error("--timeline takes one log file or session folder")
+    for session in args.sessions:
         audit(session, args.timeline)

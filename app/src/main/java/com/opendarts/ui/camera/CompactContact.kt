@@ -33,7 +33,7 @@ internal object CompactContact {
         var distant = 0
         for (dy in -68..68) for (dx in -68..68) {
             val r = dx*dx + dy*dy
-            if (r !in 100..68*68 || !changed(before, current, x+dx, y+dy)) continue
+            if (r !in 100..68*68 || !changedAt(before, current, x+dx, y+dy)) continue
             total++
             if (r > 56*56) distant++
             if (abs(dy) > abs(dx)) {
@@ -65,19 +65,7 @@ internal object CompactContact {
         val u = (320 + tip.x * scale).roundToInt()
         val v = (320 - tip.y * scale).roundToInt()
         var pixels = 0
-        for (j in v-7..v+7) for (i in u-7..u+7) if (changed(before, current, i, j)) pixels++
+        for (j in v-7..v+7) for (i in u-7..u+7) if (changedAt(before, current, i, j)) pixels++
         return tip.takeIf { pixels >= 12 }
-    }
-
-    private fun changed(before: ByteArray, current: ByteArray, x: Int, y: Int): Boolean {
-        val i = y*640 + x
-        val v = current[i].toInt() and 255
-        val diff = v - (before[i].toInt() and 255)
-        if (abs(diff) < 36) return false
-        for (dy in -1..1) for (dx in -1..1) {
-            val d = v - (before[i+dy*640+dx].toInt() and 255)
-            if (if (diff > 0) d < 36 else d > -36) return false
-        }
-        return true
     }
 }

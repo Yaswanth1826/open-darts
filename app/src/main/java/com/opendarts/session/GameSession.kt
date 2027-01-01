@@ -24,7 +24,7 @@ import com.opendarts.game.x01.X01State
 import com.opendarts.geometry.BoardGeometry
 import com.opendarts.geometry.Point
 import com.opendarts.vision.TrackerEvent
-import com.opendarts.vision.ml.MissReview
+import com.opendarts.vision.ml.ScoreReview
 import com.opendarts.vision.ml.MlTrackerConfig
 import com.opendarts.vision.ml.MlDartTracker
 import kotlin.math.hypot
@@ -97,7 +97,7 @@ class GameSession : ViewModel() {
         if (restored == null) { saver.clear(); return }
         setup = saved
         cameraCounted = counted
-        cancelMissReview()
+        cancelScoreReview()
         game = restored
         // The latest history entry is taken to be this game, finished or not, so it is updated rather than counted twice.
         val last = history?.all()?.firstOrNull()
@@ -114,21 +114,21 @@ class GameSession : ViewModel() {
     }
 
     // Only the accepted camera event may arm a recheck. Every intervening
-    // scorecard change invalidates it, including an edit back to Miss.
+    // scorecard change invalidates it, including an edit back to the original.
     private var reviewFirstSeen by mutableStateOf<Long?>(null)
     internal var revealedDart by mutableStateOf<RevealedDart?>(null)
         private set
     internal fun dismissReveal() { revealedDart = null }
-    internal var reversibleMiss by mutableStateOf<MissReview?>(null)
+    internal var reversibleReview by mutableStateOf<ScoreReview?>(null)
         private set
-    internal fun cancelMissReview() {
+    internal fun cancelScoreReview() {
         reviewFirstSeen = null
-        reversibleMiss = null
+        reversibleReview = null
     }
 
     private fun changed(forceHistory: Boolean = false) {
         dismissReveal()
-        cancelMissReview()
+        cancelScoreReview()
         revision++
         if (game != null) {
             saveProgress()
@@ -471,7 +471,7 @@ class GameSession : ViewModel() {
 
     /** Quits for good: the unfinished game is thrown away. (Leaving the screen with Back keeps it for Resume.) */
     fun leave() {
-        cancelMissReview()
+        cancelScoreReview()
         syncHistory(force = true)
         game = null
         cameraCounted = false
@@ -503,7 +503,7 @@ class GameSession : ViewModel() {
         } ?: return null
         val front = requireNotNull(trace.behindOf(slot))
         trace.revealed(slot, spot)
-        cancelMissReview()
+        cancelScoreReview()
         revision++
         revealedDart = RevealedDart(slot, front, spot, hit, first, revision)
         message = "Dart ${slot + 1} visible: ${hit.label}. Kept ${g.turnHits[slot].label}."
@@ -641,44 +641,45 @@ class GameSession : ViewModel() {
             else -> "$thrower: ${hit.label}"
         }
         changed()
-        if (fromCamera && !byBot && spot != null && hit == DartHit.MISS && behind == null)
+        if (fromCamera && !byBot && spot != null && behind == null)
             reviewFirstSeen = firstSeenMillis
         scored(g, hit)
     }
 
-    internal fun canReviewMiss(review: MissReview, automatic: Boolean, now: Long): Boolean {
+    internal fun canReviewScore(review: ScoreReview, automatic: Boolean, now: Long): Boolean {
         val g = game ?: return false
         if (reviewFirstSeen != review.firstSeenMillis || now - review.observedAt !in 0..1500 ||
             setup.input != InputMode.CAMERA || bullOff != null || g.isFinished || g.currentPlayer.isBot) return false
         val slot = g.turnHits.lastIndex
-        if (g.turnHits.lastOrNull() != DartHit.MISS || trace.spotOf(slot) != review.from ||
+        if (!review.plausible() || g.turnHits.lastOrNull() != review.original || trace.spotOf(slot) != review.from ||
             trace.behindOf(slot) != null || trace.hasDartBehind(slot)) return false
-        if (!review.hit.isDouble || review.hit.isBull || BoardGeometry.hitInPicture(review.from) != DartHit.MISS ||
-            hypot(review.from.x - review.to.x, review.from.y - review.to.y) > 7.0) return false
         if (!automatic) return true
-        // Never silently change who throws next, the opening double, a result or a visit call.
-        if (!review.automatic || g.turnOver || setup.kind != GameKind.X01 || g !is X01Game) return false
+        // A normal third dart can update its visit call before the pull. Never
+        // silently open a leg, trigger a bust or checkout, or change the turn.
+        if (!review.automatic || review.videoFrames < 6 || setup.kind != GameKind.X01 ||
+            g !is X01Game || g.lastOutcome != Outcome.SCORED || pullPending ||
+            (g.turnOver && g.turnHits.size != g.dartsPerTurn)) return false
         val player = g.gameState.players[g.currentPlayerIndex]
-        return player.isIn && player.remaining - review.hit.points >= 2
+        return player.turnStartIn && player.isIn && player.remaining + review.original.points - review.hit.points >= 2
     }
 
-    internal fun applyMissReview(review: MissReview, automatic: Boolean, now: Long): Boolean {
-        if (!canReviewMiss(review, automatic, now)) return false
+    internal fun applyScoreReview(review: ScoreReview, automatic: Boolean, now: Long): Boolean {
+        if (!canReviewScore(review, automatic, now)) return false
         val slot = game!!.turnHits.lastIndex
-        if (!editDart(slot, review.hit, moved = true)) return false
+        if (!editDart(slot, review.hit)) return false
         trace.moved(slot, review.to)
-        if (automatic) reversibleMiss = review
-        message = "Dart ${slot + 1} corrected from Miss to ${review.hit.label}"
+        if (automatic) reversibleReview = review
+        message = "Dart ${slot + 1} corrected from ${review.original.label} to ${review.hit.label}"
         return true
     }
 
     /** Revert only our automatic edit. Ordinary undo would remove the throw. */
-    internal fun restoreMiss(review: MissReview): Boolean {
-        if (reversibleMiss != review) return false
+    internal fun restoreScore(review: ScoreReview): Boolean {
+        if (reversibleReview != review) return false
         val g = game ?: return false
         val slot = g.turnHits.lastIndex
         if (g.isFinished || g.turnHits.lastOrNull() != review.hit || trace.spotOf(slot) != review.to) return false
-        if (!editDart(slot, DartHit.MISS, moved = true)) return false
+        if (!editDart(slot, review.original)) return false
         trace.moved(slot, review.from)
         return true
     }
@@ -798,7 +799,7 @@ class GameSession : ViewModel() {
      * Returns true if the scorecard changed. A hidden dart inherits the front dart's camera position.
      */
     fun editDart(index: Int, hit: DartHit?, moved: Boolean = false): Boolean {
-        cancelMissReview()
+        cancelScoreReview()
         val g = game ?: return false
         if (bullOff != null || g.currentPlayer.isBot || g.turnHits.getOrNull(index) == hit) return false
         val forget = if (hit == null && !trace.hasDartBehind(index)) trace.spotOf(index) else null
